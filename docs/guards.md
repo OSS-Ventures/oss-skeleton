@@ -571,7 +571,8 @@ working without `python3`, which means what the guard retains in that state is
 its false positives rather than its true positives. The secret-file name check
 falls back to an ASCII fold without `python3` (§ The fold). The secret-dump
 guard needs no `jq`, cannot start without `python3`, and fails open, visibly, on
-any exception; its own doc has the detail.
+any exception except a payload its locale codec cannot decode, which it refuses;
+its own doc has the detail.
 
 **A Git-hook bypass is matched the way git parses it.** git accepts any
 unambiguous abbreviation of a long option, so `git commit --no-veri` skips the
@@ -736,7 +737,81 @@ not trust: `gate.yml` runs `python3 -m pip` from `runner.temp` (a `pip.py` at a
 pull request's root would otherwise run there), the workflow suite runs from
 `/`, and `make doctor` probes PyYAML from `/`.
 
+## The floor: what the Bash guards refuse because they cannot read it
+
+**The Bash guards re-read bash in Python. They refuse what they cannot read, but
+bash and this reading still differ in places: a legacy multibyte locale, the
+named gaps below (about 1.3% of the real commands measured had a quoted
+substitution body that is skipped), and constructions nobody writes by accident.
+Against a model trying to evade them they are a speed bump; the boundary is the
+prompt.** The allowlist still grants
+`Bash(rg:*)` and `Bash(git fetch:*)`, which the table in § The bounded
+completeness target lists as granting an option that runs a program; narrowing
+them is a separate decision, not part of the floor.
+
+`dangerous-actions-blocker.sh` refuses, with one fixed message that names no
+input: a command shlex cannot read (an unbalanced quote, for example an
+apostrophe in a comment, or a trailing backslash), the same inside an `sh -c` or
+`env -S` string, and a `$'...'` holding an escaped quote, including after a
+backslash-newline. Rewrite it: drop the apostrophe, use `git commit -F <file>`,
+or put the commands in a script. A command of more than 200 segments is refused
+with its own message: split it. A command that cannot be decoded is refused by
+both hooks: the blocker decodes the command alone, `block-secret-dump.py` the
+whole payload, both with the locale codec on purpose, because a legacy multibyte
+locale reads bytes the way bash does there and a UTF-8 reading would see a
+different command (`ls <kanji>|;cat <secret>` is one command to bash). The cost,
+named: under such a locale with Python before 3.15, a payload whose `description`
+holds a character the codec cannot decode is refused whole, with "rewrite it in
+ASCII"; an ASCII description is the way through. The suite pins the refusal with
+a strict ASCII codec, and the legacy-locale reading of a dump with a real
+`zh_CN.GBK` and the system Python when both exist (an uncounted skip line says
+when they do not); issue #270 stays open for the other legacy locales.
+
+**A cost of the new readings: single-quoted prose is read too.** The substitution
+reading and the `$'` rule do not know that bash never runs single-quoted text, so
+``git commit -m 'explain that `<cmd>` is blocked'``, ``gh issue comment 1 --body
+'never use `<cmd>` here'``, `echo 'the guard refuses $(<cmd>) inside a string'` and
+a quoted here-document whose body documents a `$'a\'b'` string are refused where
+they were allowed (a pattern without a substitution in it is still not a match).
+Put the text in a file (`git commit -F <file>`, `--body-file`) or a script.
+
+Three readings widen with it. A `$(...)` or backtick body inside a quoted token is
+re-lexed and judged like a command of its own, best effort. A leading
+redirection or here-string is skipped before the command word. The value after
+`-t`, `-m` or `-S` is no longer skipped when git options are read, because
+`git fetch -t --upload-pack=<prog>` runs the program (issue #281): a commit
+message that spells `--upload-pack=...` is refused like the SQL patterns are, and
+`git commit -F <file>` is the way through.
+
 ## Named gaps, asserted by the suite
+
+- **The floor's own gaps**, each pinned as allowed in the blocker suite:
+  - **Quotes in comments.** shlex reads a quote inside a comment as a quote, so
+    an even number of quotes of either kind pairs and hides the lines between
+    them (`git status # it's`, a line, `git status # don't`; or
+    `git status # a "b`, a line, `git status # c"`); only an odd count is refused.
+  - **Backslash-backslash before a newline** is read as a continuation, as the
+    blocker and the secret-dump guard both replace a backslash-newline pair.
+  - **A quoted substitution body is skipped** when it does not lex, or when
+    nested double quotes split its token: `echo "$(<cmd>) it's"`,
+    `"$(<cmd>)'"`, `echo "$(git log --format="%h %s" -1; <cmd>)"`. About 1.3% of
+    one machine's real commands had a skipped body when this was written; the
+    command is `python3 skipcount.py` in the audit's `rv2-floor/tools`, over the
+    transcripts `fp_corpus.collect()` reads.
+  - **A substitution in an unquoted here-document body**
+    (`cat <<EOF`, a line `$(<cmd>)`, `EOF`, and the backtick form) is allowed,
+    though bash expands it; the heredoc strip runs first. Pre-existing; 57 of
+    37,674 of those commands had the shape (`heredoc_count.py`, same tools).
+  - **The leading-redirection skip** does not cover `<&0 <cmd>`, `0<&- <cmd>`,
+    `{fd}>/dev/null <cmd>` or a redirection in a wrapper's value place
+    (`timeout 2>/dev/null 5 <cmd>`).
+- **Heredoc reading (issue #279, items 2 and 3)**, pinned as allowed: an operator
+  line the heredoc pattern swallows with the body, and a `<<` inside a comment.
+  Item 1 (a quote it cannot read) is refused now.
+- **The secret-dump guard** reads a glued substitution such as
+  `cat $(echo x)ls <secret>` as one token, pinned as allowed in its suite. Its
+  fallback when the command cannot be tokenised is quote-blind; no suite case
+  pins that one.
 
 - **The SQL patterns** (`DROP TABLE` and friends) are substrings, because they
   arrive inside a client's argument or a heredoc where there is no command word.
@@ -756,8 +831,8 @@ pull request's root would otherwise run there), the workflow suite runs from
   the shell syntax used never matter. The suite pins a forced push and a refspec
   push to `main` as allowed at this layer.
 
-The suite asserts each of these, so a future fix has to update a test rather
-than discover the gap. Run it and read the count off its last line:
+The suite asserts each of these except the quote-blind fallback, so a future fix
+has to update a test rather than discover the gap. Run it and read the count off its last line:
 `bash .claude/hooks/dangerous-actions-blocker.test.sh`.
 
 ## Why the hooks are few and tokenised
@@ -776,8 +851,9 @@ where the pinned tool runs.
 **A guard that fires on prose fires hardest on whoever is documenting the rule,
 and what it teaches is rewording rather than compliance.** That is why the Bash
 checks are tokenised: each reads the **command word and its operands**, so a
-pattern quoted in a message or a heredoc is not a match, and `rm -rf /tmp/x` is
-not `rm -rf /`. The completeness target those checks are held to is
+pattern quoted in a message or a heredoc is not a match (unless it holds a
+substitution or a `$'` string, as the section on the floor says), and `rm -rf /tmp/x` is not
+`rm -rf /`. The completeness target those checks are held to is
 § The bounded completeness target, above.
 
 ## Saying which guards cover you

@@ -300,9 +300,16 @@ bash_case allow 'git -c safe.directory=/repo status'
 # An unlisted key is refused even when harmless. That is the cost of inverting,
 # and it is the direction a guard should fail in.
 bash_case block 'git -c http.sslVerify=false fetch origin'
-# The value of a message option is free text, not an option. The guard firing on
-# its own documentation is the failure this file exists to avoid.
-bash_case allow 'git commit -m "--upload-pack=/tmp/example is blocked"'
+# A message option's value is no longer skipped: `-t` and `-S` take no value in
+# `git fetch`, so skipping the token after them hid `--upload-pack=<prog>` (issue
+# #281). A message that spells an option is refused like the SQL patterns are;
+# `-F <file>` is the way through.
+bash_case block 'git commit -m "--upload-pack=/tmp/example is blocked"'
+bash_case allow 'git commit -F msg.txt'
+bash_case block 'git fetch -t --upload-pack=/tmp/evil ./src'
+bash_case block 'git fetch -S --upload-pack /tmp/evil ./src'
+bash_case allow 'git fetch -t origin'
+bash_case allow 'git fetch -q origin'
 bash_case allow 'git commit -m "and --upl abbreviates it"'
 bash_case allow 'git commit --author="A --upload-pack B" -m "x"'
 bash_case allow 'git fetch origin --upload-pack'
@@ -491,6 +498,39 @@ bash_case block 'echo ":(){:|:&};:"'
 # closes it updates this file and docs/guards.md deliberately instead of
 # discovering the gap.
 bash_case allow 'eval npm publish'
+
+# The gaps the floor leaves (docs/guards.md § Named gaps), pinned as allowed so a
+# fix has to update this file. Each is a construction nobody writes by accident.
+# #279 item 2: the operator line of a here-document is swallowed with its body.
+bash_case allow $'cat <<EOF && rm -rf /\nbody\nEOF'
+# #279 item 3: a `<<` inside a comment opens a here-document for the pattern.
+bash_case allow $'git status # use <<EOF here\nrm -rf /\nEOF'
+# An EVEN number of apostrophes in comments pairs into one quote and hides the
+# lines between them; only an odd count is refused.
+bash_case allow $'git status # it\'s\nrg --pre ./p x .\ngit status # don\'t'
+bash_case allow $'git status # a "b\nrm -rf /\ngit status # c"'
+# A substitution in an UNQUOTED here-document body: bash expands it, the strip
+# drops it first (pre-existing).
+bash_case allow $'cat <<EOF\n$(rm -rf /)\nEOF'
+bash_case allow $'cat <<EOF\n`rm -rf /`\nEOF'
+# A cost of the substitution reading, pinned so it is a choice: bash never runs
+# single-quoted text, but the body is read anyway.
+bash_case block "git commit -m 'explain that \`rm -rf /\` is blocked'"
+bash_case block "echo 'the guard refuses \$(rm -rf /) inside a string'"
+bash_case allow "git commit -m 'explain that rm -rf / is blocked'"
+# A backslash-backslash before a newline is read as a continuation.
+bash_case allow $'git status \\\\\nrm -rf /'
+# A quoted substitution body is skipped when it does not lex, or when nested
+# double quotes split its token.
+bash_case allow 'echo "$(rm -rf /) it'"'"'s"'
+bash_case allow '"$(rm -rf /)'"'"'"'
+bash_case allow 'echo "$(git log --format="%h %s" -1; rm -rf ~)"'
+# The leading-redirection skip covers a redirection and a here-string, not a
+# dup of a descriptor, a variable descriptor, or one in a wrapper's value place.
+bash_case allow '<&0 rm -rf /'
+bash_case allow '0<&- rm -rf /'
+bash_case allow '{fd}>/dev/null rm -rf /'
+bash_case allow 'timeout 2>/dev/null 5 rm -rf /'
 # The contrast, on the same payload: the wrappers the guard does resolve still
 # block it. Without these, a change that stopped resolving any wrapper would
 # leave the case above passing and reading like the gap it documents.
@@ -997,6 +1037,72 @@ raw_case allow "lone LOW surrogate, which jq reads" \
 raw_case allow "empty input (jq reads nothing, no tool)" ''
 raw_case block "destructive Bash with a lone low surrogate still blocked" \
     '{"tool_name":"Bash","tool_input":{"command":"rm -rf / # '"$LONE_LOW"'"}}'
+
+# The floor: what the guard cannot read, it refuses (docs/guards.md § The floor).
+# Each block case below was allowed, silently, before; each has an allow partner.
+bash_case block "echo it's; rm -rf /"
+bash_case block 'ls # it'"'"'s here'$'\n''rm -rf /'
+bash_case block 'rm -rf / \'
+bash_case block 'sh -c "echo it'"'"'s"'
+bash_case allow 'echo "it'"'"'s"'
+bash_case allow $'git commit -F - <<\'EOF\'\nit\'s a message\nEOF'
+bash_case allow $'git commit -m "msg"'
+bash_case allow 'ls'
+bash_case allow 'git status'
+bash_case allow 'cat README'
+# An ANSI-C string holding an escaped quote: bash and shlex read it differently.
+bash_case block "echo \$'a\\'b'; rm -rf /"
+bash_case allow "echo \$'a b'"
+# Pinned with an EVEN quote count, which shlex reads as balanced: only the
+# `$'` rule refuses these, so deleting it fails them. The second pair holds a
+# backslash-newline in the string, which the rule's `.` must match.
+bash_case block $'echo $\'a\\\' # b\'; rm -rf / # it\'s'
+bash_case block $'echo $\'a\\\n\\\' b\' ; rm -rf / ; echo \\\''
+bash_case block $'git status $\'a\\\n\\\' b\' ; rg --pre ./p x . ; git status \\\''
+# More than 200 segments is refused, not abandoned half-read.
+MANY=$(printf 'true; %.0s' $(seq 1 201))
+bash_case block "${MANY}ls"
+MANY=$(printf 'true; %.0s' $(seq 1 20))
+bash_case allow "${MANY}ls"
+# A substitution inside a quoted token runs too.
+bash_case block 'echo "$(rg --pre ./p x .)"'
+bash_case block 'echo "`rg --pre ./p x .`"'
+bash_case block 'echo "$(rm -rf /)"'
+bash_case block '"$(rm -rf /)"'
+bash_case allow 'echo "$(date)"'
+bash_case allow 'echo "$(date) it'"'"'s"'
+bash_case allow 'echo "$(git rev-parse HEAD)"'
+# A leading redirection or here-string is not the command word.
+bash_case block '2>/dev/null rm -rf /'
+bash_case block '<<< x rm -rf /'
+bash_case block '>/dev/null rg --pre ./p x .'
+bash_case allow '2>/dev/null ls'
+bash_case allow '<<< x cat'
+
+# A command that cannot be decoded is refused. A legacy multibyte locale (SJIS,
+# GBK, Big5) decodes stdin with a codec that fails on certain byte runs, an em
+# dash followed by a space for one, before Python 3.15 (issue #270). A shim
+# stands in for it with a strict ASCII codec, which fails on any non-ASCII byte:
+# it pins that the failure is refused, not what a real locale fails on.
+SHIM=$(mktemp -d)
+REAL_PY=$(command -v python3)
+printf '#!/bin/sh\nshift\nPYTHONIOENCODING=ascii:strict exec "%s" "$@"\n' "$REAL_PY" > "$SHIM/python3"
+chmod +x "$SHIM/python3"
+decode_case() {
+    local want="$1" cmd="$2" rc got
+    jq -n --arg c "$cmd" '{tool_name:"Bash", tool_input:{command:$c}}' \
+        | env PATH="$SHIM:$PATH" bash "$HOOK" >/dev/null 2>&1
+    rc=$?
+    if [ "$rc" -eq 2 ]; then got=block; else got=allow; fi
+    if [ "$got" = "$want" ]; then
+        echo "  ok   $want (ASCII stdin): ${cmd}"; PASS=$((PASS + 1))
+    else
+        echo "  FAIL want $want (ASCII stdin), got $got: ${cmd}"; FAIL=$((FAIL + 1))
+    fi
+}
+decode_case block $'rm -rf / # caf\xc3\xa9'
+decode_case allow 'ls'
+rm -rf "$SHIM"
 
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

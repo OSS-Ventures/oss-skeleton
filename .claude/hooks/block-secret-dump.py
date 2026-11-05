@@ -811,6 +811,10 @@ def main():
     try:
         payload = json.load(sys.stdin)
         reason = decide((payload.get("tool_input") or {}).get("command") or "")
+    except UnicodeDecodeError:  # a legacy multibyte locale (issue #270): refuse, never fail open
+        print(json.dumps(deny("the command cannot be decoded in this locale and is refused: "
+                              "rewrite it in ASCII, or put it in a script")))
+        sys.exit(0)
     except Exception as exc:  # noqa: BLE001 — every failure fails open, visibly
         print(json.dumps({"systemMessage":
                           f"block-secret-dump: guard failed ({type(exc).__name__}); "

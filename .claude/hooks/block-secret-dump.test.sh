@@ -476,5 +476,62 @@ else
 fi
 rm -rf "$HIJ"
 
+echo "--- a command that cannot be decoded is refused, never failed open (issue #270)"
+# The payload is read with the locale codec and a failed decode is refused. A
+# legacy multibyte locale (SJIS, GBK, Big5) reads bytes the way bash does there, so
+# a UTF-8 reading would see a different command than the shell runs: `ls <kanji>|;cat
+# <secret>` is one command to bash (the kanji's last byte is a lead byte that swallows
+# the `|`) and two to a UTF-8 reader, which would let the dump through.
+# A strict ASCII codec (PYTHONIOENCODING) stands in for the codec that fails on
+# certain byte runs; it fails on any non-ASCII byte, so it pins the refusal only.
+decode_raw() {
+    printf '%s' "$1" | PYTHONIOENCODING=ascii:strict python3 "$HOOK" 2>&1
+}
+decode_chk() {
+    local want="$1" payload="$2" label="$3" out got
+    out=$(decode_raw "$payload")
+    if grep -q '"deny"' <<<"$out"; then got="block"; else got="allow"; fi
+    if [ "$got" = "$want" ]; then
+        echo "  ok   $want (strict ASCII stdin): $label"; PASS=$((PASS + 1))
+    else
+        echo "  FAIL want $want (strict ASCII stdin), got $got: $label"; echo "       ${out:0:130}"
+        FAIL=$((FAIL + 1))
+    fi
+}
+decode_chk block '{"tool_name":"Bash","tool_input":{"command":"ls '$'\xff''"}}' "command bytes that are not UTF-8"
+decode_chk block '{"tool_name":"Bash","tool_input":{"command":"cat '"$E"' '$'\xc3''"}}' "a credential dump holding a truncated UTF-8 byte"
+decode_chk allow '{"tool_name":"Bash","tool_input":{"command":"cat README"}}' "cat README"
+# A KNOWN COST, not a feature: a payload whose description holds a character the
+# codec cannot decode is refused as a whole; an ASCII description is the way through.
+decode_chk block '{"tool_name":"Bash","tool_input":{"command":"git status","description":"Show status '$'\xe2\x80\x94'' short"}}' "known cost: a non-ASCII description is refused"
+# The regression a UTF-8 reading would cause, under a REAL legacy locale with the
+# system python (3.9 reads stdin with the locale codec; 3.15 defaults to UTF-8).
+SYS_PY=/usr/bin/python3
+INSTALLED_LOCALES=$(locale -a 2>/dev/null || true)   # captured: grep -q would SIGPIPE a pipe
+LEGACY_LOCALE=zh_CN.GBK
+KANJI=$'\xe4\xb8\x81'   # U+4E01, whose last UTF-8 byte is a GBK lead byte
+if [ -x "$SYS_PY" ] && [ "$("$SYS_PY" -c 'import sys; print(sys.version_info >= (3, 15))')" = False ] \
+        && grep -qx "$LEGACY_LOCALE" <<<"$INSTALLED_LOCALES"; then
+    legacy_chk() {
+        local want="$1" payload="$2" label="$3" out got
+        out=$(printf '%s' "$payload" | LC_ALL="$LEGACY_LOCALE" "$SYS_PY" -I "$HOOK" 2>&1)
+        if grep -q '"deny"' <<<"$out"; then got="block"; else got="allow"; fi
+        if [ "$got" = "$want" ]; then
+            echo "  ok   $want under $LEGACY_LOCALE: $label"; PASS=$((PASS + 1))
+        else
+            echo "  FAIL want $want under $LEGACY_LOCALE, got $got: $label"; echo "       ${out:0:130}"
+            FAIL=$((FAIL + 1))
+        fi
+    }
+    legacy_chk block '{"tool_name":"Bash","tool_input":{"command":"ls '"$KANJI"'|;cat '"$E"'"}}' "a kanji, then |;, then a dump"
+    legacy_chk block '{"tool_name":"Bash","tool_input":{"command":"ls '"$KANJI"'|&&cat '"$E"'"}}' "a kanji, then |&&, then a dump"
+    legacy_chk allow '{"tool_name":"Bash","tool_input":{"command":"cat README"}}' "cat README"
+else
+    echo "  skip legacy-locale cases: need /usr/bin/python3 before 3.15 and $LEGACY_LOCALE in \`locale -a\`; NOT verified, not counted as passed"
+fi
+# The gap named in docs/secret-dump-guard.md: a substitution glued to a word is one
+# token to this reading, so the credential name behind it goes unseen.
+chk allow "cat \$(echo x)ls $E"
+
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
