@@ -85,7 +85,16 @@ if [[ "$TOOL_NAME" == "Bash" ]]; then
     REASON=$(printf '%s' "$COMMAND" | python3 -I -c '
 import os, re, shlex, sys
 
-cmd = sys.stdin.read()
+try:
+    cmd = sys.stdin.read()
+except UnicodeDecodeError:           # a legacy multibyte locale (issue #270)
+    print("the command cannot be decoded in this locale and is refused"); sys.exit(0)
+UNREADABLE = ("the command could not be read (an unbalanced quote, for example an apostrophe "
+              "in a comment, or a trailing backslash); rewrite it: drop the apostrophe, use "
+              "`git commit -F <file>`, or put the commands in a script")
+# bash reads a backslash-quote inside $\x27...\x27 as a quote; shlex does not
+if re.search(r"\$\x27(?:[^\x27\\]|\\.)*\\\x27", cmd, re.S):   # re.S: a backslash-newline
+    print(UNREADABLE); sys.exit(0)
 # Heredoc bodies are prose: drop everything after <<MARKER up to the MARKER line.
 cmd = re.sub(r"<<-?\s*[\x27\"]?([\w.-]+)[\x27\"]?.*?^\s*\1\s*$", " ", cmd,
              flags=re.S | re.M)
@@ -107,7 +116,7 @@ lexer.commenters = ""
 try:
     tokens = list(lexer)
 except ValueError:
-    sys.exit(0)                      # unbalanced quotes: not ours to judge
+    print(UNREADABLE); sys.exit(0)   # what the guard cannot read it refuses
 
 # Every write-capable redirect. `<>` opens read-write, and `1<>` carries its fd
 # in the same token — anything not listed here falls through is_separator into
@@ -132,7 +141,7 @@ def split(tokens):
     segments.append(current)
     return segments
 
-def relex(text):
+def relex(text, strict=True):
     """A command carried inside a string: `env -S '"'"'rm -rf /'"'"'`, `sh -c '"'"'…'"'"'`.
     Skipping it as an opaque option value is a complete pass-through, so lex it
     and hand back its segments."""
@@ -142,7 +151,9 @@ def relex(text):
     try:
         return split(list(lx))
     except ValueError:
-        return []
+        if strict:
+            print(UNREADABLE); sys.exit(0)
+        return []                    # a crude $( ) cut that is no command: not a refusal
 
 segments = split(tokens)
 
@@ -197,7 +208,7 @@ HOOKED = {"commit": {"--no-verify", "-n"}, "push": {"--no-verify"},
 HOOKED_VALUE_SHORTS = {"commit": set("mFCctSu"), "am": set("CpS")}
 # Per hooked subcommand, the free-text options that consume the NEXT token as
 # their value, so that token is a message and not an option: git commits
-# `git commit -m --no-veri` with that subject. Drawn from GIT_TEXT_OPTS, minus
+# `git commit -m --no-veri` with that subject. Minus
 # what is not a separate value here: -S/--gpg-sign takes its key stuck or not at
 # all, and -m is a boolean for am and rebase. Skipping one of those would read
 # the option after it as a value, which fails open.
@@ -306,12 +317,6 @@ GIT_CFG_SAFE = re.compile(
     r"|submodule\.recurse|checkout\.defaultremote)$",
     re.I)
 
-# Options whose value carries free text a human wrote. Their value is skipped, so
-# `git commit -m "--upload-pack=x"` is a message and not an option — the guard
-# firing on its own documentation is the failure this file exists to avoid.
-GIT_TEXT_OPTS = {"-m", "--message", "-F", "--file", "-C", "--reuse-message",
-                 "-t", "--template", "--author", "--date", "-S", "--gpg-sign"}
-
 KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "coproc",
             "builtin", "{", "}", "!", "$"}
 # wrapper -> the wrapper'"'"'s own options that take a separate value. A
@@ -348,6 +353,13 @@ def command_at(seg, nested):
     i, privileged = 0, False
     while i < len(seg):
         t = seg[i]
+        # A leading redirection or here-string is not the command word.
+        if t and set(t) <= set("<>&|"):
+            i += 2
+            continue
+        if t.isdigit() and i + 1 < len(seg) and set(seg[i + 1]) <= set("<>&|"):
+            i += 1
+            continue
         if t in KEYWORDS or ("=" in t and not t.startswith("-")):
             i += 1
             continue
@@ -401,13 +413,18 @@ queue, seen = list(segments), 0
 while queue:
     seg = queue.pop(0)
     seen += 1
-    if seen > 200:                   # a pathological nest is not a real command
-        break
+    if seen > 200:
+        block("more than 200 command segments: split the command")
     # A redirection onto a disk device is destructive whatever the command is.
     for j, t in enumerate(seg):
         if t in REDIRECTS and j + 1 < len(seg) and BLOCK_DEVICE.match(seg[j + 1]):
             block("redirecting onto %s overwrites a disk" % seg[j + 1])
 
+    # A $( ) or backtick body inside a token (a quoted substitution) runs too. The
+    # cut is crude (a `$(date)` followed by prose), so a body that does not lex is skipped.
+    for t in seg:
+        for body in re.findall(r"\$\((.*)", t) + re.findall(r"`([^`]*)", t):
+            queue.extend(relex(body, strict=False))
     nested = []
     i, privileged = command_at(seg, nested)
     queue.extend(nested)
@@ -489,15 +506,8 @@ while queue:
     # long option: `git fetch --upl=<cmd> <repo>` runs <cmd>, verified, and so do
     # --uplo and --uploa. Three characters is where ambiguity stops (`--up` is
     # rejected), so that is the floor.
-    skip_next = False
     for j, t in enumerate(rest):
-        if skip_next:
-            skip_next = False
-            continue
         name = t.split("=", 1)[0]
-        if name in GIT_TEXT_OPTS:
-            skip_next = "=" not in t
-            continue
         if not name.startswith("--") or len(name) < 5:
             continue
         # No value means nothing for git to run; it errors out instead.
