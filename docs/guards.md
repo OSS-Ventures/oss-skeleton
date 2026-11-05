@@ -88,11 +88,14 @@ a prefix. So:
 | Rule | Matches | Does not match |
 | ---- | ------- | -------------- |
 | `Bash(git diff:*)` | `git diff`, `git diff --stat` | `git difftool` |
-| `Bash(git fetch:*)` | `git fetch origin`, `git fetch --all` | `git -c core.pager=x fetch` |
+| `Bash(git fetch origin)` — exact | `git fetch origin` | `git fetch origin --prune`, `git fetch --all` |
 | `Bash(ls*)` — no space | `ls -la`, `lsof` | |
 | `Bash(git fetch)` — no wildcard | `git fetch` | `git fetch origin`, `git fetch --upload-pack=<cmd>` |
 
-The last row is the one an instrument gets wrong in the dangerous direction:
+A removed rule matches nothing: `Bash(rg:*)` went on 2026-11-05, so every `rg`
+command prompts.
+
+The no-wildcard row is the one an instrument gets wrong in the dangerous direction:
 read as a prefix, an exact rule makes a form look auto-approved when it prompts,
 which overstates the guard's mandatory surface. `.claude/bin/allowlist-reach`
 reads each rule by its ending, and its suite pins the exact case.
@@ -130,8 +133,8 @@ the claim — the mismatch `docs/standards.md` § Conventions names.
 
 | Form | Auto-approved? |
 | ---- | -------------- |
-| `git fetch --upload-pack=<cmd> <repo>` | **yes**, via `Bash(git fetch:*)` — and the hook blocks it |
-| `git fetch --upl=<cmd> <repo>` (abbreviation) | **yes**, same rule — hook blocks it |
+| `git fetch --upload-pack=<cmd> <repo>` | no since 2026-11-05 (was: via `Bash(git fetch:*)`); the hook still blocks it |
+| `git fetch --upl=<cmd> <repo>` (abbreviation) | no since 2026-11-05; the hook still blocks it |
 | `git -c core.sshCommand=<cmd> fetch ssh://…` | no |
 | `git -c alias.X='!<cmd>' X` | no |
 | `git -c core.fsmonitor=<cmd> status` | no |
@@ -144,13 +147,15 @@ the claim — the mismatch `docs/standards.md` § Conventions names.
 | `git filter-branch --tree-filter '<cmd>'` | no |
 | `git config core.sshCommand '<cmd>'` | no |
 | `GIT_SSH_COMMAND='<cmd>' git fetch ssh://…` | no |
-| `rg --pre <script> <pattern> <file>` | **yes**, via `Bash(rg:*)` — and the guard blocks it |
-| `rg --hostname-bin <script> …` | **yes**, same rule — guard blocks it |
+| `rg --pre <script> <pattern> <file>` | no since 2026-11-05 (was: via `Bash(rg:*)`); the guard still blocks it |
+| `rg --hostname-bin <script> …` | no since 2026-11-05; the guard still blocks it |
 | `gh api -X POST /repos/o/r/git/refs` | no |
 
-**Four** are auto-approved — two git forms (an option and its abbreviation, which
-git treats as the same option and the counting must too) and two ripgrep forms
-— and the guard blocks all four. The other thirteen do not begin with an
+**None** is auto-approved since 2026-11-05, when `Bash(rg:*)` was removed and
+`Bash(git fetch:*)` became the exact `Bash(git fetch)` and `Bash(git fetch origin)`.
+Before that four were — two git forms (an option and its abbreviation, which
+git treats as the same option and the counting must too) and two ripgrep forms —
+and the guard blocked all four; it still does, as defence in depth. The other thirteen do not begin with an
 allowlisted prefix, so they prompt a human, which is where an irreducibly
 dangerous command belongs. ripgrep, unlike git, refuses abbreviations, so the
 two exact names are the whole of it there.
@@ -169,10 +174,13 @@ rg --help | grep -oE "^    (-[A-Za-z] [A-Z_]+, )?--[a-z-]+=[A-Z]"
 
 14 short and 35 long, on ripgrep 14.1.1.
 
-Those four are the guard's whole mandatory surface **as measured**, and that
+Those four forms were the guard's whole mandatory surface **as measured**, and
+they stay in the probe set, whose answer is now none auto-approved. The
 qualifier is the honest part. The table probes *forms*, and its seventeen forms
 concentrate on two prefixes — `git fetch` and `rg` — out of everything
-`.claude/settings.json` allowlists. Every other rule — the rest of `git`,
+`.claude/settings.json` allowlists; `rg` is no longer allowlisted, so only
+`git fetch` is probed against an allowlisted rule, and the exact `git fetch
+origin` is not probed. Every other rule — the rest of `git`,
 `gh pr`, `gh issue`, the `terraform` and `.claude/bin/tf-apply` prefixes,
 `.claude/bin/codex-run`, and `.claude/bin/gcloud-read`, whose own suite pins
 what it runs (§ The gcloud read wrapper) — has no probe, so it is **unmeasured, not clean**. The
@@ -180,7 +188,8 @@ exact count is not written here on purpose: it already went stale once, when
 the `tf-apply` prefixes joined the allowlist and this sentence did not.
 `.claude/bin/allowlist-reach` prints the current count and the exact list.
 Widening the probe is how the unmeasured share shrinks; until it does, the claim
-these four bound is a claim about `git fetch` and `rg`.
+these forms bound is a claim about `git fetch` and `rg`, which prints 0 of 17
+forms reaching the allowlist.
 
 **Gaps deliberately not guarded, and the reason is the same for all of them:**
 `terraform` is allowlisted at six prefixes and terraform executes programs —
@@ -201,8 +210,10 @@ them as two.
 The allowlist grants `terraform init` only as the exact settings rule
 `Bash(terraform init -backend=false)`: Terraform flags are last-wins, so a prefix
 rule would let a later `-backend=true -migrate-state` override it, and any other
-init (a bare `terraform init` reaches the backend) prompts. Codex grants no `init`
-at all, because a `prefix_rule` cannot be exact. The skeleton retires the earlier
+init (a bare `terraform init` reaches the backend) prompts. Codex grants no `init`,
+no `git fetch` and no `rg` at all, because a `prefix_rule` cannot be exact and
+Codex has no hook behind it: the shipped block grants none of the last two, pinned
+by the named test in `.skeleton/codex-block.test.sh`; `terraform init` is not probed. The skeleton retires the earlier
 prefix entries in `.skeleton/required-settings.json` (`retired.allow`), which
 `settings-merge` removes from a project when present exactly.
 
@@ -744,10 +755,9 @@ bash and this reading still differ in places: a legacy multibyte locale, the
 named gaps below (about 1.3% of the real commands measured had a quoted
 substitution body that is skipped), and constructions nobody writes by accident.
 Against a model trying to evade them they are a speed bump; the boundary is the
-prompt.** The allowlist still grants
-`Bash(rg:*)` and `Bash(git fetch:*)`, which the table in § The bounded
-completeness target lists as granting an option that runs a program; narrowing
-them is a separate decision, not part of the floor.
+prompt.** The allowlist no longer grants
+`Bash(rg:*)` or `Bash(git fetch:*)` (narrowed 2026-11-05, § The bounded
+completeness target); the guards' own blocks of `--pre` and `--upload-pack` stay.
 
 `dangerous-actions-blocker.sh` refuses, with one fixed message that names no
 input: a command shlex cannot read (an unbalanced quote, for example an

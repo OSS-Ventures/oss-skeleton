@@ -59,6 +59,24 @@ expect "a bare-star prefix rule reaches it, without a word boundary" bare "$FETC
 tree boundary 'Bash(git fetc:*)'
 expect "a :* prefix rule does not reach past its word boundary" boundary "$FETCH" "no"
 
+# --- the real allowlist, narrowed -------------------------------------------
+# rg and the git fetch wildcard were removed from what Claude Code auto-approves;
+# the hook blocks stay as defence in depth. The real settings must reach neither.
+echo "allowlist-reach on the real settings:"
+mkdir -p "$TMP/real/.claude/bin"
+cp "$SCRIPT" "$TMP/real/.claude/bin/allowlist-reach"
+# The skeleton's own owned file, never the project's settings: a downstream project may
+# widen its allowlist and this suite must still pin what the skeleton ships.
+jq '{permissions: {allow: .permissions.allow}}' "$HERE/../../.skeleton/required-settings.json" \
+    > "$TMP/real/.claude/settings.json"
+expect "the real allowlist does not reach git fetch --upload-pack" real "$FETCH" "no"
+expect "the real allowlist does not reach rg --pre" real 'rg --pre CMD needle file.txt' "no"
+expect "the real allowlist does not reach rg --hostname-bin" real 'rg --hostname-bin CMD needle file.txt' "no"
+jq -e '.permissions.allow | (index("Bash(git fetch origin)") != null) and (index("Bash(git fetch)") != null)' \
+    "$TMP/real/.claude/settings.json" >/dev/null \
+    && { echo "  ok   git fetch and git fetch origin stay auto-approved (must remain allowed)"; PASS=$((PASS + 1)); } \
+    || { echo "  FAIL git fetch and git fetch origin stay auto-approved"; FAIL=$((FAIL + 1)); }
+
 # --- --check: the ask half of the infrastructure guard -----------------------
 REAL_RULES="$HERE/../../.codex/rules/default.rules"
 ALLOW_ONLY_RULES='prefix_rule(pattern = ["terraform", "plan"], decision = "allow")

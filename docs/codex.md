@@ -190,11 +190,14 @@ the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md)
 ## Permissions
 
 `.codex/rules/default.rules` mirrors `.claude/settings.json`'s allowlist with
-`prefix_rule` entries, in two parts. Between `# skeleton:begin` and
+`prefix_rule` entries, in two parts, except what a `prefix_rule` cannot make exact:
+`git fetch` and `rg` (whose `--upload-pack` and `--pre` run a program) are not
+allowed here, so they prompt, and the exact `Bash(terraform init -backend=false)` is not mirrored. A sync drops an old `allow` line for either from a
+project's block with the printed notice, and does not refuse (they are not guards). Between `# skeleton:begin` and
 `# skeleton:end` sit the skeleton's rules, the Codex form of the `Bash` entries
 `.skeleton/required-settings.json` requires in `settings.json`; below the end
 marker sit the project's own, kept in step with its own `permissions.allow` by
-hand (`.claude/rules/skeleton-hooks.md` § Codex — `.codex/rules/`). The sync rewrites the block with
+hand (`.claude/rules/skeleton-hooks.md` § Codex — `.codex/rules/`); `allowlist-reach --check` does not judge a project's own rules for `rg` or `git fetch`, and an unmarked rules file keeps its old grants until the project deletes them by hand. The sync rewrites the block with
 `.skeleton/codex-block`, prints every line it drops, and refuses — writing
 nothing — when a dropped line is a guard, a rule whose decision is set to
 anything but `"allow"`, since a forbidden or prompt rule put inside the block would
