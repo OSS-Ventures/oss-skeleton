@@ -1587,9 +1587,9 @@ text = open(path, encoding="utf-8").read()
 sys.exit(0 if text.count(old) == 1 and open(path, "w", encoding="utf-8").write(text.replace(old, new)) else 1)
 PY
   rm -f "$work/mut-$name.json"
-  node "$mut/collect.mjs" "$work/b-$bundle" --template --out "$work/mut-$name.json" ${pwargs[@]+"${pwargs[@]}"} "$@" >/dev/null 2>&1; local rc=$?
+  node "$mut/collect.mjs" "$work/b-$bundle" ${MUT_MODE_FLAG---template} --out "$work/mut-$name.json" ${pwargs[@]+"${pwargs[@]}"} "$@" >/dev/null 2>&1; local rc=$?
   # the mutant must WRITE its raw file (status ok) before the expression is judged: a mutant that crashes is not a kill
-  check "mutant $name: the mutant ran and wrote its raw file" chk expr "$work/mut-$name.json" "raw['render']['status'] == 'ok'" "$rc"
+  check "mutant $name: the mutant ran and wrote its raw file" chk expr "$work/mut-$name.json" "raw['render']['status'] == '${MUT_STATUS:-ok}' and '${MUT_REASON:-}' in (raw['render'].get('reason') or '')" "$rc"
   check "mutant $name: the expression that pins the rule fails" bash -c '! python3 -I "$0" expr "$1" "$2" "$3" >/dev/null 2>&1' "$work/chk.py" "$work/mut-$name.json" "$expr" "$rc"
 }
 jsmutant no-template-flag collect.mjs 'if (arg === "--template") { opts.template = true; continue; }' 'if (arg === "--template") { continue; }' "$TPL_RAW"
@@ -1610,7 +1610,7 @@ REV_DUP="[n for n in nodes if n['tag'] == 'sc-if' and n['attrs'].get('test') == 
 REV_PARSED="raw['render']['mode'] == 'template' and all(not any(c['parent'] == n['i'] for c in nodes) for n in nodes if n['tag'] == 'sc-if' and n['attrs']['test'] in ('ta', 'tb')) and [n['visible'] for n in nodes if n['own_text'] in ('Branch A content', 'Act')] == [False, False]"
 bprobe tplrev "template review page: the parser empties an sc-if in a table, CSS hides a branch's content, an sc-if title hole is read once and counted once" "rc == 0 and $REV_DUP and $REV_PARSED" --template
 "$here/artifact-extract" "$work/b-tplrev" --template --out "$work/u-tplrev.json" --raw "$work/r-tplrev.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
-REV_UNITS="rc == 3 and sorted(x['id'] for x in units if x['kind'] == 'branch') == ['main/branch:ha', 'main/branch:ha/branch:hb', 'main/branch:rb', 'main/branch:ta', 'main/branch:tb', 'main/branch:w-a-1', 'main/branch:w-b-1', 'main/branch:z'] and cov['renumbered_ties'] == [] and cov['holes'] == 1 and [x['parent'] for x in named('text', 'Branch A content')] == ['main/branch:ha'] and [x['parent'] for x in named('control', 'Act')] == ['main/branch:ha/branch:hb'] and len([n for n in cov['notes'] if 'no content in the page the browser parsed' in n and ('\"test\": \"ta\"' in n or '\"test\": \"tb\"' in n)]) == 2 and [x['condition']['attrs']['role'] for x in units if x['id'] == 'main/branch:rb'] == ['button']"
+REV_UNITS="rc == 3 and sorted(x['id'] for x in units if x['kind'] == 'branch') == ['main/branch:ha', 'main/branch:ha/branch:hb', 'main/branch:rb', 'main/branch:ta', 'main/branch:tb', 'main/branch:w-a-1', 'main/branch:w-b-1', 'main/branch:z'] and cov['renumbered_ties'] == [] and cov['holes'] == 1 and [x['parent'] for x in named('text', 'Branch A content')] == ['main/branch:ha'] and [x['parent'] for x in named('control', 'Act')] == ['main/branch:ha/branch:hb'] and len([n for n in cov['notes'] if 'no content in the page the browser parsed' in n and ('\"test\": \"ta\"' in n or '\"test\": \"tb\"' in n)]) == 2 and [x['condition']['attrs']['role'] for x in units if x['id'] == 'main/branch:rb'] == ['button'] and [n for n in cov['notes'] if 'just before a table' in n] == [n for n in cov['notes'] if 'just before a table' in n and '\"test\": \"z\"' in n] != [] and len([n for n in cov['notes'] if 'just before a table' in n]) == 1"
 check "template review units: a childless branch is noted by condition, hidden content is the branch's, the two boards and the role=button branch keep their ids" chk units "$REV_UNITS" "$work/u-tplrev.json" "$rc"
 bprobe tplclean "template with no hole and no sc-if: still ready unknown, readiness counts nothing" "rc == 0 and raw['render']['mode'] == 'template' and raw['render']['ready'] == 'unknown' and raw['render']['readiness']['holes'] == 0 and raw['render']['readiness']['unresolved'] == 0 and len(nodes) > 2" --template
 cat >"$work/render-lone.html" <<'HTML'
@@ -1618,15 +1618,87 @@ cat >"$work/render-lone.html" <<'HTML'
 HTML
 "$here/artifact-extract" "$work/render-lone.html" --out "$work/u-lone.json" --raw "$work/r-lone.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
 LONE_UNITS="rc == 0 and cov['complete'] is True and [x['id'] for x in named('text', 'Type {{ to open a variable')] == ['main/text:type-to-open']"
-check "a lone {{ on a complete render page keeps its name and its id (must remain allowed)" chk units "$LONE_UNITS" "$work/u-lone.json" "$rc"
+lone_check() { # a rare failure must be diagnosable: print what the render said
+  chk units "$LONE_UNITS" "$work/u-lone.json" "$rc" && return 0
+  python3 -I -c 'import json, sys
+r = json.load(open(sys.argv[1]))["render"]
+print("  render.ready=%r render.settle=%r render.reason=%r" % (r.get("ready"), r.get("settle"), r.get("reason")))' "$work/r-lone.json" 2>&1
+  return 1
+}
+check "a lone {{ on a complete render page keeps its name and its id (must remain allowed)" lone_check
 unitmutant lone-brace unitparts.py 'end = r"(?:\}\}|$)" if unterminated else r"\}\}"' 'end = r"(?:\}\}|$)"' "$work/r-lone.json" "$LONE_UNITS"
 unitmutant hidden-content units.py ' or (self.template and self.in_branch(i))}' ' or (self.template and self.nodes[i]["tag"].lower() == BRANCH_TAG)}' "$work/r-tplrev.json" "$REV_UNITS"
-unitmutant empty-branch-note units.py 'notes = [*notes, *import_notes(m), *empty_branch_notes(m)]' 'notes = [*notes, *import_notes(m)]' "$work/r-tplrev.json" "$REV_UNITS"
+unitmutant empty-branch-note units.py 'notes = [*notes, *import_notes(m), *empty_branch_notes(m), *hidden_outside_notes(m)]' 'notes = [*notes, *import_notes(m), *hidden_outside_notes(m)]' "$work/r-tplrev.json" "$REV_UNITS"
 unitmutant branch-before-control units.py 'if template and tag == BRANCH_TAG:' 'if template and tag == BRANCH_TAG and not n["interactive"]:' "$work/r-tplrev.json" "$REV_UNITS"
 unitmutant init-chain unitparts.py 'for j in (i, *m.ancestors(i)):' 'for j in (i,):' "$work/r-tplrev.json" "$REV_UNITS"
 MUT_BUNDLE=tplrev jsmutant sc-if-attrs-twice collector.js 'const attrs = el.localName === "sc-if" ? Array.from(el.attributes, (a) => a.value) : HOLE_ATTRS.map((a) => el.getAttribute(a) || "");' 'const attrs = [...HOLE_ATTRS.map((a) => el.getAttribute(a) || ""), ...(el.localName === "sc-if" ? Array.from(el.attributes, (a) => a.value) : [])];' "$REV_DUP"
 MUT_BUNDLE=tplclean jsmutant template-ready collect.mjs 'const ready = firstReason || opts.template ? "unknown" : readiness(rec);' 'const ready = firstReason ? "unknown" : readiness(rec);' "raw['render']['ready'] == 'unknown'"
 jsmutant hole-grammar collector.js '/\{\{[\s\S]*?\}\}/g' '/\{\{[\s\S]*\}\}/g' "$TPL_CUT"
+
+# residuals of the review of the template lot (issue 276): a branch is named by its condition and init-* first, content only in
+# hidden branches is read, an sc-if moved out of a table beside kept content is noted
+bundle_copy rt-template-names tplnames
+"$here/artifact-extract" "$work/b-tplnames" --template --out "$work/u-tplnames.json" --raw "$work/r-tplnames.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
+NAMES_UNITS="rc == 3 and sorted(x['id'] for x in units if x['kind'] == 'branch') == ['main/branch:open-a', 'main/branch:open-b', 'main/branch:rb']"
+check "titled sc-if branches with different init-* get two ids, a role=button branch is slugged by its condition (no hiding CSS)" chk units "$NAMES_UNITS" "$work/u-tplnames.json" "$rc"
+bundle_copy rt-template-names tplretitle
+sed 's/title="Tickets"/title="Open tickets"/' "$fx/rt-template-names/page.html" >"$work/b-tplretitle/page.html"
+"$here/artifact-extract" "$work/b-tplretitle" --template --out "$work/u-tplretitle.json" --raw "$work/r-tplretitle.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
+check "retitling a branch does not rename it (must remain allowed)" chk units "$NAMES_UNITS" "$work/u-tplretitle.json" "$rc"
+unitmutant name-first units.py 'cands = [by_name, ident] if holed or twin else [ident]' 'cands = [by_name, ident]' "$work/r-tplnames.json" "$NAMES_UNITS"
+bundle_copy rt-template-hidden tplhidden
+HIDDEN_RAW="rc == 0 and raw['render']['status'] == 'ok' and raw['render']['mode'] == 'template'"
+bprobe tplhidden "template: a canvas whose content sits only in branches hidden by CSS is read, not refused as empty" "$HIDDEN_RAW" --template
+"$here/artifact-extract" "$work/b-tplhidden" --template --out "$work/u-tplhidden.json" --raw "$work/r-tplhidden.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
+check "template hidden-only canvas: units exit 3, the hidden content is the branches'" chk units "rc == 3 and [x['id'] for x in units if x['kind'] == 'branch'] == ['branch:a', 'branch:b']" "$work/u-tplhidden.json" "$rc"
+printf '<!doctype html><html><head><title>Empty</title></head><body></body></html>\n' >"$work/tplempty.html"
+collect "$work/tplempty.html" "$work/tplempty.json" --template; rc=$?
+check "template: a page with really no content still fails as an empty render (must remain allowed)" chk expr "$work/tplempty.json" "rc == 1 and raw['render']['status'] == 'failed' and 'empty render' in raw['render']['reason']" "$rc"
+MUT_REASON='empty render' MUT_STATUS=failed MUT_BUNDLE=tplhidden jsmutant branch-count collect.mjs 'n.visible || (template && inBranch(nodes, n))' 'n.visible' "$HIDDEN_RAW" 
+bundle_copy rt-template-moved tplmoved
+"$here/artifact-extract" "$work/b-tplmoved" --template --out "$work/u-tplmoved.json" --raw "$work/r-tplmoved.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
+BT="[n for n in cov['notes'] if 'just before a table' in n]"
+MOVED_UNITS="rc == 3 and not any('no content in the page the browser parsed' in n for n in cov['notes']) and sorted(n.split('too: ', 1)[1] for n in $BT) == ['{\"test\": \"legit\"}', '{\"test\": \"mv\"}'] and len([x for x in units if x['kind'] == 'branch']) == 6"
+check "template: an sc-if before a table is noted with the true wording (moved or authored); one in a cell, before other content, or moved with a foster-parented neighbour (a known limit) is not" chk units "$MOVED_UNITS" "$work/u-tplmoved.json" "$rc"
+unitmutant before-table units.py 'for i in branches if i not in empty and before_table(i))]' 'for i in branches if False)]' "$work/r-tplmoved.json" "$MOVED_UNITS"
+
+# a hole in a condition: the name tells two branches under one init-* apart
+bundle_copy rt-template-holes tplholes
+"$here/artifact-extract" "$work/b-tplholes" --template --out "$work/u-tplholes.json" --raw "$work/r-tplholes.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
+HOLES_UNITS="rc == 3 and sorted(x['id'] for x in units if x['kind'] == 'branch') == ['main/branch:a-b', 'main/branch:admin-footer', 'main/branch:admin-tools', 'main/branch:closed-a', 'main/branch:open-a', 'main/branch:seen-first-b', 'main/branch:seen-second-b', 'main/branch:solo-title']"
+check "template: branches whose condition is a hole, or equal once holes are removed, keep distinct ids under one init-* (named by title, then init-*)" chk units "$HOLES_UNITS" "$work/u-tplholes.json" "$rc"
+unitmutant hole-condition-name units.py 'holed = any(" ".join(cut(t, i).split()) != " ".join(t.split()) for t in test)' 'holed = False' "$work/r-tplholes.json" "$HOLES_UNITS"
+unitmutant lone-brace-is-no-hole units.py 'holed = any(" ".join(cut(t, i).split()) != " ".join(t.split()) for t in test)' 'holed = any("{{" in t for t in test)' "$work/r-tplholes.json" "$HOLES_UNITS"
+unitmutant equal-condition-tiebreak units.py 'cands = [by_name, ident] if holed or twin else [ident]' 'cands = [by_name, ident] if holed else [ident]' "$work/r-tplholes.json" "$HOLES_UNITS"
+# the same page under the documented JavaScript-off CSS: the hidden sc-if has no accessibility name, its title attribute names it
+bundle_copy rt-template-holes-hidden tplholeshidden
+"$here/artifact-extract" "$work/b-tplholeshidden" --template --out "$work/u-tplholeshidden.json" --raw "$work/r-tplholeshidden.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
+check "template: with sc-if:not(:defined){display:none} the branches keep the same ids (the title attribute is the name)" chk units "$HOLES_UNITS" "$work/u-tplholeshidden.json" "$rc"
+unitmutant attrs-title-name units.py 'name = name or next((c for c in (cut(attrs.get(a, ""), i) for a in ("aria-label", "title")) if c), "")' 'name = name' "$work/r-tplholeshidden.json" "$HOLES_UNITS"
+# an ordinary page: a select, a hidden input, an icon in a button and a hidden image outside any branch
+bundle_copy rt-template-filters tplfilters
+"$here/artifact-extract" "$work/b-tplfilters" --template --out "$work/u-tplfilters.json" --raw "$work/r-tplfilters.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
+FILTERS_UNITS="rc == 3 and len([n for n in cov['notes'] if n.startswith('1 node(s)') and 'hidden and outside any branch' in n]) == 1"
+check "template: the options of a shown select and a hidden input are not counted as hidden content (must remain allowed); the aria-hidden icon of a shown button is the one node counted" chk units "$FILTERS_UNITS" "$work/u-tplfilters.json" "$rc"
+unitmutant hidden-outside-controls units.py 'and not n["own_text"].startswith("[input type=hidden]") and not read_elsewhere(i))' 'and not n["own_text"].startswith("[input type=hidden]"))' "$work/r-tplfilters.json" "$FILTERS_UNITS"
+unitmutant hidden-outside-input units.py 'and not n["own_text"].startswith("[input type=hidden]") and not read_elsewhere(i))' 'and not read_elsewhere(i))' "$work/r-tplfilters.json" "$FILTERS_UNITS"
+# the always-shown content that CSS hides is counted in a note; a page with none gets no such note
+bundle_copy rt-template-always tplalways
+bprobe tplalways "template: a canvas whose always-shown content is hidden is still read" "rc == 0 and raw['render']['status'] == 'ok'" --template
+"$here/artifact-extract" "$work/b-tplalways" --template --out "$work/u-tplalways.json" --raw "$work/r-tplalways.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
+ALWAYS_UNITS="rc == 3 and len([n for n in cov['notes'] if n.startswith('2 node(s) with text, a name or a control are hidden and outside any branch') and ':not(:defined)' in n]) == 1"
+check "template: hidden always-shown nodes outside every branch are counted in a coverage note (exit 3)" chk units "$ALWAYS_UNITS" "$work/u-tplalways.json" "$rc"
+check "template: a canvas with no hidden node outside a branch gets no such note (must remain allowed)" chk units "not any('hidden and outside any branch' in n for n in cov['notes'])" "$work/u-tplhidden.json" 3
+unitmutant hidden-outside-note units.py '*empty_branch_notes(m), *hidden_outside_notes(m)]' '*empty_branch_notes(m)]' "$work/r-tplalways.json" "$ALWAYS_UNITS"
+# the gate's real boundary: only branch content counts, only in template mode
+bundle_copy rt-template-divhidden tpldivhidden
+collect "$work/b-tpldivhidden" "$work/b-tpldivhidden.json" --template; rc=$?
+REFUSED="rc == 1 and raw['render']['status'] == 'failed' and 'empty render' in raw['render']['reason']"
+check "template: a hidden div of three paragraphs outside any branch is still refused as an empty render" chk expr "$work/b-tpldivhidden.json" "$REFUSED" "$rc"
+collect "$work/b-tplhidden" "$work/b-tplhidden-render.json"; rc=$?
+check "render mode: a canvas of hidden branches is still refused as an empty render" chk expr "$work/b-tplhidden-render.json" "$REFUSED" "$rc"
+MUT_BUNDLE=tpldivhidden jsmutant count-all-template collect.mjs 'n.visible || (template && inBranch(nodes, n))' 'n.visible || template' "$REFUSED"
+MUT_MODE_FLAG= MUT_BUNDLE=tplhidden jsmutant count-branch-in-render collect.mjs 'n.visible || (template && inBranch(nodes, n))' 'n.visible || inBranch(nodes, n)' "$REFUSED"
 
 # Chromium's sandbox: Playwright adds --no-sandbox unless chromiumSandbox is true. A stub
 # playwright records the launch options of the real one; the default must ask for the

@@ -53,6 +53,12 @@ IMPORT_NOTE = "dc-import not resolved without JavaScript, only the entry is inve
 EMPTY_BRANCH_NOTE = ("template branch with no content in the page the browser parsed: the HTML parser may have moved or "
                      "dropped what the markup holds inside it (an sc-if in a table context, a template or a noscript "
                      "element), so its content may be missing and may stand outside the branch as always shown")
+BEFORE_TABLE_NOTE = ("template branch just before a table: the HTML parser may have moved it out of the table that follows "
+                     "(its rows can then stand in the table as always shown); an sc-if written just before a table gets "
+                     "this note too")
+HIDDEN_OUTSIDE_NOTE = ("%d node(s) with text, a name or a control are hidden and outside any branch, so they are on no unit: "
+                       "CSS such as `:not(:defined){display:none}` hides undefined custom elements while JavaScript is "
+                       "off, the usual cause")
 UNREADABLE_ROLE = "shadow-host-unreadable"
 # `sampled-span`: a text under a native button or link, skipped once another reached its owner's state, whatever it shows.
 # `sampled`: a twin of a control that was clicked and succeeded (an equivalence class).
@@ -85,6 +91,7 @@ class Model:
         # in the markup: a branch left out would put its content under the parent and its condition nowhere, and
         # content hidden by CSS (`sc-if:not(:defined){display:none}`, which is the state of every sc-if with
         # JavaScript off, `hidden`, `aria-hidden`) would be on no unit and in no note. Counting it cannot drop content.
+        # Mirrored in collect.mjs: `inBranch` and `failureReason` (the empty-render gate counts the same nodes).
         self.shown = {i for i in self.nodes if self.nodes[i]["visible"] or (self.template and self.in_branch(i))}
         self.visible = sorted(self.shown)
         self.revealed_by = {}
@@ -214,21 +221,39 @@ def slug_for(m, i, kind):
     def cut(text, node):
         return strip_holes(text, m.carries_holes(node))
 
-    cands = [cut(n["name"], i)]
+    # A branch is named by its condition and init-* values first: a title, an aria-label or a role=button text
+    # would rename it on a retitle and tie two boards that differ only in an init-*. The name is the fallback, except
+    # for a condition that carries a hole: its text is gone from the slug, so two such branches under the same
+    # init-* would tie; their name, then the init-* values, tells them apart.
+    name = cut(n["name"], i)
+    cands = []
+    if kind == "branch":
+        # A hidden sc-if has no accessibility name (JavaScript off, `sc-if:not(:defined){display:none}`): its own
+        # aria-label, then title (the accessible-name order), are always in the raw.
+        attrs = n.get("attrs", {})
+        name = name or next((c for c in (cut(attrs.get(a, ""), i) for a in ("aria-label", "title")) if c), "")
+        test, inits = branch_identity(m, i)
+        ident = " ".join(cut(v, i) for v in (*test, *inits))
+        by_name = " ".join([name, *(cut(v, i) for v in inits)]) if name else ""
+        # The name leads when the condition's text is gone from the slug (a hole in it; a lone `{{` is no hole and
+        # is kept) or when a sibling branch has the same identity: otherwise the two would tie.
+        holed = any(" ".join(cut(t, i).split()) != " ".join(t.split()) for t in test)
+        twin = any(j != i and m.nodes[j]["tag"].lower() == BRANCH_TAG and branch_identity(m, j) == branch_identity(m, i)
+                   for j in m.children.get(m.parent(i), []))
+        cands = [by_name, ident] if holed or twin else [ident]
+    cands.append(name)
     if kind in HEADING_KINDS:
         h = m.heading_node(i)
         cands.append(cut(m.heading(i), h) if h is not None else "")
-    if kind == "branch":
-        cands.append(" ".join(cut(v, i) for v in branch_identity(m, i)))
     cands += [" ".join(cut(m.text(i), m.text_node(i)).split()[:4]), n["role"], n["tag"]]
     return next((s for s in (fold(c, keep) for c in cands) if s), kind)
 
 
 def branch_identity(m, i):
-    """What a branch's slug says: its condition (`test`) and the init-* attributes in force, sorted by name.
+    """What a branch's slug says: (its condition (`test`) as a list of 0 or 1, the init-* values in force sorted by name).
     Never its class, style or id: a restyle must not rename the branch and every id under it."""
     test = m.nodes[i].get("attrs", {}).get(CONDITION_ATTR)
-    return [*([test] if test is not None else []), *(v for _, v in sorted(init_attrs(m, i, below_branch=True).items()))]
+    return ([test] if test is not None else []), [v for _, v in sorted(init_attrs(m, i, below_branch=True).items())]
 
 
 def parent_unit(m, owners, i):
@@ -398,10 +423,33 @@ def import_notes(m):
 
 
 def empty_branch_notes(m):
-    """One note per sc-if with no child node and no text of its own, in document order, naming its condition."""
-    return [f"{EMPTY_BRANCH_NOTE}: " + json.dumps(m.nodes[i].get("attrs", {}), sort_keys=True, ensure_ascii=False)
-            for i in sorted(m.nodes)
-            if m.nodes[i]["tag"].lower() == BRANCH_TAG and not m.children.get(i) and not m.nodes[i]["own_text"]]
+    """One note per sc-if with no child node and no text of its own, then one per other sc-if just before a table (the
+    HTML parser puts an sc-if it moved out of a table context there, keeping some of its content), naming its
+    condition. Known limit: a moved sc-if followed by another foster-parented element, or closed early by a block
+    in a `p`, gets no note (SCHEMA.md § Template mode)."""
+    def before_table(i):
+        later = m.children.get(m.parent(i), [])
+        nxt = next((j for j in later if j > i and m.nodes[j]["tag"].lower() != BRANCH_TAG), None)
+        return nxt is not None and m.nodes[nxt]["tag"].lower() == "table"
+    def note(text, i):
+        return f"{text}: " + json.dumps(m.nodes[i].get("attrs", {}), sort_keys=True, ensure_ascii=False)
+    branches = [i for i in sorted(m.nodes) if m.nodes[i]["tag"].lower() == BRANCH_TAG]
+    empty = [i for i in branches if not m.children.get(i) and not m.nodes[i]["own_text"]]
+    return [*(note(EMPTY_BRANCH_NOTE, i) for i in empty),
+            *(note(BEFORE_TABLE_NOTE, i) for i in branches if i not in empty and before_table(i))]
+
+
+def hidden_outside_notes(m):
+    """One note counting the hidden nodes with content that stand outside every branch (the template page's
+    always-shown content that CSS hides): they are on no unit, so the loss must be loud."""
+    def read_elsewhere(i):  # an option of a shown control: control_extra reads exactly these, nothing else under it
+        n = m.nodes[i]
+        return (n["role"] == "option" or n["tag"] == "option") and any(
+            m.nodes[a]["visible"] and m.nodes[a]["interactive"] for a in m.ancestors(i))
+    count = sum(1 for i, n in m.nodes.items()
+                if not n["visible"] and not m.in_branch(i) and (n["own_text"] or n["name"] or n["interactive"])
+                and not n["own_text"].startswith("[input type=hidden]") and not read_elsewhere(i))
+    return [HIDDEN_OUTSIDE_NOTE % count] if count else []
 
 
 def build_coverage(m, owners, covered, rolled, unassigned, ids, ties, owned_holes, unread=False):
@@ -417,7 +465,7 @@ def build_coverage(m, owners, covered, rolled, unassigned, ids, ties, owned_hole
     extra = {}
     holes = sum(len(n.get("holes", [])) for n in m.nodes.values())
     if m.template:
-        notes = [*notes, *import_notes(m), *empty_branch_notes(m)]
+        notes = [*notes, *import_notes(m), *empty_branch_notes(m), *hidden_outside_notes(m)]
         extra["holes"] = holes
         if owned_holes < holes:
             notes = [*notes, UNOWNED_HOLES_NOTE % (holes - owned_holes, holes)]
