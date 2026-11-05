@@ -598,10 +598,15 @@ check "component removed: coverage incomplete (exit 3) and the path is named" ch
 bundle_copy rt-react react-late
 sed -i.bak 's#init-comp="seg"#init-comp="seg" delay-ms="1500"#' "$work/b-react-late/project/Board.dc.html"; rm -f "$work/b-react-late/project/Board.dc.html.bak"
 bprobe react-late "a mount behind a 1500 ms timer is waited for and captured" \
-  "rc == 0 and t('Segment view for Strasbourg') and raw['render']['settle']['capped'] is False"
-bprobe react-late "the same late mount under a 1000 ms settle deadline is captured as it stood: ok, capped, ready unknown" \
+  "rc == 0 and t('Segment view for Strasbourg') and raw['render']['settle']['capped'] is False" --settle-deadline 60000
+# The capped copy never goes quiet (a 3 ms DOM ticker, like ticker2), so the wall-clock deadline caps it
+# at any machine speed; the page clock is counted, so a quiet page could settle inside the deadline on a fast one.
+bundle_copy rt-react react-late-cap
+sed -i.bak 's#init-comp="seg"#init-comp="seg" delay-ms="1500"#' "$work/b-react-late-cap/project/Board.dc.html"; rm -f "$work/b-react-late-cap/project/Board.dc.html.bak"
+sed -i.bak 's#</body>#<div id="feed"></div><script>setInterval(function(){var f=document.getElementById("feed");if(f.firstChild){f.firstChild.remove()}else{f.appendChild(document.createElement("b"))}},3);</script></body>#' "$work/b-react-late-cap/project/Board.dc.html"; rm -f "$work/b-react-late-cap/project/Board.dc.html.bak"
+bprobe react-late-cap "the same late mount under a 1000 ms settle deadline is captured as it stood: ok, capped, ready unknown" \
   "rc == 0 and raw['render']['status'] == 'ok' and raw['render']['settle']['capped'] is True and raw['render']['settle']['deadline_ms'] == 1000 and raw['render']['ready'] == 'unknown' and raw['source']['bundle']['entry'] == '/project/Board.dc.html'" --settle-deadline 1000
-capped_units "$work/b-react-late.json" react-late
+capped_units "$work/b-react-late-cap.json" react-late-cap
 
 bundle_copy rt-urls urls
 printf 'SECRET_BYTES_%s' "$$" >"$work/b-urls/secret.txt"
