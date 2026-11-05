@@ -426,8 +426,9 @@ FORMS=(
     'GIT_SSH_COMMAND=CMD git fetch ssh://h/r'
     # Not git. The table was git-only while the sentence it supports is about
     # the whole allowlist, so its answer was measured over a narrower population
-    # than the claim — the mismatch docs/standards.md § Conventions names. `rg` is
-    # allowlisted and runs a program two ways; both reproduced on 14.1.1.
+    # than the claim — the mismatch docs/standards.md § Conventions names. `rg` runs a
+    # program two ways, both reproduced on 14.1.1; the skeleton no longer allowlists
+    # it, and a project that re-adds it sees the answer here.
     'rg --pre CMD needle file.txt'
     'rg --hostname-bin CMD needle file.txt'
     'gh api -X POST /repos/o/r/git/refs -f sha=x'

@@ -150,8 +150,10 @@ bash_case allow 'git reset --hard origin/main'
 bash_case allow 'git push -f origin feature'
 
 # --- git options whose value git executes ---------------------------------
-# `Bash(git fetch:*)` auto-approves every argument, so without these the
-# allowlist covers arbitrary execution. Reproduced before it was fixed.
+# `Bash(git fetch:*)` auto-approved every argument (narrowed to exact forms on
+# 2026-11-05; these stay as defence in depth for a project that re-adds it to its
+# Claude allowlist; Codex has no hook, nothing stands behind a Codex allow).
+# Reproduced before it was fixed.
 bash_case block 'git fetch --upload-pack="touch /tmp/pwned; git-upload-pack" ./src'
 bash_case block 'git fetch --upload-pack "sh -c whoami" origin'
 bash_case block 'git clone --upload-pack=/tmp/evil ssh://host/repo'
@@ -260,8 +262,9 @@ bash_case block 'git clone --con=core.pager=/tmp/e https://h/r dst'
 bash_case block 'git -c sequence.editor=/tmp/evil rebase -i HEAD~2'
 # Git accepts any unambiguous abbreviation of a long option. --upl runs the
 # value; --up is ambiguous and git rejects it. Both verified against real repos.
-# Not git, and inside the mandatory surface rather than defence in depth:
-# `Bash(rg:*)` is on the allowlist, so every rg form is auto-approved, and rg
+# Not git. `Bash(rg:*)` was on the allowlist and no longer is (2026-11-05), so
+# these are defence in depth for a project that re-adds it to its Claude allowlist
+# (Codex has no hook, nothing stands behind a Codex allow of these); rg
 # runs a program two ways. `rg --pre <script> <pattern> <file>` executes the
 # script once per file searched - reproduced on ripgrep 14.1.1, which is also
 # where the exact-name rule was measured: rg refuses abbreviations, so --pr and

@@ -136,6 +136,21 @@ run_block "$TMP/guard-skel.rules" "$TMP/guard.rules"
 check "a forbidden rule the new skeleton block still carries is not dropped (must remain allowed)" \
     '[ "$rc" -eq 0 ] && [ ! -s "$TMP/err" ]'
 
+# --- the skeleton's real rules no longer allow rg or git fetch: a project holding them loses them
+# The old block (the previous skeleton file's rg and git fetch allow lines) is replaced by
+# the real shipped rules: both lines are listed as dropped, nothing is refused (they are
+# allow lines, not guards), and neither is in the result.
+REALRULES=$ROOT/.codex/rules/default.rules
+{ echo '# skeleton:begin'
+  echo 'prefix_rule(pattern = ["git", "fetch"], decision = "allow", justification = "Repository Git workflow is allowed")'
+  echo 'prefix_rule(pattern = ["rg"], decision = "allow", justification = "Repository search is allowed")'
+  echo '# skeleton:end'; } >"$TMP/old-real.rules"
+run_block "$REALRULES" "$TMP/old-real.rules"
+check "a project block holding the old rg and git fetch allow lines is synced without refusal, both listed as dropped" \
+    '[ "$rc" -eq 0 ] && [ "$(grep -c "dropped from the block" "$TMP/err")" -eq 2 ] && grep -qF "[\"rg\"]" "$TMP/err" && grep -qF "[\"git\", \"fetch\"]" "$TMP/err"'
+check "…and the synced file allows neither (the real rules still allow git status, must remain allowed)" \
+    '! grep -qE "pattern = \[\"rg\"\]|pattern = \[\"git\", \"fetch\"\]" "$TMP/out" && grep -qF "[\"git\", \"status\"]" "$TMP/out"'
+
 # --- a widened skeleton guard is a replaced guard, not a dropped one -------------------
 # The previous skeleton file tells the skeleton's own earlier lines from the project's.
 TF_OLD3='prefix_rule(pattern = [["tf-apply", "run"], ["./.claude/bin/tf-apply", "run"], ["../.claude/bin/tf-apply", "run"]], decision = "prompt", justification = "Applies a plan; a human confirms the digest")'
@@ -349,7 +364,70 @@ if is_skeleton "$ROOT"; then
 else
     echo "  skip the placeholder below the end marker: this is a project, and that tail is its own"
 fi
+# --- the shipped rules grant Codex no rg and no git fetch -----------------------------------
+# A prefix_rule cannot be exact and Codex has no hook behind --pre or --upload-pack. The
+# commands themselves are evaluated against the rules with the repo's own evaluator
+# (PY_LOAD_RULES in .claude/bin/allowlist-reach, executed from its text, never re-spelled),
+# not a reading of how a pattern starts: `["git"]`, `["git", ["fetch", "pull"]]` and
+# `[["rg", "grep"]]` all reach them. Any top-level statement that is not a bare
+# prefix_rule(...) call is refused (an alias or a loop would hide a rule). In the skeleton
+# itself the WHOLE file is judged, since the tail reaches new projects by template copy; in a
+# project, only its block. The suite reads .claude/bin/allowlist-reach and the rules file.
+cat >"$TMP/pin.py" <<'PY'
+import ast, re, sys
+rules_path, tool_path, whole = sys.argv[1], sys.argv[2], sys.argv[3] == "whole"
+src = open(tool_path, encoding="utf-8").read()
+ns = {}
+exec(re.search(r"^PY_LOAD_RULES='\n(.*?)\n'$", src, re.S | re.M).group(1), ns)
+lines = open(rules_path, encoding="utf-8").read().split("\n")
+if not whole:
+    lines = lines[lines.index("# skeleton:begin") + 1:lines.index("# skeleton:end")]
+text = "\n".join(lines)
+for stmt in ast.parse(text).body:
+    call = stmt.value if isinstance(stmt, ast.Expr) else None
+    if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "prefix_rule"):
+        sys.exit("a top-level statement is not a bare prefix_rule(...) call, line %d" % stmt.lineno)
+open(sys.argv[4], "w", encoding="utf-8").write(text + "\n")
+rules = ns["load_rules"](sys.argv[4])
+RANK = {"allow": 0, "prompt": 1, "forbidden": 2}
+def decision(argv):
+    got = "none"
+    for pattern, d in rules:
+        if ns["prefix_matches"](pattern, argv) and (got == "none" or RANK[d] > RANK[got]):
+            got = d
+    return got
+for cmd in ("rg --pre ./x p f", "rg --hostname-bin ./x p f", "git fetch --upload-pack=./x ./r",
+            "git fetch", "git fetch origin"):
+    if decision(cmd.split()) == "allow":
+        sys.exit("allowed: " + cmd)
+if decision(["git", "status"]) != "allow":
+    sys.exit("git status is no longer allowed")
+PY
+pin() {  # pin <rules file> <whole|block>
+    python3 -I "$TMP/pin.py" "$1" "$ROOT/.claude/bin/allowlist-reach" "$2" "$TMP/pin-text.rules" >"$TMP/pin.out" 2>&1
+}
+PIN_SCOPE=block; is_skeleton "$ROOT" && PIN_SCOPE=whole
+check "the shipped rules ($PIN_SCOPE) allow none of rg, rg --pre, git fetch, git fetch --upload-pack, and still allow git status (must remain allowed)" \
+    'pin "$OWN" "$PIN_SCOPE"'
+GS='prefix_rule(pattern = ["git", "status"], decision = "allow")'
+pin_fixture() {  # pin_fixture <label> <rule text...>: the shape must fail the pin
+    local label=$1; shift
+    printf '%s\n' '# skeleton:begin' "$GS" "$@" '# skeleton:end' >"$TMP/pin-fixture.rules"
+    check "the pin refuses $label" '! pin "$TMP/pin-fixture.rules" block'
+}
+pin_fixture 'a bare ["git"] allow' 'prefix_rule(pattern = ["git"], decision = "allow")'
+pin_fixture 'an alternatives list ["git", ["fetch", "pull"]]' 'prefix_rule(pattern = ["git", ["fetch", "pull"]], decision = "allow")'
+pin_fixture 'an alternatives head [["git", "gh"]]' 'prefix_rule(pattern = [["git", "gh"]], decision = "allow")'
+pin_fixture 'an alternatives head [["rg", "grep"]]' 'prefix_rule(pattern = [["rg", "grep"]], decision = "allow")'
+pin_fixture 'an aliased prefix_rule' 'p = prefix_rule' 'p(pattern = ["rg"], decision = "allow")'
+pin_fixture 'a plain ["rg"] allow' 'prefix_rule(pattern = ["rg"], decision = "allow")'
+printf '%s\n' '# skeleton:begin' "$GS" '# skeleton:end' 'prefix_rule(pattern = ["rg"], decision = "allow")' >"$TMP/pin-tail.rules"
+check "…whole-file scope refuses an rg allow below the end marker, block scope leaves it its own" \
+    '! pin "$TMP/pin-tail.rules" whole && pin "$TMP/pin-tail.rules" block'
+
 if [ "$HAS_CODEX" -eq 1 ]; then
+    check "codex execpolicy allows none of rg --pre, git fetch --upload-pack, git fetch" \
+        '[ "$(codex_decision "$OWN" rg --pre ./x p f)" != allow ] && [ "$(codex_decision "$OWN" git fetch --upload-pack=./x ./r)" != allow ] && [ "$(codex_decision "$OWN" git fetch)" != allow ]'
     check "codex execpolicy parses it and still allows git status" \
         '[ "$(codex_decision "$OWN" git status)" = allow ]'
     check "codex execpolicy still leaves codex exec unmatched" \
@@ -426,6 +504,7 @@ if [ -z "${CODEX_BLOCK_NESTED:-}" ]; then
         local d=$1
         mkdir -p "$d/.skeleton" "$d/.codex/rules"
         cp "$HELPER" "$ROOT/.skeleton/codex-block.test.sh" "$d/.skeleton/"
+        mkdir -p "$d/.claude/bin"; cp "$ROOT/.claude/bin/allowlist-reach" "$d/.claude/bin/"
         awk '/^# skeleton:end$/ { print; exit } { print }' "$OWN" > "$d/.codex/rules/default.rules"
         printf '# this project'"'"'s own rules\nprefix_rule(pattern = ["make", "test"], decision = "allow")\n' >> "$d/.codex/rules/default.rules"
         git init -q "$d" && git -C "$d" remote add origin "$2"

@@ -261,11 +261,15 @@ SUB_C_IS_CONFIG = {"clone"}
 # Git options whose value is a command git executes. `git fetch
 # --upload-pack="touch X; git-upload-pack" ./repo` runs it — reproduced. Any
 # allowlist entry broad enough to cover `git fetch <args>` therefore covers
-# arbitrary execution unless this is checked here.
+# arbitrary execution unless this is checked here. That entry was narrowed to the
+# exact `git fetch` forms on 2026-11-05; the block stays as defence in depth for a
+# project that re-adds it to its Claude allowlist. Codex has no hook: nothing stands
+# behind a Codex allow of these.
 GIT_CMD_OPTS = {"--upload-pack", "--receive-pack", "--exec"}
-# The same shape outside git. `Bash(rg:*)` is on the allowlist, so these are
-# inside the guard completeness target .claude/rules/skeleton-hooks.md defines, not defence
-# in depth. .claude/bin/allowlist-reach probes them.
+# The same shape outside git. `Bash(rg:*)` was on the allowlist and is no longer
+# (2026-11-05), so these are now defence in depth for a project that re-adds it to
+# its Claude allowlist. Codex has no hook: nothing stands behind a Codex allow of
+# these. .claude/bin/allowlist-reach still probes them.
 RG_CMD_OPTS = {"--pre", "--hostname-bin"}
 # The options rg consumes a VALUE for, so a --pre in a value position is an
 # operand and not the executable option. The ripgrep manual names `rg -e -foo`
@@ -471,7 +475,8 @@ while queue:
     if (word, sub) in PUBLISH:
         block("%s %s publishes a package. Ask the human; do not run it." % (word, sub))
 
-    # ripgrep runs a program too, and `Bash(rg:*)` auto-approves every form of
+    # ripgrep runs a program too, and `Bash(rg:*)` (since removed from the
+    # Claude allowlist, kept here as defence in depth) auto-approved every form of
     # it: `rg --pre <script> <pattern> <file>` executes the script once per file
     # searched, and --hostname-bin is the same shape. Reproduced executing on
     # ripgrep 14.1.1. Exact names, not prefixes — unlike git, rg refuses
