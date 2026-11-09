@@ -52,6 +52,7 @@ inferred_dependency_too_deep | maestro-only: spec-check never infers dependencie
 issue_blocked_by_cycle | maestro-only: filed text does not show the live blockers' own Blocked by; spec-check reads them live (blocker_cycles, spec-check.test.sh)
 issue_blockers_unreadable | maestro-only
 issue_open_decision | maestro-only: filed text; spec-check reads the Blocked by of an epic's lots, not of a standalone issue
+issue_owns_outside_write_paths | spec-check: boundary-refuses
 issue_too_many_blockers | maestro-only: spec-check bounds the lots (max-children), not blockers
 label_event_unrecorded | maestro-only
 lone_lot_open_epic | maestro-only: depends on the other open epics, which the filed text does not show
