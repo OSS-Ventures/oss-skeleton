@@ -8,5 +8,5 @@
   "verdict": "refused",
   "code": "reproduction_near_miss",
   "reason": "Maestro could not start run `acme-100-1`: the issue has a reproduction heading Maestro cannot read: found `## Repro`, expected `## Reproduction`; rename it so the RED run it owes is enforced (`## Reproduction`, at level 2 to 4 and in any case, is read as it). Re-apply `maestro:go` to start a new run.",
-  "maestro": "7d32e86"
+  "maestro": "1129c83"
 }

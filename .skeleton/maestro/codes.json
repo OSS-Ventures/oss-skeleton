@@ -95,6 +95,11 @@
     "summary": "refusal: the issue's Blocked-by holds an open decision, which no run can settle"
   },
   {
+    "code": "issue_owns_outside_write_paths",
+    "admission_only": false,
+    "summary": "refusal: an entry of the single issue's ### Owns is outside write_paths or on deny_paths, so no run can write it"
+  },
+  {
     "code": "issue_too_many_blockers",
     "admission_only": true,
     "summary": "refusal: the issue is blocked by more issues than the maximum"
