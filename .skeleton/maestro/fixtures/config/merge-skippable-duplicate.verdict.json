@@ -1,0 +1,5 @@
+{
+  "verdict": "refused",
+  "reason": "merge.skippable_checks.checks: \"build\" is listed twice",
+  "maestro": "1129c83"
+}

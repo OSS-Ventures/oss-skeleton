@@ -1,0 +1,5 @@
+{
+  "verdict": "refused",
+  "reason": "merge.skippable_checks: needs merge.mode: queue",
+  "maestro": "1129c83"
+}
