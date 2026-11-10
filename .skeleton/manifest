@@ -16,11 +16,13 @@
 #   never shipped to a project. Members today: the decision history (a project
 #   keeps its own), the preview example root, the agents-eval baselines (they
 #   measure the skeleton's own AGENTS.md) and the artifact-port extractor's
-#   browser workflow (advisory, run in the skeleton only).
+#   browser workflow (advisory, run in the skeleton only) and the oss-audit
+#   evaluation, its toy project and clean control, run by hand in the skeleton only.
 # AGENTS.md is handled apart: only its marked block is the skeleton's.
 
 owned .skeleton/
 owned skeleton.mk
+owned .claude/agents/oss-audit.md
 owned .claude/agents/oss-reviewer.md
 owned .claude/agents/oss-spec-auditor.md
 owned .claude/agents/oss-spec-filed-auditor.md
@@ -37,6 +39,7 @@ owned .agents/skills/full-review/
 owned .claude/skills/specify/
 owned .agents/skills/specify/
 owned .claude/skills/artifact-port/
+owned .claude/skills/oss-audit/
 owned .claude/skills/skeleton-sync/
 owned .githooks/
 owned .github/agent-*
@@ -87,4 +90,5 @@ seeded .maestro.yml
 skeleton-only docs/decisions.md
 skeleton-only docs/decisions/
 skeleton-only .skeleton/eval/baselines/
+skeleton-only .skeleton/eval/oss-audit/
 skeleton-only .github/workflows/artifact-port.yml

@@ -215,8 +215,14 @@ those that have more than their line.
 - **Comments.** A comment says a non-obvious why, or points to the rule's owner,
   and never refers to the conversation that produced it ("as discussed", "per the
   review", "the new approach"). A comment that restates a rule owned by a named
-  constant or function points to it and never paraphrases it. Why:
-  `docs/pipeline.md` § Conventions.
+  constant or function points to it and never paraphrases it. A workaround
+  comment names the problem it works around (the upstream issue, the version, the
+  failing input) and the condition for its removal (the fixed version, the closed
+  issue, the input that no longer fails). It leaves with the problem: the change
+  that removes the problem deletes the workaround and its comment in the same
+  commit. Its enforcing mirror is the Conventions checklist of
+  `.claude/agents/oss-reviewer.md` § Checklist. Why: `docs/pipeline.md`
+  § Conventions.
 - **Generated and dead code.** Generated code is never hand-edited: change its
   source and regenerate. Dead code is deleted, not commented out.
 - **One derivation owns a rule, and its named mirrors move with it.** A
@@ -249,9 +255,35 @@ those that have more than their line.
   it in the past tense tied to the run that produced it, where it stays true.
 - **A refactor changes no behaviour, and lands in its own commit; a commit is one
   logical change.** Refactor what blocks the task at hand, not everything you see,
-  and stop once the task is easy to do.
+  and stop once the task is easy to do. The exception: when the refactor is itself
+  the task of a signed issue, that clause does not apply and the task is exactly
+  the findings the issue names, all of them and nothing beside them. Its
+  enforcing mirror is the Scope category of `.claude/agents/oss-reviewer.md`
+  § Checklist, which applies it when the caller hands over the issue's refactor
+  contract.
 - **Commit types.** `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`,
   `perf:`, `ci:`. Git rules live in pipeline step 7.
+
+### Module depth
+
+Three terms, defined here and nowhere else.
+
+- A **deep module** has an interface small beside what it hides; a shallow one
+  costs its callers about as much as the code behind it.
+- A **seam** is where two parts meet so each can change without the other. It is
+  the sense of a plan's seams in `docs/lots.md` § Planning in lots (shared types,
+  signatures, paths, the config contract).
+- **The deletion test**: imagine the module deleted and its body inlined at each
+  caller. Count the callers and what each would then have to hold. If the
+  complexity vanishes, it was a pass-through, so inline it. If the same
+  complexity reappears at each caller, it earns its place.
+
+A declared boundary passes the deletion test even when it only forwards. The one
+boundary client per outbound service and the one typed config module (the bullets
+above) earn their place by being the one place a change lands, and so does a port
+the project declares. The wrapper row of `.claude/agents/oss-reviewer.md`
+§ Checklist and the category grid of the audit module enforce this rule and
+restate none of it.
 
 ## TDD
 
@@ -270,6 +302,12 @@ green). Why each rule has this shape: `docs/pipeline.md` § TDD.
   not a target.
 - **Never weaken a test**, delete an assertion, or soften a guard to make the gate
   pass. That is the fix inverted.
+- **A test that cannot fail is strengthened, never deleted.** Strengthen it and
+  watch it fail once against a broken version of the code; deleting it is the
+  weakened assertion of the bullet above. A test cannot fail when it asserts what
+  it just set up, mocks the unit it claims to test, or still passes with the code
+  under test removed. Its enforcing mirror is the Tests checklist of
+  `.claude/agents/oss-reviewer.md` § Checklist.
 - **Hermetic.** No real network, no real model calls, no shared mutable state
   between tests. A test that *can* reach a live service is non-hermetic even if
   today's fixture happens to keep it unreachable. A local or per-lot test database

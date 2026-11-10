@@ -406,10 +406,11 @@ c = json.load(open(sys.argv[1], encoding="utf-8"))["modules"]
 def say(ok, what):
     print(("ok   " if ok else "FAIL ") + what)
 say(list(c) == ["pipeline", "conventions", "tdd", "review", "codex", "lots", "maestro", "guards", "terraform",
-                "post-deploy", "previews", "agents-eval", "artifact-port", "codegraph", "ecc"],
-    "the real catalogue holds the 15 modules, in the order they are asked")
+                "post-deploy", "previews", "agents-eval", "artifact-port", "oss-audit", "codegraph", "ecc"],
+    "the real catalogue holds the 16 modules, in the order they are asked")
 want = {"review": ["pipeline"], "codex": ["review"], "lots": ["pipeline"], "maestro": ["pipeline"],
-        "post-deploy": ["pipeline"], "artifact-port": ["pipeline"], "previews": ["terraform"]}
+        "post-deploy": ["pipeline"], "artifact-port": ["pipeline"], "previews": ["terraform"],
+        "oss-audit": ["review"]}
 say({s: m["requires"] for s, m in c.items() if m["requires"]} == want, "the real catalogue's requires are the amended table")
 say(all("Nécessite" not in m["recommande_pourquoi"] for m in c.values()),
     "no card stores its dependency sentence: it is generated from requires")
@@ -417,19 +418,37 @@ say({s: m["rev"] for s, m in c.items() if m["rev"] != 1} == {"pipeline": 2, "pre
     "pipeline and previews are at rev 2 (their workflows became active), tdd at 2 (no-flaky-tests), every other at rev 1")
 say(all(p in m["active"] for m in c.values() for p in m["files"] if p.startswith(".github/workflows/")),
     "every GitHub workflow a module owns is active: off, it is withheld like a skill")
-say([s for s, m in c.items() if not m["recommande"]] == ["previews", "agents-eval", "artifact-port"],
-    "previews, agents-eval and artifact-port are the modules not recommended")
+say([s for s, m in c.items() if not m["recommande"]] == ["previews", "agents-eval", "artifact-port", "oss-audit"],
+    "previews, agents-eval, artifact-port and oss-audit are the modules not recommended")
 PY
     while IFS= read -r line; do
         case "$line" in "ok   "*) ok "${line#ok   }" ;; *) nok "${line#FAIL }" ;; esac
     done < "$TMP/real.out"
     mkdir -p "$TMP/empty"
     real questions --project "$TMP/empty"
-    check "questions renders all 15 real cards for an empty project" \
-        '[ "$rc" -eq 0 ] && [ "$(grep -c "^C'"'"'est quoi : " "$TMP/out")" -eq 15 ]'
+    check "questions renders all 16 real cards for an empty project" \
+        '[ "$rc" -eq 0 ] && [ "$(grep -c "^C'"'"'est quoi : " "$TMP/out")" -eq 16 ]'
     real selected --config "$TMP/absent.json"
-    check "selected on the real catalogue with nothing stored prints core and the 15 modules" \
-        '[ "$rc" -eq 0 ] && [ "$(wc -w < "$TMP/out")" -eq 16 ] && [ "$(cut -d" " -f1 "$TMP/out")" = core ]'
+    check "selected on the real catalogue with nothing stored prints core and the 16 modules" \
+        '[ "$rc" -eq 0 ] && [ "$(wc -w < "$TMP/out")" -eq 17 ] && [ "$(cut -d" " -f1 "$TMP/out")" = core ]'
+    # The entry is taken from skeleton.mk's own HARNESS_SUITES, so the pair below proves the line it delivers.
+    SUITES_BLOCK=$(awk '/^HARNESS_SUITES =/ { on = 1 } on { print } on && !/\\$/ { exit }' "$ROOT/skeleton.mk")
+    check "HARNESS_SUITES holds the oss-audit check-report suite exactly once" \
+        '[ "$(grep -cF "oss-audit/check-report.test.sh" <<<"$SUITES_BLOCK")" -eq 1 ]'
+    AUDIT_SUITE=$(grep -F "oss-audit/check-report.test.sh" <<<"$SUITES_BLOCK" | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*\\$//')
+    OTHER_SUITE="bash .github/scripts/skeleton-mk.test.sh"
+    python3 -I - "$ROOT/.skeleton/catalogue.json" "$TMP/audit-off.json" <<'PY'
+import json, sys
+mods = json.load(open(sys.argv[1], encoding="utf-8"))["modules"]
+feats = {s: {"on": s != "oss-audit", "rev": m["rev"]} for s, m in mods.items()}
+json.dump({"version": 3, "toolchain": {"profiles": {"base": []}}, "features": feats}, open(sys.argv[2], "w"))
+PY
+    real suites --config "$TMP/audit-off.json" -- "$AUDIT_SUITE" "$OTHER_SUITE"
+    check "suites on the real catalogue with only oss-audit off drops the check-report entry and keeps the other" \
+        '[ "$rc" -eq 0 ] && ! grep -q check-report "$TMP/out" && grep -q skeleton-mk "$TMP/out"'
+    real suites --config "$TMP/absent.json" -- "$AUDIT_SUITE" "$OTHER_SUITE"
+    check "suites on the real catalogue with no features block keeps both entries" \
+        '[ "$rc" -eq 0 ] && grep -q check-report "$TMP/out" && grep -q skeleton-mk "$TMP/out"'
 else
     echo "  skip the real catalogue against the tree: not the skeleton (.github/scripts/is-skeleton)"
 fi

@@ -513,6 +513,44 @@
         ]
       }
     },
+    "oss-audit": {
+      "rev": 1,
+      "meaning": "1c0f9314a91d10387a7a019903cd7f23e39da4202052de2d9cdd8b18abaf9895",
+      "name_fr": "Audit du code",
+      "accroche": "un inventaire de la dette, à la demande",
+      "c_est_quoi": "un agent séparé, qui ne modifie rien, lit la partie du code que vous lui désignez et dresse la liste de la dette technique et des refactorisations qui valent la peine, chacune avec sa preuve et sa gravité.",
+      "installe": "la compétence `oss-audit` et son agent d'audit en lecture seule. Elle ne tourne qu'à la main, et son rapport n'entre jamais dans le dépôt.",
+      "quotidien": "rien ne change ; on la lance pour faire le point sur une zone. Exemple : avant de reprendre un vieux module, vous obtenez la liste de ce qui mérite d'être retravaillé, et vous choisissez.",
+      "si_non": "personne ne fait l'inventaire de la dette ; le relecteur ne lit que ce qui change.",
+      "cout": "de vrais appels aux modèles à chaque audit, et sa description lue à chaque session",
+      "benefice": "des refactorisations appuyées sur des preuves plutôt que sur une impression.",
+      "recommande": false,
+      "recommande_pourquoi": "sauf si l'équipe reprend souvent du code qu'elle n'a pas écrit.",
+      "default": false,
+      "requires": [
+        "review"
+      ],
+      "maestro": "no",
+      "rules": [],
+      "files": [
+        ".claude/skills/oss-audit/",
+        ".claude/agents/oss-audit.md"
+      ],
+      "active": [
+        ".claude/skills/oss-audit/",
+        ".claude/agents/oss-audit.md"
+      ],
+      "prefill": {
+        "strong": [],
+        "weak": [
+          {
+            "kind": "path",
+            "path": ".claude/skills/oss-audit/",
+            "signal_fr": "la compétence oss-audit est présente"
+          }
+        ]
+      }
+    },
     "codegraph": {
       "rev": 1,
       "meaning": "54329adb4109a8e714c17aed9e2ceb5eba6f334c8a9de8d17f82c6372e23f495",

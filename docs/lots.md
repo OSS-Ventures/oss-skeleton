@@ -24,6 +24,17 @@ where saying it is cheap:
   starts when the previous one is integrated. Cap the width at what you can
   brief well and integrate in one sitting; nothing has measured the right
   number.
+- **A change of form across many files is cut in three** (expand-contract). The
+  expand lot creates the new form beside the old. One migration lot per directory
+  moves its callers. Its `### Blocked by` edge to the expand lot is a real seam
+  only when the expand lot creates the new form in a new file that each migration
+  lot lists under Reads. When the new form is a symbol added to an existing file,
+  the expand lot modifies that file and creates nothing, so there is no legal
+  edge: file the migrations after the expand lot merges, or put them in one unit
+  with it. The contract step that deletes the old form is its
+  own delivery unit, filed after the migrations merge. Migration lots modify files
+  and create none, so an edge to them is refused as `blocked-by-not-seam`
+  (§ Delivery units).
 - **Not too small — this is the rule that gets broken first.** A lot is at least
   a commit's worth of work and reviewable on its own. Three disqualifiers, and
   any one of them means it is not a lot: it changes behaviour, fixes a bug or

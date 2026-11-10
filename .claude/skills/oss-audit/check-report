@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""check-report [--root <dir>] [--expected <file>] <report>
+
+Validates an oss-audit report: the frozen grammar (grid.md § The report), every
+File: and set-aside citation (relative, inside --root, a regular file, line in
+range) and scope membership. With --expected and a valid report, scores the
+findings against a list of `<path>:<line> <category>` lines.
+
+Narrowed guarantee: citations written inside Evidence:, Hunch: and Differs:
+prose are NOT checked, only the File: field and the set-aside lines are.
+
+Exit 0 valid, 1 a format, citation or scope problem (the expected file's own
+entries included), 2 usage.
+"""
+import os
+import re
+import sys
+
+CATEGORIES = ("hidden-link", "needless-link", "dependency-direction", "special-case", "unowned-workaround", "security", "other")
+SEVERITIES = ("🔴", "🟡", "💡")
+MAX_FINDINGS = 20  # mirror of grid.md § The report, which owns it
+NONE_MAX_SUGGESTIONS = 3  # mirror of grid.md § The report, which owns it
+MAX_SET_ASIDE = 20  # mirror of grid.md § The report, which owns it
+LINE_TOLERANCE = 3  # a finding within this many lines of an expected entry is a hit
+
+HEADER_LABELS = ("Scope", "Baseline", "Assumed load", "Triage", "Shown")
+BASELINE_RE = re.compile(r"^(?:not run — \S.*|.+ — passed=\d+ failed=\d+)$")
+FINDING_RE = re.compile(r"^(\d+)\. (\S+) (\S+) — (\S.*)$")
+FIELD_RE = re.compile(r"^(File|Evidence|Hunch|Differs):(.*)$")
+CITE_RE = re.compile(r"^(.+):(\d+)$")
+SET_ASIDE_RE = re.compile(r"^- (.+?):(\d+) — (\S.*)$")
+SHOWN_RE = re.compile(r"^(\d+) of (\d+) findings$")
+EXPECTED_RE = re.compile(r"^(.+):(\d+) (\S+)$")
+
+
+class UsageError(Exception):
+    pass
+
+
+def read_lines(path):
+    """The file's lines (split on \\n only), or raises UsageError."""
+    try:
+        with open(path, "rb") as handle:
+            text = handle.read().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as err:
+        raise UsageError("cannot read %s: %s" % (path, err))
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def line_count(full):
+    """Number of \\n bytes, plus one for a non-empty file with no final \\n."""
+    with open(full, "rb") as handle:
+        data = handle.read()
+    return data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
+
+
+class Resolver:
+    """Resolves cited paths against the audited root."""
+
+    def __init__(self, root):
+        self.root = root
+        self.real_root = os.path.realpath(root)
+
+    def locate(self, path):
+        """(normalized path, problem or None) for a path that must stay in the root."""
+        if "\0" in path:
+            return path, "invalid path"
+        if os.path.isabs(path):
+            return path, "absolute path %s" % path
+        norm = os.path.normpath(path)
+        if norm == ".." or norm.startswith("../"):
+            return norm, "%s leaves the root" % path
+        # The OS resolves `..` after symlinks, so resolve the raw path, never the collapsed one.
+        raw = os.path.join(self.root, path)
+        try:
+            os.stat(raw)
+        except NotADirectoryError:
+            return norm, "%s walks through a file" % path
+        except OSError:
+            pass  # missing: the caller reports it
+        real = os.path.realpath(raw)
+        if os.path.commonpath([real, self.real_root]) != self.real_root:
+            return norm, "%s leaves the root through a symlink" % path
+        if real != os.path.realpath(os.path.join(self.root, norm)):
+            return norm, "%s resolves to a different file than %s" % (path, norm)
+        return norm, None
+
+    def cite(self, path, line):
+        """(normalized path, problem or None) for a path:line citation."""
+        norm, bad = self.locate(path)
+        if bad:
+            return norm, bad
+        full = os.path.join(self.root, norm)
+        if not os.path.isfile(full):
+            return norm, "%s is not a regular file" % path
+        try:
+            count = line_count(full)
+        except OSError as err:
+            return norm, "cannot read %s: %s" % (path, err)
+        if not 1 <= line <= count:
+            return norm, "%s:%d is out of range 1..%d" % (path, line, count)
+        return norm, None
+
+
+def in_scope(norm, scope):
+    return scope == "." or norm == scope or norm.startswith(scope + "/")
+
+
+class Checker:
+    def __init__(self, lines, resolver):
+        self.items = [(i + 1, raw.rstrip()) for i, raw in enumerate(lines) if raw.strip()]
+        self.end = len(lines) + 1
+        self.pos = 0
+        self.resolver = resolver
+        self.problems = []
+        self.scope = None
+        self.findings = []  # (number, normalized path, line)
+        self.severities = []
+
+    def add(self, line, message):
+        self.problems.append((line, message))
+
+    def peek(self):
+        return self.items[self.pos] if self.pos < len(self.items) else (self.end, None)
+
+    def take(self):
+        item = self.peek()
+        if item[1] is not None:
+            self.pos += 1
+        return item
+
+    def cited(self, line, path, cite_line, prefix, scoped=True):
+        norm, bad = self.resolver.cite(path, cite_line)
+        if bad:
+            self.add(line, prefix + bad)
+        elif scoped and self.scope is not None and not in_scope(norm, self.scope):
+            self.add(line, "%s%s is outside Scope %s" % (prefix, path, self.scope))
+        return norm
+
+    # -- header --
+    def parse_header(self):
+        line, text = self.peek()
+        if text == "# oss-audit report":
+            self.take()
+        else:
+            self.add(line, "expected '# oss-audit report'")
+        fields = {}
+        for label in HEADER_LABELS:
+            line, text = self.peek()
+            if text is None or not text.startswith(label + ":"):
+                self.add(line, "expected a '%s:' line" % label)
+                continue  # not consumed: the next label may own this line
+            self.take()
+            value = text[len(label) + 1:].strip()
+            if not value:
+                self.add(line, "empty %s" % label)
+            else:
+                fields[label] = (line, value)
+        return fields
+
+    def check_scope(self, line, value):
+        norm, bad = self.resolver.locate(value)
+        if bad:
+            self.add(line, "Scope: " + bad)
+        elif not os.path.exists(os.path.join(self.resolver.root, norm)):
+            self.add(line, "Scope: %s does not exist" % value)
+        else:
+            self.scope = norm
+
+    def check_header(self, fields):
+        """Validates the header values; returns (shown n, total, triage) where known."""
+        if "Scope" in fields:
+            self.check_scope(*fields["Scope"])
+        if "Baseline" in fields and not BASELINE_RE.match(fields["Baseline"][1]):
+            self.add(fields["Baseline"][0], "Baseline must be '<command> — passed=<n> failed=<n>' or 'not run — <reason>'")
+        triage = fields.get("Triage", (0, None))[1]
+        if triage is not None and triage not in ("none", "light", "heavy"):
+            self.add(fields["Triage"][0], "Triage must be none, light or heavy")
+        shown = total = None
+        if "Shown" in fields:
+            match = SHOWN_RE.match(fields["Shown"][1])
+            if not match:
+                self.add(fields["Shown"][0], "Shown must be '<n> of <total> findings'")
+            else:
+                shown, total = int(match.group(1)), int(match.group(2))
+                if shown != min(total, MAX_FINDINGS):
+                    self.add(fields["Shown"][0], "Shown %d, expected min(total, %d) = %d" % (shown, MAX_FINDINGS, min(total, MAX_FINDINGS)))
+        return shown, total, triage
+
+    # -- findings --
+    def parse_subs(self, tag):
+        found = {}
+        while True:
+            line, text = self.peek()
+            if text is None or text[0] not in " \t":
+                return found
+            self.take()
+            match = FIELD_RE.match(text.strip())
+            if not match:
+                self.add(line, "%s: unknown sub-line" % tag)
+                continue
+            label, value = match.group(1), match.group(2).strip()
+            if not value:
+                self.add(line, "%s: empty %s" % (tag, label))
+            found.setdefault(label, []).append((line, value))
+
+    def check_finding_fields(self, tag, line, sev, found):
+        if len(found.get("File", [])) != 1:
+            self.add(line, "%s: needs exactly one File:" % tag)
+        if len(found.get("Evidence", [])) + len(found.get("Hunch", [])) != 1:
+            self.add(line, "%s: needs exactly one of Evidence: or Hunch:" % tag)
+        if len(found.get("Differs", [])) > 1:
+            self.add(line, "%s: at most one Differs:" % tag)
+        if "Hunch" in found and sev not in (None, "💡"):
+            self.add(line, "%s: a Hunch: finding is never above 💡" % tag)
+
+    def parse_finding(self, idx):
+        line, text = self.take()
+        tag = "finding %d" % idx
+        match = FINDING_RE.match(text)
+        sev = None
+        if not match:
+            self.add(line, "%s: malformed finding line" % tag)
+        else:
+            number, sev, category = match.group(1), match.group(2), match.group(3)
+            if int(number) != idx:
+                self.add(line, "%s: numbered %s, expected %d" % (tag, number, idx))
+            if sev not in SEVERITIES:
+                self.add(line, "%s: unknown severity %s" % (tag, sev))
+            if category not in CATEGORIES:
+                self.add(line, "%s: unknown category %s" % (tag, category))
+        found = self.parse_subs(tag)
+        self.check_finding_fields(tag, line, sev, found)
+        self.severities.append(sev)
+        for file_line, value in found.get("File", [])[:1]:
+            cite = CITE_RE.match(value)
+            if not cite:
+                self.add(file_line, "%s: File must be <path>:<line>" % tag)
+                continue
+            norm = self.cited(file_line, cite.group(1), int(cite.group(2)), tag + ": ")
+            self.findings.append((idx, norm, int(cite.group(2))))
+
+    def heading(self, expected):
+        """Takes the heading; a wrong ## heading is reported and consumed, other content is left alone."""
+        line, text = self.peek()
+        if text == expected:
+            self.take()
+            return
+        self.add(line, "expected '%s'" % expected)
+        if text is not None and text.startswith("## "):
+            self.take()
+
+    def parse_findings(self, total, shown):
+        self.heading("## Findings")
+        if total == 0:
+            line, text = self.take()
+            if text != "None.":
+                self.add(line, "expected 'None.' when there are no findings")
+            return
+        count = 0
+        while True:
+            line, text = self.peek()
+            if text is None or not re.match(r"^\d+\.", text):
+                break
+            count += 1
+            self.parse_finding(count)
+        if shown is not None and count != shown:
+            self.add(line, "Shown says %d findings, found %d" % (shown, count))
+
+    def check_triage(self, triage, total):
+        if total == 0 and triage not in (None, "none"):
+            self.add(self.end, "no findings requires Triage: none")
+        if triage == "none":
+            if total is not None and total > NONE_MAX_SUGGESTIONS:
+                self.add(self.end, "Triage: none allows at most %d findings" % NONE_MAX_SUGGESTIONS)
+            if any(sev != "💡" for sev in self.severities):
+                self.add(self.end, "Triage: none allows only 💡 findings")
+
+    # -- set-aside and tail --
+    def parse_set_aside(self):
+        self.heading("## Considered and set aside")
+        rows, none_seen = 0, False
+        while True:
+            line, text = self.peek()
+            if text is None or text.startswith("Not checked:"):
+                break
+            self.take()
+            if text == "- none":
+                none_seen = True
+                continue
+            match = SET_ASIDE_RE.match(text)
+            if not match:
+                self.add(line, "malformed set-aside line")
+                continue
+            rows += 1
+            self.cited(line, match.group(1), int(match.group(2)), "set-aside: ")
+        if none_seen == (rows > 0) or (not none_seen and rows == 0):
+            self.add(line, "set-aside section needs '- none' or set-aside lines, not both or neither")
+        if rows > MAX_SET_ASIDE:
+            self.add(line, "more than %d set-aside lines" % MAX_SET_ASIDE)
+
+    def parse_tail(self):
+        line, text = self.take()
+        if text is None:
+            self.add(line, "missing 'Not checked:' line")
+            return
+        if not text[len("Not checked:"):].strip():
+            self.add(line, "empty Not checked")
+        while True:
+            line, text = self.take()
+            if text is None:
+                return
+            self.add(line, "a line after 'Not checked:'")
+
+    def run(self):
+        fields = self.parse_header()
+        shown, total, triage = self.check_header(fields)
+        self.parse_findings(total, shown)
+        self.check_triage(triage, total)
+        self.parse_set_aside()
+        self.parse_tail()
+
+
+def parse_expected(lines, resolver, label, problems):
+    """Entries (normalized path, line, category) of an S5 file; problems are appended."""
+    entries = []
+    for number, raw in enumerate(lines, 1):
+        text = raw.strip()
+        if not text or text.startswith("#"):
+            continue
+        match = EXPECTED_RE.match(text)
+        if not match or match.group(3) not in CATEGORIES:
+            problems.append("%s:%d: expected '<path>:<line> <category>' with a known category" % (label, number))
+            continue
+        norm, bad = resolver.cite(match.group(1), int(match.group(2)))
+        if bad:
+            problems.append("%s:%d: %s" % (label, number, bad))
+        else:
+            entries.append((norm, int(match.group(2)), match.group(3)))
+    return entries
+
+
+def score(findings, entries):
+    """Output lines: each finding consumes the nearest unconsumed entry on its path within tolerance."""
+    consumed, false_positives = set(), []
+    for number, path, line in findings:
+        best = None
+        for idx, (epath, eline, _cat) in enumerate(entries):
+            delta = abs(eline - line)
+            if idx in consumed or epath != path or delta > LINE_TOLERANCE:
+                continue
+            if best is None or delta < best[0]:
+                best = (delta, idx)
+        if best is None:
+            false_positives.append((number, path, line))
+        else:
+            consumed.add(best[1])
+    out = ["hits %d/%d" % (len(consumed), len(entries)), "false-positives %d" % len(false_positives)]
+    out += ["miss %s:%d %s" % entry for idx, entry in enumerate(entries) if idx not in consumed]
+    out += ["false-positive %d %s:%d" % fp for fp in false_positives]
+    return out
+
+
+def parse_args(argv):
+    opts = {"root": ".", "expected": None, "report": None}
+    args = list(argv)
+    while args:
+        arg = args.pop(0)
+        if arg in ("--root", "--expected"):
+            if not args:
+                raise UsageError("%s needs a value" % arg)
+            opts[arg[2:]] = args.pop(0)
+        elif arg.startswith("-"):
+            raise UsageError("unknown option %s" % arg)
+        elif opts["report"] is not None:
+            raise UsageError("only one report argument is allowed")
+        else:
+            opts["report"] = arg
+    if opts["report"] is None:
+        raise UsageError("usage: check-report [--root <dir>] [--expected <file>] <report>")
+    if not os.path.isdir(opts["root"]):
+        raise UsageError("--root %s is not a directory" % opts["root"])
+    return opts
+
+
+def main(argv):
+    try:
+        opts = parse_args(argv)
+        report_lines = read_lines(opts["report"])
+        expected_lines = read_lines(opts["expected"]) if opts["expected"] is not None else None
+    except UsageError as err:
+        print("check-report: %s" % err, file=sys.stderr)
+        return 2
+    resolver = Resolver(opts["root"])
+    checker = Checker(report_lines, resolver)
+    checker.run()
+    problems = ["%s:%d: %s" % (opts["report"], line, msg) for line, msg in sorted(checker.problems)]
+    entries = []
+    if expected_lines is not None:
+        entries = parse_expected(expected_lines, resolver, opts["expected"], problems)
+    for problem in problems:
+        print("check-report: " + problem, file=sys.stderr)
+    if problems:
+        return 1
+    if expected_lines is not None:
+        print("\n".join(score(checker.findings, entries)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,11 @@
+# src/<file>:<line> <category>, matched against the real line numbers
+# the literal "shipped" re-spelled where orders.py owns SHIPPED
+src/report.py:7 hidden-link
+# the first of two defs that only forward to store.py
+src/store_proxy.py:4 needless-link
+# money.py imports a module above it
+src/money.py:1 dependency-direction
+# the general pricing path branches on one customer
+src/orders.py:18 special-case
+# a workaround comment with no problem and no removal condition
+src/store.py:5 unowned-workaround

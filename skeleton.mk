@@ -342,6 +342,7 @@ HARNESS_SUITES = \
 	"bash .claude/skills/specify/specify.test.sh" \
 	"bash .claude/skills/land/land.test.sh" \
 	"bash .claude/skills/artifact-port/extract/units.test.sh" \
+	"bash .claude/skills/oss-audit/check-report.test.sh" \
 	"bash .skeleton/sync.test.sh" \
 	"bash .skeleton/sync-render.test.sh" \
 	"bash .skeleton/sync-migrate.test.sh" \

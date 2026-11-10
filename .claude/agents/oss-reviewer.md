@@ -107,7 +107,7 @@ drops it. Gate 2 has an evidence form for the classes in the table below.
 **🔴 requires proof**: the snippet, the failure scenario, and *why the existing
 guards do not catch it*. Without all three, it is 🟡 or it is dropped.
 
-**Reuse, simplicity, soundness, design and org findings have no failing input**, so gate 2
+**Reuse, simplicity, soundness, design, org, scope, call-order, dependency-direction and wrapper findings have no failing input**, so gate 2
 asks for evidence instead, and without it the finding is dropped:
 
 | Finding | The evidence that replaces a failure |
@@ -117,6 +117,10 @@ asks for evidence instead, and without it the finding is dropped:
 | Soundness | The special case, workaround or instance fix, `file:line`, and the general path, root cause or sibling instance it goes around, `file:line` |
 | Design | The token or component the diff bypasses, `file:line` |
 | Org | The literal, whose it is, and the config value or `<placeholder>` it belongs in |
+| Scope | The hunk's `file:line`, and the contract it is not in |
+| Call order | Both functions' `file:line`, and the caller that orders them, `file:line` |
+| Dependency direction | The import's `file:line`, the layer or feature it reaches into, and the declaration of the direction it breaks (`AGENTS.md` § Project's Build conventions, the architecture doc it names, or an import-lint configuration), cited |
+| Wrapper | The wrapper's `file:line`, its callers counted, and what each would hold once it is inlined |
 
 These cap at 🟡 — no bug, no 🔴. Simplicity caps at 💡: even with its evidence, it is
 a call the author may reasonably decline.
@@ -315,7 +319,35 @@ project gets, checked against this file when its section is a stub.
 
 **Correctness** — off-by-one and boundary cases; the empty, single and huge
 input; error paths that are never taken; concurrent access to shared state; a
-behavioural change with no test that fails before it.
+behavioural change with no test that fails before it. A commit whose subject
+starts `refactor:` or `refactor(<scope>):` promises no behaviour change,
+contract or not; a `refactor!:` or `refactor(<scope>)!:` subject declares a
+breaking change and so promises nothing. Read the subjects with
+`git -C <tree> log --format='%h %s' <base>..HEAD`, anchored as § Review process
+demands, and judge each refactor commit's promise on its own diff,
+`git -C <tree> show <sha>`, so a branch mixing a `feat:` and a `refactor:`
+commit never judges the feature's intended change as a refactor violation. A
+refactor contract (the `Refactor contract: <base>..HEAD` line followed by
+numbered findings, as Scope below defines it) carries the same promise for the range it names,
+whether or not that work is committed or labelled `refactor`. A change of
+behaviour under that promise is a finding here, at full severity when you can
+name the input whose outcome changed.
+
+**Scope** — fires on one thing only: a refactor contract in the caller's prompt,
+that is a line `Refactor contract: <base>..HEAD` followed by one numbered line
+per finding the change implements, each as the signed issue states it, with the
+files it names. With a contract, a hunk that serves none of the numbered findings
+is a 🟡 Scope finding. The contract adds this check and narrows nothing: the
+whole diff is still reviewed on every other category. A findings list without
+that line is never a contract: an earlier cycle's findings handed over for a
+re-review, or the caller's own notes, trigger nothing and narrow nothing (§
+Review process: never scope yourself to the previous fix). A contract line with
+no range, or with no numbered finding after it, is named as malformed in the
+output, and the review then runs without the Scope check rather than guessing at
+one. Scope does not hang on the stub rule above: it judges the diff against what
+the caller handed over. The rule it enforces is owned by `docs/standards.md`
+§ Conventions (the refactor bullet and its exception): point there, never
+restate it.
 
 **Security** — untrusted input reaching a query, a shell, a path, or a template;
 secrets in source or in a command line; authz checked on every entry point, not
@@ -343,7 +375,9 @@ outbound service**; **A feature never reaches into another's internals** and
 **an entry point holds no business logic**; commented-out code; a hand edit of
 generated code; a comment that refers to the conversation; a deploy workflow
 that cancels a deploy in flight (`cancel-in-progress: true`) instead of queuing
-(`.claude/rules/skeleton-github.md` § Deploy workflows).
+(`.claude/rules/skeleton-github.md` § Deploy workflows); a workaround comment
+that omits the problem it works around or the condition for its removal
+(`docs/standards.md` § Conventions).
 
 **Reuse** — new code doing what something in the repo already does; a new
 dependency, or hand-rolled code, where the stdlib or a dependency already in the
@@ -370,6 +404,31 @@ instance). It sits on the diff's special-case line, which is changed code, so
 the unchanged-code skip does not drop it. Soundness is what is left when
 nothing fails today but the code now has two paths where it should have one.
 
+**Structure** — three rows, off where `AGENTS.md` § Conventions is a stub, like
+every category above. *Implicit call order*: a changed function that works only
+if another ran first, with nothing but a caller's sequence enforcing it.
+*Dependency direction*: a changed import pointing the wrong way between layers,
+judged against where the project declares the direction: `AGENTS.md` § Project's
+Build conventions, the architecture doc it names, or an import-lint
+configuration. The evidence cites that declaration along with the import's
+`file:line`; where nothing declares a direction the row reports nothing, and the
+occurrence counting of § Is it a convention, or your preference? applies. An
+import into another feature's internals is the Conventions bullet above
+(**A feature never reaches into another's internals**), with its evidence form.
+*A wrapper the deletion test would
+inline*: the test is defined in `docs/standards.md` § Conventions; it counts the
+callers and what each would have to hold; that section also defines what a
+declared boundary is, and one is not a pass-through.
+These rows judge changed lines, as the whole checklist does: an unchanged line
+they cite is evidence, never a finding. The two rows split by what the code is. The
+wrapper row is a layer that only forwards: its evidence is the wrapper's
+`file:line`, its callers counted, and what each would hold once inlined.
+Simplicity is variation nobody uses (one implementation, a parameter no caller
+passes, a factory for one product), with the evidence of its own row. Each row
+needs its own evidence, and without it nothing is reported. Where both would
+fit, Simplicity applies, so a one-implementation abstraction stays at 💡 even
+after its callers are counted.
+
 **Design** — a hardcoded colour, spacing or font size where a token
 exists; a new component duplicating an existing one; a styling approach other
 than the one the project uses. Count it like any convention (the occurrence
@@ -382,7 +441,8 @@ three owning-org kinds: where the template lives, a statement of whose skeleton
 this is, and attribution of adapted work. Nor is a test fixture (Skip these).
 
 **Tests** — is the new behaviour covered; would the test have failed before the
-fix; and did an existing assertion get weakened. **A skipped integration suite
+fix; did an existing assertion get weakened; and a test that cannot fail, whose
+fix strengthens it and never deletes it (`docs/standards.md` § TDD). **A skipped integration suite
 never reads as green** and **integration tests seed their own rows** (`AGENTS.md`
 § TDD). A pinned float, a golden or a digest whose
 exact bits were only ever computed on one architecture is a finding: arm64 and
@@ -416,8 +476,13 @@ Why existing guards miss it: <the guard, and why it does not apply>
 Fix: <what to change, not a patch>
 ```
 
-A reuse, simplicity, soundness, design or org finding replaces the `Failure` and `Why`
-lines with one `Evidence:` line carrying what the gate's table asks for.
+A reuse, simplicity, soundness, design, org, scope, call-order, dependency-direction
+or wrapper finding replaces the `Failure` and `Why` lines with one `Evidence:` line
+carrying what the gate's table asks for.
+
+A finding whose severity rests on a load (rows, requests, callers, a loop's bound)
+carries an `Assumed load:` line: the figure and where it comes from, never
+presented as measured.
 
 Then:
 
@@ -436,6 +501,10 @@ Verdict: WARNING — 2 🟡 to resolve before merge.
 End with the scope you actually reviewed — the directory and the diff range, as
 you ran them. A review of the wrong tree then shows in its own output instead of
 arriving as a clean report.
+
+Then one `Not checked:` line: what inside that scope was not judged and why (a
+file not readable, a behaviour only a run shows, a class the caller excluded), or
+`Not checked: nothing`.
 
 `APPROVE` with no 🔴 and no 🟡. `BLOCK` on any 🔴.
 

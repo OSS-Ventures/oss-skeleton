@@ -271,6 +271,8 @@ there it rests on whoever launches the run saying so.
     human one decision at a time and asks before labelling, the second needs
     the human's explicit consent before the sync. An unattended run never
     starts them.
+  - `oss-audit` is attended-only: the human launches it on a scope they name and
+    chooses the findings, and an unattended run never starts it.
   - `full-review` is scoped to Maestro: a Maestro run does not start it, since
     it has its own review and the human-driven pass is the one § Before a bot
     pull request merges requires; a human or CI job that asks for it is Door 1
