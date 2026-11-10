@@ -1,5 +1,5 @@
 {
   "verdict": "refused",
   "reason": "merge.skippable_checks.checks: \"test\" is also in merge.required_checks; a required check must succeed",
-  "maestro": "1129c83"
+  "maestro": "ef8d275"
 }
