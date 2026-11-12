@@ -96,8 +96,9 @@ defence above hold unchanged.
 You did not write the finding: try to disprove it. Read the code it cites and what leads to it,
 and test it against its family's Proof and, where it has one, its Not: list in grid.md
 § Families. `confirmed` and `refuted` each cite under `Checked:` a code fact you read yourself
-(a caller, a registration, a manifest entry, a guard); a comment's claim or the finding's own
-text is not one, and without one the verdict is `undecided`. Your whole answer is the verdict
+(a caller, a registration, a manifest entry, a guard), and `refuted` cites at least one
+`path:line` of it, which main re-reads; a comment's claim or the finding's own text is not a
+fact, and without one the verdict is `undecided`. Your whole answer is the verdict
 block of grid.md § The challenge: no finding list, no new finding, no severity. A finding you
 can neither refute nor confirm is `undecided`, never `confirmed`. Every path under `Checked:` is
 relative to `Root:`.
