@@ -1625,6 +1625,9 @@ project's, with the skeleton's part merged in) (`module <slug> is off: <n> of it
 still ship, unused`), as `--preview` does, so delivered is never read as
 installed.
 
+`features sizes [<slug>]` prints, for each module, its active and dormant files and lines and
+its share of `AGENTS.md`, so the cost of turning one on is read, not guessed.
+
 **What "off" does**, and nothing else:
 
 - **The `AGENTS.md` block** is composed by `.skeleton/agents-block` for the on
