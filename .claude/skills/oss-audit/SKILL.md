@@ -18,9 +18,9 @@ A sense check of existing, unchanged code. It finds defects with proof, shows a 
 ## 1. Frame
 
 - **Scope.** No argument: the whole tracked repository. `/oss-audit <path>`: that path, normalized relative to the repo root. When the enumeration of `grid.md` § Measures leaves no file inside the scope (only lockfiles or generated files, say), or no candidate fits `READ_BUDGET_LINES`, say so and why, and stop: the agent never gets an empty `Candidates:`.
-- **The tree audited.** When `git status --porcelain --untracked-files=no` is empty, `Root:` is `git rev-parse --show-toplevel`. Otherwise the snapshot is `<snap>` = `"$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/worktrees/oss-audit"`, under the repository's root even from a lot worktree: run `git worktree add --detach <snap> HEAD`, set `Root:` to it and say so in one line. Never mix working-tree and HEAD content.
+- **The tree audited: always a snapshot of HEAD.** The audit is of the committed code; uncommitted changes are not audited, by design, since the skill audits code unchanged since its last commit. Every run makes `<snap>` = `"$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/worktrees/oss-audit"`, under the repository's root even from a lot worktree, with `git worktree add --detach <snap> HEAD`, and `Root:` is `<snap>`. The checkout's own files are never audited: one marked skip-worktree or assume-unchanged can differ from the commit while git reports nothing.
 - **Removing the snapshot.** `git worktree remove <snap>`, once § 3 is done, and on every earlier stop too (the agent type unavailable, the human stopping the run). If `<snap>` already exists before the add, stop and print that exact removal command for the human: never remove a tree this run did not create.
-- **Revision.** `git rev-parse HEAD`, marked as a snapshot when it is one.
+- **Revision.** `git rev-parse HEAD`.
 - **Baseline.** `not run — static audit`, or the baseline the human already gave, quoted as given. No test or project command runs.
 - **Assumed load.** One line from AGENTS.md § Project or the project's architecture doc; otherwise `load unknown`. Never ask.
 
@@ -33,7 +33,7 @@ A sense check of existing, unchanged code. It finds defects with proof, shows a 
 
 ## 3. Check the citations
 
-Main re-reads each finding's `File:` line as `<Root>/<path>`, never its own checkout's copy, at most `MAX_FINDINGS` Reads; a snapshot is removed only after this step. A finding whose file is absent, whose line is out of range, or whose line does not say what the finding claims is dropped, and the human is told which and why. Nothing else is re-judged.
+Main re-reads each finding's `File:` line as `<Root>/<path>`, never its own checkout's copy, at most `MAX_FINDINGS` Reads; the snapshot is removed only after this step. A finding whose file is absent, whose line is out of range, or whose line does not say what the finding claims is dropped, and the human is told which and why. Nothing else is re-judged.
 
 ## 4. The human's choice
 
@@ -48,4 +48,4 @@ Main re-reads each finding's `File:` line as `<Root>/<path>`, never its own chec
 - Read-only: no edit, no commit, no project command, no `npx`.
 - The report is shown from the agent's answer: never written to disk, never committed. No plan is committed either.
 - Thresholds are referenced, never copied.
-- However the run ends, a snapshot worktree is removed (§ 1).
+- However the run ends, the snapshot worktree is removed (§ 1).

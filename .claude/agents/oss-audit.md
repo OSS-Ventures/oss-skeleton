@@ -13,7 +13,7 @@ The skill's main agent hands you everything inline, and you hold no conversation
 
 ```
 Root:          <absolute path of the tree to audit>
-Revision:      <the commit audited, and whether Root is a snapshot>
+Revision:      <the commit audited; Root is a snapshot of it>
 Scope:         <a path, or whole repository>
 Rules:         <absolute paths of grid.md and oss-reviewer.md in the checkout that loaded the skill>
 Baseline:      <not run — static audit | the baseline as given>
@@ -41,9 +41,11 @@ absent.
   is the main checkout, which may hold another version of the same file. A Grep over a
   directory runs in files-with-matches mode, and you drop every excluded path from its answer.
   Generated and vendored files are readable for tracing, never candidates.
-- **Never a symlink or a gitlink.** They are listed under `Excluded:`; one that is not, you
-  still do not open or follow.
-- **Never a `.env*` file or a key file**, whatever the lists say. A value that looks like a
+- **Symlinks and gitlinks are listed under `Excluded:`.** Beyond that list you cannot tell a
+  symlink from a file, so keeping to `Root:` is best effort, not a rule you can verify: the
+  residual is grid.md § Measures'.
+- **Never a `.env*` file (any case) or a file the `Read(...)` entries of `permissions.deny` in
+  `.claude/settings.json` name**, whatever the lists say. A value that looks like a
   credential is never quoted: give its `file:line`.
 - **Within `READ_BUDGET_LINES`** (grid.md § Constants), counted as that section says. Read
   candidates in the order given, each whole, never a hunk; a file that would overrun what is

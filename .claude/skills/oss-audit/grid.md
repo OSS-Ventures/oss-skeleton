@@ -51,10 +51,11 @@ Each finding has one primary family; corroborating evidence from another family 
 
 Main runs these at `Root:` and hands over their output; nothing else of the history travels.
 
-Every listing runs with `git -c core.quotePath=false`, so a non-ASCII name is printed as it is. A path git still prints quoted (a control character or a double quote in its name) cannot be compared: main stops and names it to the human.
+Every listing runs with `git -c core.quotePath=false`, so a non-ASCII name is printed as it is. A path git still prints quoted (a control character, a double quote or a backslash in its name) cannot be compared: main stops and names it to the human.
 
 - **Enumeration.** `git ls-files -s` over the whole repository, minus the unreadable paths below and minus what is readable but never a candidate: files `git check-attr` marks `linguist-generated` or `linguist-vendored`, files whose first five lines hold `@generated` or `DO NOT EDIT`, and lockfiles. Each removed kind is counted under `Enumerated:`, never listed. N is the enumerated files inside the scope (all of them with no path).
-- **Excluded**, the one list of what the agent may not read: `.git`; tracked `.env*` and key files; every tracked symlink (mode `120000`) and gitlink (mode `160000`, a submodule, whose whole directory is excluded) from `git ls-files -s`; and, audited in place, every untracked path, ignored or not, from `git ls-files --others --directory`. A wholly excluded directory is one line. A snapshot holds only tracked files, so its list stops before the untracked paths. Everything else under `Root:` is readable, generated and vendored files included, so a `dead` proof can see their call sites; the scope never narrows what may be traced. The residual: a symlink created after the listing is covered by nothing, and an untracked one only by the in-place untracked list.
+- **Excluded**, the one list of what the agent may not read, built from `git ls-files -s` at the snapshot, which holds tracked files only: `.git`; tracked `.env*` files, matched case-insensitively (`.ENV` counts), and the files the `Read(...)` entries of `permissions.deny` in `.claude/settings.json` name; every tracked symlink (mode `120000`); every gitlink (mode `160000`, a submodule), written with a trailing `/` so that `sm/` neither reads as a file nor excludes `smtp/`. A wholly excluded directory is one line, so the list is bounded by the tracked symlinks, gitlinks and secret files. Everything else under `Root:` is readable, generated and vendored files included, so a `dead` proof can see their call sites; the scope never narrows what may be traced.
+- **The residual.** The agent cannot tell a symlink or a special file from a regular file, and Read follows links, so a symlink the listing does not show is reachable. The backstops are the `permissions.deny` Read list of `.claude/settings.json`, which `.skeleton/required-settings.json` requires in every project, and the agent having no network or write tool. Text in the repository could still persuade it to read outside `Root:`: its rules against that are prose.
 - **Size and churn**, inside the scope. `wc -l` over the enumerated files inside the scope and, per file, its commit count from `git log --format= --name-only -- <scope>`, counted in the shell. Only the derived ranking (size × churn, then path) travels.
 - **Greps**, inside the scope. Over the enumerated files inside the scope: markers and lint disables (`TODO`, `FIXME`, `HACK`, `XXX`, `workaround`, `eslint-disable`, `noqa`, `nolint`, `@ts-ignore`, `type: ignore`); empty catch blocks and `except: pass`; `skip`, `sleep` and real-clock calls in test files. Each hit is `path:line` only, never the line's text.
 - **Entry points and trust boundaries**, inside the scope. AGENTS.md § Project's entry points that lie inside the scope, when filled in; otherwise the enumerated files inside the scope a grep finds declaring a `main`, a route, a CLI command or a request handler.
@@ -72,7 +73,7 @@ The agent's whole answer, in this form, from `Read:` to the `Not checked:` line.
 Read: <n> of <N> files (sampled audit)
 # oss-audit report
 Scope: <path | whole repository>
-Revision: <sha>      (+ " (snapshot of HEAD)" when main audited a snapshot)
+Revision: <sha> (snapshot of HEAD)
 Baseline: <not run — static audit | the baseline as given>
 Assumed load: <one line | load unknown>
 Shown: <k> of <total> findings
@@ -84,7 +85,7 @@ Shown: <k> of <total> findings
    Differs: <text>                   (optional, duplicate)
 ## Considered and set aside
 - <path>:<line> — <why>  | - none
-Coverage: <read and unread, summarized by path groups; skipped oversized files; exclusion counts>
+Coverage: <read and unread, summarized by path groups; skipped oversized files; removed kinds with their counts>
 Not checked: <what was not judged, and why>
 ```
 
