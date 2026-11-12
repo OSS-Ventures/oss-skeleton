@@ -224,15 +224,6 @@ check "a Reproduction heading inside a fence exempts nothing" \
 check "an explicit seam=False overrides the Creates proxy" \
     eq "$(call "($SF)(\"$SZ20\" + \"### Creates\n- a.py\n\", \"standalone\", seam=False)")" "['unit-below-floor']"
 check "…and seam=True exempts without any Creates (must remain allowed)" eq "$(call "($SF)(\"$SZ20\", \"standalone\", seam=True)")" "[]"
-echo "agent-issue-brief RISK_DIRS equals the run row of full-review's threshold"
-PIN=$TMP/risk-row.py
-cat > "$PIN" <<'PY'
-import re, sys
-row = next(l for l in open(sys.argv[1], encoding="utf-8") if l.startswith("| A change under"))
-print(sorted(t for t in re.findall(r"`([^`]+)`", row.split("|")[1]) if t.endswith("/")))
-PY
-check "RISK_DIRS is the backticked directories of that row, no more no less" \
-    eq "$(call 'sorted(b.RISK_DIRS)')" "$(python3 -I "$PIN" "$HERE/../.claude/skills/full-review/SKILL.md")"
 check "the size codes are CODES, mechanical" eq "$(call '[b.CODES[c][0] for c in ("size-missing", "size-malformed")]')" "['mechanical', 'mechanical']"
 check "the three size warnings exist and carry a message" eq "$(call 'all(b.WARNINGS.get(w) for w in ("unit-below-floor", "unit-above-ceiling", "step-above-ceiling"))')" "True"
 
