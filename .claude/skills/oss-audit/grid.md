@@ -89,9 +89,21 @@ Coverage: <read and unread, summarized by path groups; skipped oversized files; 
 Not checked: <what was not judged, and why>
 ```
 
-- **Order**: confirmed security first, then severity, then size × churn, then path; `boundary` below every defect family.
+- **Order**: security with `Evidence:` (not a `Hunch:`) first, then severity, then size × churn, then path; `boundary` below every defect family.
 - **Read**: `n` counts the candidates the agent read, all inside the scope, and `N` the enumerated files inside the scope, so n <= N. A file opened only to trace a link, inside the scope or outside it, counts in the budget but not in `n`, and is never a finding's path.
 - **Count**: `total` is what the gate admitted; k = min(total, MAX_FINDINGS), numbered without a gap. `None.` alone under `## Findings` when total is 0.
 - **Paths** are relative to `Root:`. A `Hunch:` is never above 💡, and 🔴 needs evidence.
 - **Set aside** stays short, never longer than the findings.
 - **A silent report is not a clean bill of health**: `Read:` and `Coverage:` say how much was not read.
+
+## The challenge
+
+The refute-mode answer (`.claude/agents/oss-audit.md` § Refute mode), for one picked finding, is this block and nothing else:
+
+```
+Verdict: confirmed | refuted | undecided
+Reason: <one or two lines>
+Checked: <the files and greps used, as path or path:line>
+```
+
+A picked finding that survives is handed off with the line `Challenge: confirmed|undecided|not challenged (requested Opus[, failed][, Codex refuted|confirmed|failed])`; an `undecided` one is capped at 💡, a `not challenged` one (its refuter failed) keeps its severity.
