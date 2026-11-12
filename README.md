@@ -12,34 +12,46 @@ checklist that gets a clone to the point where those rules hold.
 
 Everything is delivered as **core** plus **optional modules**. Core is never
 asked. Each module below is a switch the project answers once, at its first
-sync and again when a module's `rev` changes. An off module's active files are withheld and its part of
-the `AGENTS.md` block is dropped; the answer is kept in `.skeleton/project.json`
-(`features`). The questions, with each module's plain-French card, come from
-`.skeleton/features questions --format text`; the `/skeleton-sync` skill asks them
-and writes the answers. `docs/sync.md` § Modules is the rule, and
-`.skeleton/catalogue.json` the source of this table.
+sync and again when a module's `rev` changes; the answer is kept in
+`.skeleton/project.json` (`features`). Turning a module off withholds its
+*active files* (the skills, agents, path rules and workflows it loads) and drops
+its part of the `AGENTS.md` block, the file every agent reads. The questions,
+each with its plain-French card, come from
+`python3 -I .skeleton/features questions --project . --format text`; the
+`/skeleton-sync` skill asks them and writes the answers. `docs/sync.md` § Modules
+is the rule, and `.skeleton/catalogue.json` the source of this table.
 
-| Module | What it gives | Needs | On by default |
-| ------ | ------------- | ----- | ------------- |
-| `pipeline` | The fixed path every change follows (look for what exists, plan, build, review, check, open a PR, land), and a short plain-French recap at the top of each PR and issue | | yes |
-| `conventions` | The code-quality and security rules the agent and the reviewer judge a diff against (short files, errors handled, no secret in code, parameterised queries). Text in `AGENTS.md`, no script | | yes |
-| `tdd` | Test first, 80 % coverage | | yes |
-| `review` | A reviewer agent that did not write the code | `pipeline` | yes |
-| `codex` | A second model family that challenges plans and reviews diffs (`full-review`) | `review` | yes |
-| `lots` | Building a large feature in parallel lots, one worktree each | `pipeline` | yes |
-| `maestro` | `/specify` and `maestro:go` issues that an external agent builds into a pull request | `pipeline` | yes |
-| `guards` | Hooks that run before each command an agent issues in Claude Code, refusing destructive commands and any print of a credential file. `make harness` is the test suite that proves them, not the guards themselves | | yes |
-| `terraform` | All infrastructure as code, applied through `tf-apply` | | yes |
-| `post-deploy` | After a deploy, only the written runbook runs (the list of operations to do after a release, such as a data migration), each step on your go | `pipeline` | yes |
-| `codegraph` | A code index the agent searches before grep | | yes |
-| `ecc` | The ECC agents, skills and rules for Claude Code | | yes |
-| `previews` | One preview environment per pull request | `terraform` | **no** |
-| `agents-eval` | A benchmark you run by hand: it makes Claude and Codex work in a throwaway project and checks they obey the critical rules (no merge without your go, no bypassed check). Run it after changing a rule; real model calls, so a cost per run | | **no** |
-| `artifact-port` | Turning a Claude HTML artifact into real components | `pipeline` | **no** |
-| `oss-audit` | A sense check of existing code you launch by hand, on the whole repository or a path: a separate read-only agent reports a short ranked list of defects it can prove, you pick, and the picked ones go through the normal pipeline; the report stays out of the repository | `review` | **no** |
+| Module | What it does, in plain words | If you turn it off | Needs | Default |
+| ------ | ------------ | ------------------ | ----- | ------- |
+| `pipeline` | The working method every change follows, so the AI agent never improvises: look at what already exists, plan, write the code, have it reviewed, run the checks, open a pull request (a proposed change that a human approves), then wrap up. An "issue" is a task ticket on GitHub. Every pull request and issue starts with a short summary in plain French that anyone can read. | The agent works with no imposed path; the guards and the checks stay. | | on |
+| `conventions` | The code-quality and security rules the agent writes by and the reviewer checks against: files kept short, every error handled, no password or key in the code, database queries that cannot be hijacked. It is only text in `AGENTS.md` (the instruction file every agent reads); no program is installed. | Only your own conventions apply; "no secret in code" stays in core. | | on |
+| `tdd` | "Write the test first." The agent must write a test that fails, then the code that makes it pass, and at least 80 % of the code must be covered by tests. It is only text in `AGENTS.md`; no program is installed. | Tests stay possible, but nothing requires them or measures coverage. | | on |
+| `review` | A second AI agent, which did not write the code, reads every change before it is accepted and lists the defects it finds, from critical to minor. The author never grades its own work. | Nobody but the author reviews automatically; you review by hand. | `pipeline` | on |
+| `codex` | A second opinion from a different AI (Codex, made by OpenAI, where the main agent is Claude). It argues against each plan before you see it, and double-checks important changes (the `full-review` command). Each machine needs the Codex program installed and a `codex login`. | Plans and reviews use Claude alone; nothing else breaks. | `review` | on |
+| `lots` | For a large feature: the work is cut into independent pieces called "lots", and each lot is built at the same time by its own agent, in its own separate copy of the repository (a "worktree", so agents never overwrite each other). One integrator then merges the pieces. | Features are built in one pass; the `lot` commands refuse with a clear message. | `pipeline` | on |
+| `maestro` | Turns an idea into work that gets done without you: the `/specify` command writes the plan and files it as GitHub issues (task tickets); when you add the label `maestro:go` to one, Maestro, an external build service, writes the code and opens a pull request for you to approve. Only useful if the project is connected to Maestro. | Issues are written by hand and nothing is built automatically; an existing `.maestro.yml` stays yours. | `pipeline` | on |
+| `guards` | Safety checks that run before every command an AI agent types in Claude Code: one refuses destructive commands (such as deleting everything), the other refuses to display a file that holds credentials (passwords, keys). `make harness` is the test suite that proves these checks work; it is not the checks themselves. | Protection of the main branch stays (it is in core), but an agent can read a secret or run a destructive command. | | on |
+| `terraform` | Rules for infrastructure (servers, databases, networks): everything is described as code in the `terraform/` folder and changed only through the `tf-apply` command, which shows the exact changes first and waits for your approval. Only useful if the project runs on cloud infrastructure. | Infrastructure is managed outside the repository, without these guarantees. | | on |
+| `post-deploy` | A written checklist (a "runbook") of what to do right after a release goes live, such as migrating data. After a deploy, only that checklist is run, and each step waits for your approval. | Nothing frames what happens after a deploy. | `pipeline` | on |
+| `codegraph` | A searchable map of the code that the agent consults before it searches text files, instead of opening files one by one. The tool itself is installed on each machine; the repository only gets a few lines of rules and the permission to call it. | The agent searches with grep and file reads; nothing breaks. | | on |
+| `ecc` | A recommendation to install ECC, a public bundle of ready-made agents, skills and rules for Claude Code, on each machine. The repository only gets that recommendation in `AGENTS.md` and a check in `make doctor` (the setup verification). | The recommendation and the check disappear; the skeleton works without it. | | on |
+| `previews` | A temporary copy of the application for each pull request, at its own address, so a change can be tried live before it is accepted. Nothing is deployed until you switch it on in the repository's configuration. | You test locally or on the shared environment. | `terraform` | **off** |
+| `agents-eval` | A test bench you start yourself: it makes Claude and Codex work in a throwaway project and checks that they obey the critical rules (no merge without your approval, no skipped check). Run it after changing a rule. It calls the real AI models, so each run costs money. | The rules apply just the same, but nobody measures whether the agents obey them. | | **off** |
+| `artifact-port` | Turns a design mock-up made as a Claude HTML page (an "artifact") into real application components connected to real data, then checks the result visually in a browser. Needs Playwright (a browser-testing tool). | Mock-ups are ported by hand. | `pipeline` | **off** |
+| `oss-audit` | A health check of code that already exists, started by hand on the whole repository or on one folder: a separate read-only AI agent lists the defects it can prove, you choose which to follow up, and the chosen ones go through the normal method. The report is never saved in the repository. | Nobody reads code that does not change; the reviewer reads only the changes being made. | `review` | **off** |
 
-The selection's dependencies are checked when the answers are applied. An off
-module's scripts and docs still ship, unused (`docs/sync.md` § Modules).
+`python3 -I .skeleton/features sizes` prints, per module, the files and lines that turning it on installs (and, separately, the
+ones that ship even when it is off), and the lines and bytes it adds to `AGENTS.md`,
+which every agent reads (settings and `make` rules are not counted);
+give it a module name for one module. The README quotes no figure: that command is the
+measure.
+
+**Which to keep.** Keep the defaults. A small project with no cloud
+infrastructure, no Maestro and no Codex can turn off `terraform`, `maestro` and
+`codex`. `codegraph` and `ecc` add almost nothing to the repository (a few lines of rules, and
+codegraph's permissions): the tools themselves are installed per machine. The selection's dependencies are checked when the
+answers are applied. An off module's scripts and docs still ship, unused
+(`docs/sync.md` § Modules).
 
 ## Prerequisites, once per machine
 

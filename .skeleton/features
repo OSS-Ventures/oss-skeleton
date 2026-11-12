@@ -7,6 +7,7 @@
     features questions --project DIR [--format text|json]
     features apply --answers A        write A into project.json, each answer at the catalogue's rev
     features describe <slug>          the module's projection, as JSON (`meaning` hashes it)
+    features sizes [<slug>]           per module: files and lines, active and dormant, and its AGENTS.md share
     features meaning [--write]        every stale `meaning`, or refresh them all
     features verify                   the catalogue against the manifest's expanded paths
     features withheld                 stdin: expanded owned paths; stdout: the off modules' active ones
@@ -440,6 +441,65 @@ def cmd_describe(args, catalogue):
                       "computed": meaning_of(proj), "projection": proj}, ensure_ascii=False, indent=2, sort_keys=True))
 
 
+def _file_lines(root, paths):
+    """Newline count over the paths that exist; a withheld or absent path counts for nothing."""
+    total = 0
+    for path in paths:
+        try:
+            with open(os.path.join(root, path), "rb") as handle:
+                total += handle.read().count(b"\n")
+        except OSError:
+            continue
+    return total
+
+
+def _compose_size(root, on):
+    run = subprocess.run(["python3", "-I", os.path.join(root, ".skeleton", "agents-block"), "compose", "--features",
+                          " ".join(on), os.path.join(root, "AGENTS.md")], capture_output=True)
+    if run.returncode != 0:
+        raise Refusal(text="agents-block compose failed: " + run.stderr.decode("utf-8", "replace").strip())
+    return run.stdout.count(b"\n"), len(run.stdout)
+
+
+def _agents_cost(root, slug, every):
+    """(lines, bytes) AGENTS.md's block gains when `slug` is on, the others on: what the composition itself drops."""
+    with_it, without = _compose_size(root, every), _compose_size(root, [m for m in every if m != slug])
+    return with_it[0] - without[0], with_it[1] - without[1]
+
+
+def cmd_sizes(args, catalogue):
+    if args.slug is not None:
+        _module_or_refuse(args.slug, catalogue)
+    root = tree_root(args.catalogue)
+    try:
+        with open(os.path.join(root, "AGENTS.md"), encoding="utf-8") as handle:
+            text = handle.read()
+        begin, end = text.find("<!-- skeleton:begin"), text.find("<!-- skeleton:end")
+        # only the block is composed: a template copy keeps the source's tags in § Project, so look inside the block
+        composed = begin < 0 or end < begin or "<!-- module:" not in text[begin:end]
+    except OSError:
+        composed = True
+    if composed:
+        # a project's AGENTS.md has its markers stripped and its off modules' files were never shipped: every figure would be 0
+        raise Refusal(text="this tree has no module markers in AGENTS.md's skeleton block (a synced project?): run it from a skeleton checkout, or give --catalogue <skeleton checkout>/.skeleton/catalogue.json")
+    shipped = list(manifest_paths(root))
+    rows = [("module", "active files", "active lines", "dormant files", "dormant lines", "AGENTS.md lines", "AGENTS.md bytes")]
+    for slug in [args.slug] if args.slug else catalogue["modules"]:
+        proj = projection(slug, catalogue, root, shipped)
+        active = set(proj["active"])
+        dormant = [path for path in proj["files"] if path not in active]
+        agents = _agents_cost(root, slug, list(catalogue["modules"]))
+        rows.append((slug, len(proj["active"]), _file_lines(root, proj["active"]), len(dormant),
+                     _file_lines(root, dormant), agents[0], agents[1]))
+    widths = [max(len(str(row[i])) for row in rows) for i in range(len(rows[0]))]
+    for row in rows:
+        print("  ".join(str(cell).ljust(widths[0]) if i == 0 else str(cell).rjust(widths[i])
+                        for i, cell in enumerate(row)))
+    print("\nActive files are withheld when the module is off; dormant files ship even when it is off.")
+    print("Lines count every newline, tests and fixtures included. AGENTS.md figures are how much the block grows when the module is on and every other is on, "
+          "as the composition itself computes it, so they do not add up to the block.")
+
+
 def cmd_meaning(args, catalogue):
     root = tree_root(args.catalogue)
     shipped = list(manifest_paths(root))
@@ -519,7 +579,7 @@ def cmd_rules_off(args, catalogue):
 
 
 COMMANDS = {"selected": cmd_selected, "check": cmd_check, "pending": cmd_pending, "questions": cmd_questions,
-            "apply": cmd_apply, "describe": cmd_describe, "meaning": cmd_meaning, "verify": cmd_verify,
+            "apply": cmd_apply, "describe": cmd_describe, "sizes": cmd_sizes, "meaning": cmd_meaning, "verify": cmd_verify,
             "withheld": cmd_withheld, "suites": cmd_suites, "rules-off": cmd_rules_off}
 
 
@@ -536,6 +596,7 @@ def parse_args(argv):
     sub.choices["questions"].add_argument("--project", metavar="DIR", required=True)
     sub.choices["questions"].add_argument("--format", choices=("text", "json"), default="text")
     sub.choices["describe"].add_argument("slug")
+    sub.choices["sizes"].add_argument("slug", nargs="?")
     sub.choices["meaning"].add_argument("--write", action="store_true")
     sub.choices["suites"].add_argument("entries", nargs="*")
     args = parser.parse_args(argv)

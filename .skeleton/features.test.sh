@@ -437,6 +437,33 @@ PY
         '! grep -qF "oss-audit" <<<"$SUITES_BLOCK"'
     check "no oss-audit evaluation tree is shipped" \
         '[ ! -e "$ROOT/.skeleton/eval/oss-audit" ]'
+    real sizes review
+    check "sizes review shows one active file and a nonzero AGENTS.md share (a single active file must remain allowed)" \
+        '[ "$rc" -eq 0 ] && awk '"'"'$1 == "review" { exit !($2 == 1 && $6 > 0 && $7 > 0) }'"'"' "$TMP/out"'
+    ALL=$(python3 -I -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["modules"]))' "$ROOT/.skeleton/catalogue.json")
+    NOPIPE=$(printf '%s' "$ALL" | tr ' ' '\n' | grep -vx pipeline | tr '\n' ' ')
+    WITH=$(python3 -I "$ROOT/.skeleton/agents-block" compose --features "$ALL" "$ROOT/AGENTS.md" | wc -l)
+    WITHOUT=$(python3 -I "$ROOT/.skeleton/agents-block" compose --features "$NOPIPE" "$ROOT/AGENTS.md" | wc -l)
+    real sizes pipeline
+    check "sizes reports a module's AGENTS.md lines as the composition's own difference (pipeline: block with it minus block without it)" \
+        'awk -v want="$((WITH - WITHOUT))" '"'"'$1 == "pipeline" { exit !($6 == want) }'"'"' "$TMP/out"'
+    real sizes conventions
+    check "sizes prints zeros for a module with no files, rc 0" \
+        '[ "$rc" -eq 0 ] && awk '"'"'$1 == "conventions" { exit !($2 == 0 && $3 == 0 && $4 == 0 && $5 == 0) }'"'"' "$TMP/out"'
+    real sizes codegraph
+    check "sizes leaves the negated region out of a module's AGENTS.md share (codegraph: the positive regions only)" \
+        '[ "$rc" -eq 0 ] && awk '"'"'$1 == "codegraph" { exit !($6 > 0 && $6 < 10) }'"'"' "$TMP/out"'
+    mkdir -p "$TMP/synced/.skeleton" && cp "$ROOT/.skeleton/catalogue.json" "$TMP/synced/.skeleton/" && printf '# AGENTS.md\n' > "$TMP/synced/AGENTS.md"
+    real sizes --catalogue "$TMP/synced/.skeleton/catalogue.json"
+    check "sizes refuses a tree whose AGENTS.md has no module markers, instead of printing zeros" \
+        '[ "$rc" -ne 0 ] && grep -qF "no module markers" "$TMP/err"'
+    printf '# AGENTS.md\n- a field <!-- module:lots -->\n<!-- skeleton:begin -->\ncomposed text\n<!-- skeleton:end -->\n' > "$TMP/synced/AGENTS.md"
+    real sizes --catalogue "$TMP/synced/.skeleton/catalogue.json"
+    check "sizes refuses a template copy whose block is composed but whose § Project keeps the source's tags" \
+        '[ "$rc" -ne 0 ] && grep -qF "no module markers" "$TMP/err"'
+    real sizes nope
+    check "sizes refuses an unknown slug like describe does" \
+        '[ "$rc" -eq 1 ] && grep -qF "is not a module of the catalogue" "$TMP/err"'
 else
     echo "  skip the real catalogue against the tree: not the skeleton (.github/scripts/is-skeleton)"
 fi
