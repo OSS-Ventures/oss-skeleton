@@ -21,6 +21,7 @@
 
 owned .skeleton/
 owned skeleton.mk
+owned .claude/agents/oss-audit.md
 owned .claude/agents/oss-reviewer.md
 owned .claude/agents/oss-spec-auditor.md
 owned .claude/agents/oss-spec-filed-auditor.md
@@ -37,6 +38,7 @@ owned .agents/skills/full-review/
 owned .claude/skills/specify/
 owned .agents/skills/specify/
 owned .claude/skills/artifact-port/
+owned .claude/skills/oss-audit/
 owned .claude/skills/skeleton-sync/
 owned .githooks/
 owned .github/agent-*

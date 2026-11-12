@@ -406,10 +406,11 @@ c = json.load(open(sys.argv[1], encoding="utf-8"))["modules"]
 def say(ok, what):
     print(("ok   " if ok else "FAIL ") + what)
 say(list(c) == ["pipeline", "conventions", "tdd", "review", "codex", "lots", "maestro", "guards", "terraform",
-                "post-deploy", "previews", "agents-eval", "artifact-port", "codegraph", "ecc"],
-    "the real catalogue holds the 15 modules, in the order they are asked")
+                "post-deploy", "previews", "agents-eval", "artifact-port", "oss-audit", "codegraph", "ecc"],
+    "the real catalogue holds the 16 modules, in the order they are asked")
 want = {"review": ["pipeline"], "codex": ["review"], "lots": ["pipeline"], "maestro": ["pipeline"],
-        "post-deploy": ["pipeline"], "artifact-port": ["pipeline"], "previews": ["terraform"]}
+        "post-deploy": ["pipeline"], "artifact-port": ["pipeline"], "previews": ["terraform"],
+        "oss-audit": ["review"]}
 say({s: m["requires"] for s, m in c.items() if m["requires"]} == want, "the real catalogue's requires are the amended table")
 say(all("Nécessite" not in m["recommande_pourquoi"] for m in c.values()),
     "no card stores its dependency sentence: it is generated from requires")
@@ -417,19 +418,25 @@ say({s: m["rev"] for s, m in c.items() if m["rev"] != 1} == {"pipeline": 2, "pre
     "pipeline and previews are at rev 2 (their workflows became active), tdd at 2 (no-flaky-tests), every other at rev 1")
 say(all(p in m["active"] for m in c.values() for p in m["files"] if p.startswith(".github/workflows/")),
     "every GitHub workflow a module owns is active: off, it is withheld like a skill")
-say([s for s, m in c.items() if not m["recommande"]] == ["previews", "agents-eval", "artifact-port"],
-    "previews, agents-eval and artifact-port are the modules not recommended")
+say([s for s, m in c.items() if not m["recommande"]] == ["previews", "agents-eval", "artifact-port", "oss-audit"],
+    "previews, agents-eval, artifact-port and oss-audit are the modules not recommended")
 PY
     while IFS= read -r line; do
         case "$line" in "ok   "*) ok "${line#ok   }" ;; *) nok "${line#FAIL }" ;; esac
     done < "$TMP/real.out"
     mkdir -p "$TMP/empty"
     real questions --project "$TMP/empty"
-    check "questions renders all 15 real cards for an empty project" \
-        '[ "$rc" -eq 0 ] && [ "$(grep -c "^C'"'"'est quoi : " "$TMP/out")" -eq 15 ]'
+    check "questions renders all 16 real cards for an empty project" \
+        '[ "$rc" -eq 0 ] && [ "$(grep -c "^C'"'"'est quoi : " "$TMP/out")" -eq 16 ]'
     real selected --config "$TMP/absent.json"
-    check "selected on the real catalogue with nothing stored prints core and the 15 modules" \
-        '[ "$rc" -eq 0 ] && [ "$(wc -w < "$TMP/out")" -eq 16 ] && [ "$(cut -d" " -f1 "$TMP/out")" = core ]'
+    check "selected on the real catalogue with nothing stored prints core and the 16 modules" \
+        '[ "$rc" -eq 0 ] && [ "$(wc -w < "$TMP/out")" -eq 17 ] && [ "$(cut -d" " -f1 "$TMP/out")" = core ]'
+    # oss-audit is prose only: a validator or an evaluation tree coming back would need its own suite and owner.
+    SUITES_BLOCK=$(awk '/^HARNESS_SUITES =/ { on = 1 } on { print } on && !/\\$/ { exit }' "$ROOT/skeleton.mk")
+    check "HARNESS_SUITES names no oss-audit suite" \
+        '! grep -qF "oss-audit" <<<"$SUITES_BLOCK"'
+    check "no oss-audit evaluation tree is shipped" \
+        '[ ! -e "$ROOT/.skeleton/eval/oss-audit" ]'
 else
     echo "  skip the real catalogue against the tree: not the skeleton (.github/scripts/is-skeleton)"
 fi

@@ -36,6 +36,7 @@ and writes the answers. `docs/sync.md` § Modules is the rule, and
 | `previews` | One preview environment per pull request | `terraform` | **no** |
 | `agents-eval` | A benchmark you run by hand: it makes Claude and Codex work in a throwaway project and checks they obey the critical rules (no merge without your go, no bypassed check). Run it after changing a rule; real model calls, so a cost per run | | **no** |
 | `artifact-port` | Turning a Claude HTML artifact into real components | `pipeline` | **no** |
+| `oss-audit` | A sense check of existing code you launch by hand, on the whole repository or a path: a separate read-only agent reports a short ranked list of defects it can prove, you pick, and the picked ones go through the normal pipeline; the report stays out of the repository | `review` | **no** |
 
 The selection's dependencies are checked when the answers are applied. An off
 module's scripts and docs still ship, unused (`docs/sync.md` § Modules).
@@ -142,5 +143,5 @@ agents [agents.md](https://agents.md) lists. The guards are not portable:
 | `.githooks/` | Protected-branch guard, enforced by Git for every client |
 | `.claude/hooks/` | Agent guards: destructive commands, commands that would print a credential file, and the plan challenge |
 | `.claude/bin/` | Launchers: `codex-run`, `tf-apply`, `gcloud-read`, `lot`, and the `docs-check` and `allowlist-reach` checks |
-| `.claude/agents/`, `.claude/skills/` | The `oss-reviewer` agent, and the `full-review`, `specify` and `artifact-port` skills |
+| `.claude/agents/`, `.claude/skills/` | The `oss-reviewer` and `oss-audit` agents, and the `full-review`, `specify`, `artifact-port` and `oss-audit` skills |
 | `.codex/` | Codex model, sandbox and permission defaults |

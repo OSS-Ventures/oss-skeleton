@@ -33,7 +33,7 @@
     },
     "tdd": {
       "on": true,
-      "rev": 1
+      "rev": 2
     },
     "review": {
       "on": false,
@@ -72,6 +72,10 @@
       "rev": 1
     },
     "artifact-port": {
+      "on": false,
+      "rev": 1
+    },
+    "oss-audit": {
       "on": false,
       "rev": 1
     },

@@ -513,6 +513,44 @@
         ]
       }
     },
+    "oss-audit": {
+      "rev": 1,
+      "meaning": "d4654280bca8a09d541661b7372c570b402cf08a620ec4f9238d049b0bcd44c8",
+      "name_fr": "Audit du code",
+      "accroche": "un contrôle de bon sens du code existant, à la demande",
+      "c_est_quoi": "un agent séparé, qui ne modifie rien, lit un échantillon du code suivi par Git (tout le dépôt, ou le chemin donné) et signale les défauts qu'il peut prouver : bugs, erreurs avalées, doublons, code mort, tests qui ne peuvent pas échouer, failles. Une courte liste classée, chaque point avec sa preuve et sa gravité.",
+      "installe": "la compétence `oss-audit` et son agent d'audit en lecture seule. Elle ne tourne qu'à la main, et son rapport n'entre jamais dans le dépôt.",
+      "quotidien": "rien ne change ; on la lance pour faire le point. Exemple : avant de reprendre un vieux projet, vous obtenez une liste courte de défauts prouvés, vous choisissez, et ce que vous retenez suit le circuit normal.",
+      "si_non": "personne ne relit le code qui ne change pas ; le relecteur ne lit que les modifications.",
+      "cout": "de vrais appels aux modèles à chaque audit, et sa description lue à chaque session",
+      "benefice": "des défauts du code existant trouvés avec leur preuve, plutôt que sur une impression.",
+      "recommande": false,
+      "recommande_pourquoi": "sauf si l'équipe reprend souvent du code qu'elle n'a pas écrit.",
+      "default": false,
+      "requires": [
+        "review"
+      ],
+      "maestro": "no",
+      "rules": [],
+      "files": [
+        ".claude/skills/oss-audit/",
+        ".claude/agents/oss-audit.md"
+      ],
+      "active": [
+        ".claude/skills/oss-audit/",
+        ".claude/agents/oss-audit.md"
+      ],
+      "prefill": {
+        "strong": [],
+        "weak": [
+          {
+            "kind": "path",
+            "path": ".claude/skills/oss-audit/",
+            "signal_fr": "la compétence oss-audit est présente"
+          }
+        ]
+      }
+    },
     "codegraph": {
       "rev": 1,
       "meaning": "54329adb4109a8e714c17aed9e2ceb5eba6f334c8a9de8d17f82c6372e23f495",
