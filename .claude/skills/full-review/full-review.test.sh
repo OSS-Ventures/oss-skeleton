@@ -21,6 +21,16 @@ echo "full-review: the Claude skill"
 check "SKILL.md is at most 500 lines" test "$(wc -l <"$SKILL")" -le 500
 check "SKILL.md carries the threshold table (a run row and an offer row)" \
     bash -c 'grep -q "(\*\*run\*\*)" "$1" && grep -q "(offer)" "$1"' _ "$SKILL"
+check "agent-issue-brief's RISK_DIRS is the backticked directories of the run row of the threshold, no more no less" \
+    python3 -I -c '
+import re, sys
+from importlib.machinery import SourceFileLoader
+sys.dont_write_bytecode = True
+b = type(sys)("b")
+SourceFileLoader("b", sys.argv[1]).exec_module(b)
+row = next(l for l in open(sys.argv[2], encoding="utf-8") if l.startswith("| A change under"))
+want = sorted(t for t in re.findall(r"`([^`]+)`", row.split("|")[1]) if t.endswith("/"))
+sys.exit(0 if sorted(b.RISK_DIRS) == want else 1)' "$ROOT/.github/agent-issue-brief" "$SKILL"
 check "SKILL.md names the three doors" bash -c 'grep -q "three doors" "$1"' _ "$SKILL"
 check "SKILL.md points at the review budgets, never restates them" \
     bash -c 'grep -q "docs/standards.md. § Review budgets" "$1"' _ "$SKILL"
