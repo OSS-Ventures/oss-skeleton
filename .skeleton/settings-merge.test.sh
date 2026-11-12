@@ -410,6 +410,41 @@ check "…and merge unchanged in value" '[ "$rc" -eq 0 ] && same_value "$TMP/out
 rm "$LP/.skeleton/settings-lift"
 realrun "$LP" --check "$REQ" "$LP/.claude/settings.json"
 check "…while the same settings with nothing lifted still fail --check (must remain refused)" '[ "$rc" -eq 1 ]'
+# The tfvars denies: the auto-loaded files are required entries of their own, so
+# lifting the broad tfvars entries leaves them closed.
+check "the required deny list holds an entry of its own for each auto.tfvars form, beside the tfvars pair" \
+    'python3 -c "import json,sys; d=json.load(open(sys.argv[1]))[\"permissions\"][\"deny\"]; n=(\"Read(//**/*.tfvars)\", \"Read(//**/*.tfvars.json)\", \"Read(//**/*.auto.tfvars)\", \"Read(//**/*.auto.tfvars.json)\"); sys.exit(0 if all(e in d for e in n) and d.index(n[2]) == d.index(n[1]) + 1 and d.index(n[3]) == d.index(n[2]) + 1 else 1)" "$REQ"'
+run "$REQ" "$REAL"; cp "$TMP/out" "$TMP/tf-base.json"
+TFP=$TMP/tfproj; mkdir -p "$TFP/.skeleton" "$TFP/.claude"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); skip=set(sys.argv[3:]); d["permissions"]["deny"]=[e for e in d["permissions"]["deny"] if e not in skip]; json.dump(d, open(sys.argv[2], "w"), indent=2)' \
+    "$TMP/tf-base.json" "$TFP/.claude/settings.json" 'Read(//**/*.tfvars)' 'Read(//**/*.tfvars.json)' 'Read(//**/*.auto.tfvars)' 'Read(//**/*.auto.tfvars.json)'
+printf '# tracked, non-secret\nRead(//**/*.tfvars)\nRead(//**/*.tfvars.json)\n' >"$TFP/.skeleton/settings-lift"
+realrun "$TFP" "$REQ" "$TFP/.claude/settings.json"
+check "a project lifting the tfvars pair still receives both auto.tfvars entries, and neither lifted one" \
+    '[ "$rc" -eq 0 ] && py "all(e in m[\"permissions\"][\"deny\"] for e in (\"Read(//**/*.auto.tfvars)\", \"Read(//**/*.auto.tfvars.json)\")) and not any(e in m[\"permissions\"][\"deny\"] for e in (\"Read(//**/*.tfvars)\", \"Read(//**/*.tfvars.json)\"))"'
+realrun "$TFP" --check "$REQ" "$TFP/.claude/settings.json"
+check "…and --check reports both auto.tfvars entries missing before the merge" \
+    '[ "$rc" -eq 1 ] && grep -qxF "permissions.deny: Read(//**/*.auto.tfvars)" "$TMP/out" && grep -qxF "permissions.deny: Read(//**/*.auto.tfvars.json)" "$TMP/out"'
+# Must remain allowed: the broad entry alone lifts cleanly.
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["permissions"]["deny"]=[e for e in d["permissions"]["deny"] if e != "Read(//**/*.tfvars)"]; json.dump(d, open(sys.argv[2], "w"), indent=2)' \
+    "$TMP/tf-base.json" "$TFP/.claude/settings.json"
+printf 'Read(//**/*.tfvars)\n' >"$TFP/.skeleton/settings-lift"
+realrun "$TFP" --check "$REQ" "$TFP/.claude/settings.json"
+check "lifting Read(//**/*.tfvars) alone passes --check (must remain allowed)" '[ "$rc" -eq 0 ]'
+(cd "$TFP" && "$MERGE" --lifted "$REQ" .skeleton/settings-lift) >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "…and --lifted prints exactly that entry" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "Read(//**/*.tfvars)" ]'
+# Must remain required: lifting only the narrow entry leaves the broad one required.
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["permissions"]["deny"]=[e for e in d["permissions"]["deny"] if e not in ("Read(//**/*.tfvars)", "Read(//**/*.auto.tfvars)")]; json.dump(d, open(sys.argv[2], "w"), indent=2)' \
+    "$TMP/tf-base.json" "$TFP/.claude/settings.json"
+printf 'Read(//**/*.auto.tfvars)\n' >"$TFP/.skeleton/settings-lift"
+realrun "$TFP" "$REQ" "$TFP/.claude/settings.json"
+check "lifting only the narrow auto.tfvars entry still adds the broad tfvars entry (must remain required)" \
+    '[ "$rc" -eq 0 ] && py "\"Read(//**/*.tfvars)\" in m[\"permissions\"][\"deny\"] and \"Read(//**/*.auto.tfvars)\" not in m[\"permissions\"][\"deny\"]"'
+(cd "$TFP" && "$MERGE" --lifted "$REQ" .skeleton/settings-lift) >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "Read(//**/*.auto.tfvars) is an accepted lift line" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "Read(//**/*.auto.tfvars)" ]'
+printf 'Read(//**/*.auto.tfvar)\n' >"$TFP/.skeleton/settings-lift"
+(cd "$TFP" && "$MERGE" --lifted "$REQ" .skeleton/settings-lift) >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "a near-miss Read(//**/*.auto.tfvar) is still refused (must remain refused)" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ]'
 # The checks below need every module's entries: the real settings merged with
 # every module on, which in the skeleton itself is the real file unchanged.
 run "$REQ" "$REAL"; cp "$TMP/out" "$TMP/real-all-on.json"; REAL=$TMP/real-all-on.json

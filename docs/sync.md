@@ -1476,9 +1476,14 @@ Read(//**/*.tfvars)
   nothing, so a typo cannot silently lift nothing.
 - **A lift is as wide as its entry.** `Read(//**/*.tfvars)` is
   filesystem-absolute and glob-wide: lifting it opens `Read` of every `*.tfvars`
-  on the machine, `*.auto.tfvars` included, which `docs/terraform.md` tells
-  projects to keep local and where a secret is most likely to sit. Each report
-  line says so: `(applies to every matching path on this machine)`.
+  on the machine, other repositories' included. Each report line says so:
+  `(applies to every matching path on this machine)`.
+- **`*.auto.tfvars` keeps entries of its own.** `Read(//**/*.auto.tfvars)` and
+  `Read(//**/*.auto.tfvars.json)` are required beside the `*.tfvars` pair, so
+  lifting the pair leaves the files `docs/terraform.md` keeps local closed, and
+  the sync still adds both. The broad entry also matches an `*.auto.tfvars`
+  file, so a project that commits one lifts the broad entry and the narrow one,
+  both; lifting only the narrow one opens nothing.
 - **The lift file is read as a regular file only.** A symlink, a link on its
   path or a non-regular file is refused by the sync, `sync --check` and `make
   doctor` before it is read, naming the path and never its content. The file

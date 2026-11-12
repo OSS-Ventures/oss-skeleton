@@ -9,9 +9,9 @@
 #   Read(//**/*.tfvars)
 #
 # A lift is as wide as its entry: `Read(//**/*.tfvars)` is filesystem-absolute and
-# glob-wide, so it opens Read of every *.tfvars on this machine, *.auto.tfvars
-# included — which docs/terraform.md tells projects to keep local, where a secret
-# is most likely to sit. Lift it only knowing that.
+# glob-wide, so it opens Read of every *.tfvars on this machine. Lift it only
+# knowing that. *.auto.tfvars keeps entries of its own and stays closed; a
+# project that commits one lifts both entries (docs/sync.md § Lifting a required deny).
 #
 # The sync adds every required deny except these, prints each lifted entry on
 # every run, and refuses a line that is not exactly a required deny entry. This
