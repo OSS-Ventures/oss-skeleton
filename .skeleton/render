@@ -181,7 +181,8 @@ or off, against .skeleton/catalogue.json —
 
     "features": {"<slug>": {"on": true|false, "rev": <n>}, ...}
 
-every module or none, absent meaning every module on. Its rules live in
+a module it does not name is unanswered (the sync asks it), absent meaning every
+module on. Its rules live in
 render_features.py, loaded the same way; `.skeleton/features` is its CLI.
 
 ROLES names the roles a template can place, ROLE_PROFILES the profiles each

@@ -768,6 +768,14 @@ check "migrate: a v1 file holding a valid docs_check exits 2" '[ "$rc" -eq 2 ] &
 migrate_case v3features '{"version":3,"toolchain":{"profiles":{"base":[]}},"features":'"$FT"'}'
 check "migrate: a v3 file holding a valid features block comes back byte for byte" \
     '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3features.json"'
+FT_LAST=$(python3 -I -c 'import json,sys; b=json.loads(sys.argv[1]); del b[list(b)[-1]]; print(json.dumps(b))' "$FT")
+migrate_case v3features-partial '{"version":3,"toolchain":{"profiles":{"base":[]}},"features":'"$FT_LAST"'}'
+check "migrate: a v3 file whose features block lacks the catalogue's last module comes back byte for byte" \
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3features-partial.json"'
+FT_ZZZ=$(python3 -I -c 'import json,sys; b=json.loads(sys.argv[1]); b["zzz"]={"on": True, "rev": 1}; print(json.dumps(b))' "$FT_LAST")
+migrate_case v3features-partial-zzz '{"version":3,"toolchain":{"profiles":{"base":[]}},"features":'"$FT_ZZZ"'}'
+check "migrate: a partial features block plus an unknown module exits 2, naming it, nothing passed through" \
+    '[ "$rc" -eq 2 ] && grep -qF "unknown module" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case v2features '{"version": 2, "toolchain": {"profiles": {"base": []}}, "features": '"$FT"'}'
 check "migrate: a v2 file holding a valid features block exits 2, naming the key and the version (it predates it)" \
     '[ "$rc" -eq 2 ] && grep -qF "unknown key \`features\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'

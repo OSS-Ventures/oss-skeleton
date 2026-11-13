@@ -1611,8 +1611,10 @@ Core is never asked. A skeleton without that file syncs exactly as before
 modules existed: no question, no withheld file, no lock entry.
 
 **The selection lives in `project.json`'s `features` key**, `{"<slug>": {"on":
-true|false, "rev": <n>}}`, every module or none. It is written by the sync, never
-by hand: `--features-from <answers.json>` merges an answers file into it through
+true|false, "rev": <n>}}`, the modules the project has answered. A module it does
+not name is unanswered, and an absent key means none is answered. An empty
+`"features": {}` is refused: it names no module, and "none" is the absent key.
+It is written by the sync, never by hand: `--features-from <answers.json>` merges an answers file into it through
 `features apply`, staged like the schema migration and written with the rest. An
 answers file is `{"<slug>": true|false, …}`, one key per catalogue module, never
 `core`. The `/skeleton-sync` skill asks the questions and writes it.
@@ -1621,7 +1623,20 @@ answers file is `{"<slug>": true|false, …}`, one key per catalogue module, nev
 answered (`new`), or answered at an older `rev` than the catalogue's (`changed`),
 stops a sync without `--features-from` before anything is written. The refusal
 prints the questions (`features questions --format text`) and the answers file's
-shape. An absent `features` key means every module is new.
+shape. An absent `features` key means every module is new, and so does a
+module added to the catalogue after the project answered: the block that
+named every older module stays valid, and the sync stops on the new one.
+
+**What an unanswered module costs until a sync answers it.** It reads off
+wherever the project's own tools read the selection (`selected`, `withheld`,
+`suites`, `rules-off`: the Make targets, the harness filtering, docs-check, lot,
+agents_eval), so it looks like an explicit off there. A module answered on
+that requires an unanswered one passes `check` while the selection holds the
+requirement off: a valid but pending state only a sync resolves, and the sync
+always stops on the question first. A dependency between two answered modules
+stays refused. An unknown module, `core`, a malformed entry and a `rev` ahead of
+the catalogue stay refused too, so a module removed from the catalogue still
+breaks the projects that answered it.
 
 **An off module's other files still ship.** Only its active files are withheld;
 its scripts and docs, which nothing loads, are copied as before, and the sync
@@ -1681,7 +1696,14 @@ refuse:` line included: read the lines, not the status.
 selected>:- features#skeleton`. `--check` runs `features check` first, then
 recomputes that stamp: a `features` key edited by hand since the sync fails it,
 since the block, the settings and the withheld files still follow the old
-selection. An off module's active file still present fails it too, naming the
+selection. The stamp covers the selection, not the answers: an on entry deleted
+by hand changes the selection and fails it, an off entry deleted by hand
+changes nothing it covers, so `--check` stays green until the next sync asks
+the question again. After a deleted on entry, `--check` also prints the module's
+active files as present while off, with the `--retire` advice, and may report a
+settings-merge line; that advice is wrong, since the next sync stops on the
+question before it retires anything. `make doctor` runs `features check` and never
+the stamp, so it reports neither deleted entry. An off module's active file still present fails it too, naming the
 `--retire` that removes it; a dormant file of an off module never does.
 
 **A template copy's § Project keeps the source's module tags.** Its `AGENTS.md`
