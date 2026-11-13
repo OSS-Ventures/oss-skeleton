@@ -608,8 +608,9 @@ REV = CATALOGUE[FIRST]["rev"]
 ft_add("not-object", "features: must be an object of modules, or absent", dict(base(), features=[]), ft())
 ft_add("unknown-slug", "features.delta: unknown module `delta`: not in the catalogue", ft(delta={"on": True, "rev": 1}), ft())
 ft_add("core", "features.core: `core` is never a choice: it is always on", ft(core={"on": True, "rev": 1}), ft())
-ft_add("partial", "features: names some modules but not all",
-       dict(base(), features={FIRST: {"on": True, "rev": REV}}), ft())
+PARTIAL = {FIRST: {"on": True, "rev": REV}}
+ft_add("partial", "features.delta: unknown module `delta`: not in the catalogue",
+       dict(base(), features=dict(PARTIAL, delta={"on": True, "rev": 1})), dict(base(), features=PARTIAL))
 DEP_SLUG, DEP = next((s, m["requires"][0]) for s, m in CATALOGUE.items() if m["requires"])
 def needing(dep):
     found = {dep}

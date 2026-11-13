@@ -2,10 +2,11 @@
 
     "features": {"<slug>": {"on": true|false, "rev": <n>}, ...}
 
-Every module of the catalogue or none: an absent block means every module is
-on. `on` is a boolean; `rev` is the catalogue `rev` the answer was given at, an
-integer of at least 1 and never ahead of the catalogue's. Every on module's
-`requires` are on. A `rev` behind the catalogue's is valid — that module is
+An absent block means every module is on; an empty one is refused. A module the
+block does not name is unanswered: new for the sync's questions, off wherever the
+selection is read. `on` is a boolean; `rev` is the catalogue `rev` the answer was
+given at, an integer of at least 1 and never ahead of the catalogue's. Every
+answered on module's answered `requires` are on. A `rev` behind the catalogue's is valid — that module is
 pending, and asking it again is the sync's business, not a schema error. An
 unknown key is refused at every level. Schema v3 only.
 
@@ -266,21 +267,17 @@ def shape_problems(block, catalogue):
     return problems
 
 
-def _missing_problem(missing):
-    return Problem(BLOCK, "names some modules but not all: %s missing — list every module or none"
-                   % ", ".join("`%s`" % slug for slug in missing),
-                   "liste certains modules mais pas tous : il manque %s — listez-les tous ou aucun"
-                   % ", ".join(_q(slug) for slug in missing))
-
-
 def dependency_problems(on, catalogue):
-    """One problem per on module whose required module is off; `on` maps every slug to a bool."""
+    """One problem per on module whose required module is off; `on` maps the answered slugs to a bool.
+
+    A module the block does not name is unanswered: it is neither checked nor checked against.
+    """
     problems = []
     for slug, module in catalogue["modules"].items():
-        if not on[slug]:
+        if not on.get(slug):
             continue
         for dep in module["requires"]:
-            if not on[dep]:
+            if on.get(dep) is False:
                 problems.append(Problem(
                     "%s.%s" % (BLOCK, slug),
                     "`%s` requires `%s`, which is off: turn `%s` on or `%s` off" % (slug, dep, dep, slug),
@@ -295,16 +292,22 @@ def block_problems(block, catalogue):
     problems = shape_problems(block, catalogue)
     if problems:
         return problems
-    missing = [slug for slug in catalogue["modules"] if slug not in block]
-    if missing:
-        return [_missing_problem(missing)]
-    on = {slug: block[slug]["on"] for slug in catalogue["modules"]}
+    if not block:
+        return [Problem(BLOCK, "names no module: list the answered modules, or drop the block (absent means every module on)",
+                        "ne nomme aucun module : listez les modules répondus, ou retirez le bloc (absent veut dire tous actifs)")]
+    on = {slug: entry["on"] for slug, entry in block.items()}
     return dependency_problems(on, catalogue)
+
+
+# A module the block does not name has no answer yet; it reads off until a sync asks and records it.
+UNANSWERED_ON = False
 
 
 def selection(block, catalogue):
     """{slug: on} in catalogue order, for a block that validated; absent means every module on."""
-    return {slug: True if block is None else block[slug]["on"] for slug in catalogue["modules"]}
+    if block is None:
+        return {slug: True for slug in catalogue["modules"]}
+    return {slug: block[slug]["on"] if slug in block else UNANSWERED_ON for slug in catalogue["modules"]}
 
 
 STATUS_NEW, STATUS_CHANGED, STATUS_SAME = "nouveau", "sens changé", "inchangé"

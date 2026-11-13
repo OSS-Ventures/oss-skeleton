@@ -113,13 +113,92 @@ check "check accepts a module and its dependent both off" '[ "$rc" -eq 0 ] && [ 
 feat selected --config "$CFG"
 check "selected then prints core and the one on module" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "core gamma" ]'
 
-with_features '"alpha": [true, 1]'
+# A module the block does not name is unanswered: new for pending, off for selected, outside the dependency check.
+with_features '"alpha": [true, 1], "beta": [true, 1]'
+feat pending --config "$CFG"
+check "pending lists the module a partial block does not name as new, and only it" \
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$(printf "gamma\tnew")" ]'
 feat check --config "$CFG"
-check "check refuses partial keys, naming the missing modules" \
-    '[ "$rc" -eq 1 ] && grep -qF "il manque « beta », « gamma »" "$TMP/err" && grep -qF "\`beta\`, \`gamma\` missing" "$TMP/err"'
+check "check accepts a partial block, saying nothing" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/err" ]'
+feat selected --config "$CFG"
+check "selected reads an unanswered module as off" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "core alpha beta" ]'
+with_features '"beta": [true, 1], "gamma": [true, 1]'
+feat check --config "$CFG"
+check "check accepts an answered on module whose requirement is unanswered" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/err" ]'
+feat pending --config "$CFG"
+check "pending then lists that requirement as new" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$(printf "alpha\tnew")" ]'
+with_features '"alpha": [false, 1], "beta": [true, 1]'
+feat check --config "$CFG"
+check "check still refuses a dependency between two answered modules in a partial block" \
+    '[ "$rc" -eq 1 ] && grep -qF "« beta » nécessite « alpha »" "$TMP/err"'
 with_features '"alpha": [true, 1], "beta": [true, 1], "gamma": [true, 1]'
 feat check --config "$CFG"
 check "check accepts every module listed" '[ "$rc" -eq 0 ]'
+with_features ''
+feat check --config "$CFG"
+check "check refuses an empty block: it names no module, an absent block means none" \
+    '[ "$rc" -eq 1 ] && grep -qF "features: names no module" "$TMP/err" && grep -qF "ne nomme aucun module" "$TMP/err"'
+config '{"version": 3, "toolchain": {"profiles": {"base": []}}}'
+feat selected --config "$CFG"
+check "an absent block still selects every module" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "core alpha beta gamma" ]'
+with_features '"alpha": [true, 1], "delta": [true, 1]'
+feat check --config "$CFG"
+check "check refuses an unknown module in a partial block" '[ "$rc" -eq 1 ] && grep -qF "module inconnu « delta »" "$TMP/err"'
+config '{"version": 3, "toolchain": {"profiles": {"base": []}}, "features": {"alpha": {"on": "yes", "rev": 1}}}'
+feat check --config "$CFG"
+check "check refuses a malformed value in a partial block" '[ "$rc" -eq 1 ] && grep -qF "features.alpha.on" "$TMP/err"'
+with_features '"alpha": [true, 2]'
+feat check --config "$CFG"
+check "check refuses a rev ahead of the catalogue in a partial block" '[ "$rc" -eq 1 ] && grep -qF "ahead of the catalogue" "$TMP/err"'
+
+# Deleting an entry by hand: the stamp is the sha of `selected`, so it catches an on entry and not an off one.
+with_features '"alpha": [true, 1], "beta": [true, 1], "gamma": [true, 1]'
+feat selected --config "$CFG"; whole_on=$(cat "$TMP/out")
+with_features '"alpha": [true, 1], "gamma": [true, 1]'
+feat selected --config "$CFG"
+check "a hand-deleted on entry changes the selection, so the lock stamp differs" \
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" != "$whole_on" ]'
+with_features '"alpha": [false, 1], "beta": [false, 1], "gamma": [true, 1]'
+feat selected --config "$CFG"; whole_off=$(cat "$TMP/out")
+with_features '"alpha": [false, 1], "gamma": [true, 1]'
+feat selected --config "$CFG"
+check "a hand-deleted off entry leaves the selection identical, so the stamp does not see it (the documented limit)" \
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$whole_off" ]'
+
+# Dependency evolution through the answers path: every answers file names every module.
+write_catalogue "$TMP/cat-new-dep.json" 'c["modules"]["gamma"]["requires"] = ["alpha"]'
+write_catalogue "$TMP/cat-old-dep.json" 'c["modules"]["beta"]["requires"] = ["alpha", "gamma"]'
+feat_c() { python3 -I "$FEATURES" "$1" --catalogue "$2" "${@:3}" >"$TMP/out" 2>"$TMP/err"; rc=$?; }
+with_features '"alpha": [false, 1], "beta": [false, 1]'
+feat_c pending "$TMP/cat-new-dep.json" --config "$CFG"
+check "a new module requiring an answered off module is pending, not invalid" \
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$(printf "gamma\tnew")" ]'
+printf '{"alpha": false, "beta": false, "gamma": true}\n' > "$TMP/evo.json"
+cp "$CFG" "$TMP/evo-before.json"
+feat_c apply "$TMP/cat-new-dep.json" --config "$CFG" --answers "$TMP/evo.json"
+check "answering that new module on over an off requirement is refused, and writes nothing" \
+    '[ "$rc" -eq 1 ] && grep -qF "« gamma » nécessite « alpha »" "$TMP/err" && cmp -s "$CFG" "$TMP/evo-before.json"'
+printf '{"alpha": false, "beta": false, "gamma": false}\n' > "$TMP/evo.json"
+feat_c apply "$TMP/cat-new-dep.json" --config "$CFG" --answers "$TMP/evo.json"
+check "answering it off is accepted, every module written (must remain allowed)" \
+    '[ "$rc" -eq 0 ] && python3 -I -c "import json,sys; f=json.load(open(sys.argv[1]))[\"features\"]; assert sorted(f)==[\"alpha\",\"beta\",\"gamma\"]" "$CFG"'
+with_features '"alpha": [true, 1], "beta": [true, 1]'
+feat_c pending "$TMP/cat-old-dep.json" --config "$CFG"
+check "an answered on module that now requires a new module is pending, not invalid" \
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$(printf "gamma\tnew")" ]'
+printf '{"alpha": true, "beta": true, "gamma": false}\n' > "$TMP/evo.json"
+cp "$CFG" "$TMP/evo-before.json"
+feat_c apply "$TMP/cat-old-dep.json" --config "$CFG" --answers "$TMP/evo.json"
+check "answering the requirement off while the dependent stays on is refused, and writes nothing" \
+    '[ "$rc" -eq 1 ] && grep -qF "« beta » nécessite « gamma »" "$TMP/err" && cmp -s "$CFG" "$TMP/evo-before.json"'
+printf '{"alpha": true, "beta": false, "gamma": false}\n' > "$TMP/evo.json"
+feat_c apply "$TMP/cat-old-dep.json" --config "$CFG" --answers "$TMP/evo.json"
+check "answering the dependent off too is accepted (must remain allowed)" '[ "$rc" -eq 0 ]'
+with_features '"alpha": [true, 1], "beta": [true, 1]'
+printf '{"alpha": true, "beta": false, "gamma": true}\n' > "$TMP/answers.json"
+feat apply --config "$CFG" --answers "$TMP/answers.json"
+check "apply over a block that lacks a module writes every module at the catalogue's rev (must remain allowed)" \
+    '[ "$rc" -eq 0 ] && python3 -I -c "import json,sys; f=json.load(open(sys.argv[1]))[\"features\"]; assert f=={\"alpha\":{\"on\":True,\"rev\":1},\"beta\":{\"on\":False,\"rev\":1},\"gamma\":{\"on\":True,\"rev\":1}}" "$CFG"'
 
 with_features '"alpha": [true, 1], "beta": [true, 1], "gamma": [true, 1], "delta": [true, 1]'
 feat check --config "$CFG"

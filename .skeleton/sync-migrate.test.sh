@@ -169,4 +169,69 @@ SYNC "$TMP/proj"; rc=$?
 check "and a normal update writes it" '[ $rc -eq 0 ] && grep -q "hook v9" "$TMP/proj/tools/hook.sh"'
 
 
+# A features block that answered every module the catalogue held before its last one: the sync stops
+# on the question of that module, and never on the schema. The real features CLI, catalogue and
+# agents-block run here; settings-merge is a stub that understands --features.
+write_flagged_settings_stub() {  # <dir>
+    cat > "$1/settings-merge" <<'EOF'
+#!/bin/bash
+check=0
+while [ $# -gt 2 ]; do
+    case "$1" in --check) check=1; shift ;; --features|--lift) shift 2 ;; *) break ;; esac
+done
+if [ "$check" = 1 ]; then grep -q '"required"' "$2" && exit 0; echo "missing: required"; exit 1; fi
+cat "$2"; grep -q '"required"' "$2" || echo '"required"'
+EOF
+    chmod +x "$1/settings-merge"
+}
+make_features_skeleton() {
+    make_gen_skeleton
+    local s=$TMP/skel
+    cp "$ROOT/.skeleton/features" "$ROOT/.skeleton/catalogue.json" "$ROOT/.skeleton/agents-block" "$s/.skeleton/"
+    chmod +x "$s/.skeleton/agents-block" "$s/.skeleton/features"
+    write_flagged_settings_stub "$s/.skeleton"
+    commit_all "$s"
+}
+CAT_REAL=$ROOT/.skeleton/catalogue.json
+LAST=$(python3 -I -c 'import json,sys; print(list(json.load(open(sys.argv[1]))["modules"])[-1])' "$CAT_REAL")
+# write_block <file> <python applied to b, the block of every module but the last>
+write_block() {
+    python3 -I - "$CAT_REAL" "$1" "$2" <<'PY'
+import json, sys
+mods = json.load(open(sys.argv[1]))["modules"]
+b = {s: {"on": True, "rev": m["rev"]} for s, m in mods.items()}
+del b[list(b)[-1]]
+exec(sys.argv[3])
+cfg = {"version": 3, "toolchain": {"profiles": {"base": [{"name": "Install", "run": ["make deps"]}]}}, "features": b}
+open(sys.argv[2], "w").write(json.dumps(cfg, indent=2) + "\n")
+PY
+}
+python3 -I -c 'import json,sys; print(json.dumps({s: True for s in json.load(open(sys.argv[1]))["modules"]}))' "$CAT_REAL" > "$TMP/all-answers.json"
+make_features_skeleton; make_project
+mkdir -p "$TMP/proj/.skeleton"; write_block "$TMP/proj/.skeleton/project.json" ""; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a block that answered every module but the newest stops the sync on that module question" \
+    '[ $rc -ne 0 ] && grep -q "have no answer" "$TMP/out" && grep -qF "$LAST (new)" "$TMP/out" && grep -qF "[nouveau] $LAST" "$TMP/out" && ! grep -q "not valid schema" "$TMP/out"'
+check "and that sync wrote nothing" 'untouched && [ ! -e "$TMP/proj/wf" ]'
+SYNC --preview --features-from "$TMP/all-answers.json" "$TMP/proj"; rc=$?
+check "a preview with answers over every module lists what the sync would write" \
+    '[ $rc -eq 0 ] && grep -q "would write: .skeleton/project.json" "$TMP/out" && untouched'
+SYNC --features-from "$TMP/all-answers.json" "$TMP/proj"; rc=$?
+check "the sync with answers over every module goes through" '[ $rc -eq 0 ]'
+check "and the block then names every module at the catalogue rev, as the answers say" \
+    'python3 -I -c "
+import json, sys
+mods = json.load(open(sys.argv[1]))[\"modules\"]
+want = {s: {\"on\": v, \"rev\": mods[s][\"rev\"]} for s, v in json.load(open(sys.argv[3])).items()}
+sys.exit(0 if json.load(open(sys.argv[2]))[\"features\"] == want else 1)" "$CAT_REAL" "$TMP/proj/.skeleton/project.json" "$TMP/all-answers.json"'
+CHECK; rc=$?
+check "--check is clean after that sync" '[ $rc -eq 0 ]'
+
+# What stays refused: an unknown module beside the partial block.
+make_features_skeleton; make_project
+mkdir -p "$TMP/proj/.skeleton"; write_block "$TMP/proj/.skeleton/project.json" 'b["zzz"] = {"on": True, "rev": 1}'; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a block naming an unknown module is still refused as an invalid schema, and nothing is written" \
+    '[ $rc -ne 0 ] && grep -q "not valid schema v1, v2 or v3" "$TMP/out" && grep -q "unknown module" "$TMP/out" && untouched'
+
 sync_test_done
