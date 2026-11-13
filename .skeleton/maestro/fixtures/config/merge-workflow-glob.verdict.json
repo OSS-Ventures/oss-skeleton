@@ -1,5 +1,5 @@
 {
   "verdict": "refused",
   "reason": "merge.required_workflows: \".github/workflows/*.yml\" is a glob, or carries whitespace or an annotation; want a workflow file path",
-  "maestro": "ef8d275"
+  "maestro": "29f1ac6"
 }
