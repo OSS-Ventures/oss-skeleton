@@ -32,10 +32,12 @@ slugs = sorted(cat)
 def on(s):
     return feats is None or feats.get(s, {}).get("on", False)
 def check():
-    if feats is not None and sorted(feats) != slugs:
-        sys.exit("features: all modules or none (partial keys)")
+    if feats is not None and set(feats) - set(slugs):
+        sys.exit("features: unknown module in the block")
     for s in slugs:
         for r in cat[s].get("requires", []):
+            if feats is not None and (s not in feats or r not in feats):
+                continue
             if on(s) and not on(r):
                 sys.exit(f"« {s} » nécessite « {r} », désactivé : activez {r} ou désactivez {s}.")
 if cmd == "check":
@@ -227,6 +229,16 @@ check "and nothing was written" '[ -z "$(git -C "$TMP/proj" status --porcelain)"
 "$TMP/skel/.skeleton/sync" --features-from "$BAD_DEPS" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
 check "answers features check refuses (a missing dependency) refuse the sync, nothing written" \
     '[ $rc -ne 0 ] && grep -q "nécessite" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+
+# A block that answered some modules and not the newest one: the sync stops on the question, never on the schema.
+make_project
+mkdir -p "$TMP/proj/.skeleton"
+printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "features": {"codex": {"on": true, "rev": 1}, "review": {"on": true, "rev": 1}}}\n' > "$TMP/proj/.skeleton/project.json"
+commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a partial block stops the sync on the module it does not name, with its question" \
+    '[ $rc -ne 0 ] && grep -q "have no answer" "$TMP/out" && grep -q "lots (new)" "$TMP/out" && ! grep -q "codex (new)" "$TMP/out"'
+check "and a partial block leaves the project untouched" '[ -z "$(git -C "$TMP/proj" status --porcelain)" ] && [ ! -e "$TMP/proj/AGENTS.md" ]'
 
 # A module off from the first sync: its region composed out, its active file
 # withheld, its dormant file shipped, a seeded file untouched.

@@ -26,6 +26,10 @@
     "pipeline": {
       "on": true,
       "rev": 2
+    },
+    "delta": {
+      "on": true,
+      "rev": 1
     }
   }
 }
