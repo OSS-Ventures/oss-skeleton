@@ -147,9 +147,10 @@ cover Codex, which runs no hooks, nor a repository-wide read such as `rg .`
 variable files is required, and a project that commits non-secret ones may lift
 it in `.skeleton/settings-lift` (`docs/sync.md` § Lifting a required deny). That
 lift is as wide as the entry: filesystem-absolute and glob-wide, it opens `Read`
-of every `*.tfvars` on the machine, `*.auto.tfvars` included, so the files kept
-local by step 3 become readable too. Commit only variable files that hold
-nothing secret, and review them as a human.
+of every `*.tfvars` on the machine. The `*.auto.tfvars` files kept local by
+step 3 keep entries of their own and stay closed; one that a project commits
+takes a second lift (`docs/sync.md` § Lifting a required deny). Commit only
+variable files that hold nothing secret, and review them as a human.
 
 ## The digest
 

@@ -119,7 +119,9 @@
       "Read(//**/*.tfstate.*)",
       "Read(//**/*.tfplan)",
       "Read(//**/*.tfvars)",
-      "Read(//**/*.tfvars.json)"
+      "Read(//**/*.tfvars.json)",
+      "Read(//**/*.auto.tfvars)",
+      "Read(//**/*.auto.tfvars.json)"
     ]
   },
   "hooks": {

@@ -199,7 +199,8 @@ the guard; a project that commits non-secret variable files does so below the
 `Read` deny entry for `*.tfvars` through `.skeleton/settings-lift`
 (`docs/sync.md` § Lifting a required deny); that does not touch this hook. The
 entry is filesystem-absolute and glob-wide, so the lift opens `Read` of every
-`*.tfvars` on the machine, `*.auto.tfvars` included.
+`*.tfvars` on the machine. `*.auto.tfvars` keeps its own required entry, so it
+stays closed: `docs/sync.md` § Lifting a required deny says how the two overlap.
 
 ## jq's program slot
 
