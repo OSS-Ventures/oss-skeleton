@@ -1,5 +1,5 @@
 {
   "verdict": "refused",
   "reason": "review_settle.never_paths: \"/docs/legal\" is not a relative glob or a name (no braces)",
-  "maestro": "ef8d275"
+  "maestro": "25429c8"
 }

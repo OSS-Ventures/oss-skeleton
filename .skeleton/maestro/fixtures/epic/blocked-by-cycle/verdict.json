@@ -9,5 +9,5 @@
   "verdict": "refused",
   "code": "blocked_by_cycle",
   "reason": "**Not ready:** `epic #100: the lots' '### Blocked by' form a cycle (#101 → #102 → #101)`. Nothing was built. Fix the issue, then take the `maestro:go` label off and put it back.",
-  "maestro": "ef8d275"
+  "maestro": "25429c8"
 }
