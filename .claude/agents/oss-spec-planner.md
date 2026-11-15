@@ -96,8 +96,7 @@ standalone issue (one pull request) or an epic (its lots, one pull request) (`do
   (docs, the integration step) to the last wave.
 - **An edge between two lots must be real**: the dependant's Reads covers a file the blocker
   Creates (`blocked-by-not-seam` otherwise; never invent a Creates line, in a test or a doc, to make
-  one real). A blocker that only adds a symbol to an existing file gives no legal edge: put both in
-  one unit, or file the dependant after the blocker merges. "Easier after" is
+  one real). A blocker that only adds a symbol to an existing file is an edge through a `needs:` seam: the dependant lists the file under `### Reads`, writes ``needs: `<symbol>` in `<path>` from LOT-<slug>`` under `### Seams`, and names the same blocker under `### Blocked by`; the blocker owns the file. "Easier after" is
   not an edge, and neither is a shared file: two writers of one file are never ordered with
   `### Blocked by` (below), unless the dependant also lists the file under `### Reads` (§ The session manifest).
 - **A human decision or business question is never an edge.** It goes in the issue's
@@ -116,7 +115,7 @@ standalone issue (one pull request) or an epic (its lots, one pull request) (`do
   component in included, as a literal file or a directory ending in `/` (an existing directory
   without its `/` is `owns-dir-slash`), with no annotation, glob or registry file. A view or page has one owner lot. Two lots that would both write one file
   are combined, or the change goes to one of them, or they become separate delivery units that
-  each own it and meet in the resync; never ordered with `### Blocked by` (unless the dependant also Reads the file its blocker creates: § The session manifest). An existing test that
+  each own it and meet in the resync; never ordered with `### Blocked by` (unless the dependant also Reads the file its blocker creates, or declares a symbol its blocker adds to it with a `needs:` seam: § The session manifest). An existing test that
   ranges over what the plan adds (a loop over a registry, a part list, every binding or every node
   of a tenant) is a file the plan changes: grep for it and put it in the Owns of the lot whose
   addition turns it red (Reads grants no write), or list it as an integrator path.
@@ -141,8 +140,10 @@ standalone issue (one pull request) or an epic (its lots, one pull request) (`do
   routes, payloads. A seam on code that exists opens its line, plain and once, with
   ``exists: `<symbol>` in `<path>` `` — one file listed itself under the lot's Owns or Reads (a file
   inside an owned directory does not count: `seam-not-listed`), never a directory; one `exists:` claim
-  per line (`seam-multiple`). A seam a lot of this plan creates, or a blocker creates or adds, is not
-  tagged: tagged, it fails as `seam-symbol-missing`.
+  per line (`seam-multiple`). A seam a lot of this plan creates, or a file a blocker creates, is not
+  tagged: tagged, it fails as `seam-symbol-missing`. A symbol a blocker adds to a file that exists is the `needs:` form above, once per
+  line, its target a whole `LOT-<slug>` token: a target that is not under `### Blocked by` is
+  `needs-without-blocked-by`, one that does not own the file `needs-from-unknown`; the symbol itself is never checked.
 - **Every guarantee lives inside its lot's Owns**: a lot that promises a behaviour owns the file
   that enforces it, or the promise is stated as a known limit.
 - **Contradictions.** Read each lot's seams, Owns and tests side by side and against the ledger.
@@ -298,6 +299,7 @@ Expected minimum reviewer tier: <Sonnet or Opus> — <why, read off what the cod
 
 ### Seams
 - exists: `<symbol>` in `<path/to/file.ext>` — <the seam, quoted from the epic>
+- needs: `<symbol>` in `<path/to/file.ext>` from LOT-<slug> — <a symbol that blocker adds to a file this lot lists under Reads>
 - <a seam this plan creates, quoted from the epic>
 
 ### Blocked by

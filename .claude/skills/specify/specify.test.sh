@@ -363,6 +363,7 @@ EXREPO=$REWRITTEN/example-repo; mkdir -p "$EXREPO/src"
 git -C "$EXREPO" init -q
 printf 'epic:\n  integrator_paths: []\n' > "$EXREPO/.maestro.yml"
 printf 'def parse():\n    pass\n' > "$EXREPO/src/reader.py"
+printf 'class Store:\n    pass\n' > "$EXREPO/src/store.py"
 printf '# one directory\ndb/migrations/  width=6  suffix=.up.sql\n' > "$EXREPO/.github-agent-migrations"
 mkdir -p "$EXREPO/.github" "$EXREPO/db/migrations"
 mv "$EXREPO/.github-agent-migrations" "$EXREPO/.github/agent-migrations"
@@ -374,13 +375,16 @@ audit() { (cd "$EXREPO" && "$AUDIT" "$@" 2>&1); }
 # refusal_codes <output>: the codes of the refusal lines (`spec-audit: <lot>: <code>: …`), warnings excluded.
 refusal_codes() { sed -nE 's/^spec-audit: [^:]+: ([a-z-]+): .*/\1/p' <<<"$1" | sort -u | tr '\n' ' '; }
 mentions() { grep -qF -- "\`$1\`" <(tr -s " \n" " " < "$PLANNER"); }
-variant() {  # <label> <code> <body file> <sed -E expression>: the example with one edit must be refused with <code>
-    local label=$1 code=$2 file=$3 expr=$4 v out
+variant() {  # <label> <code> <body file> <sed -E expression> [<second body file> <second expression>]:
+    # the example with one edit (two bodies when a second pair is given) must be refused with <code>, exit 1
+    local label=$1 code=$2 file=$3 expr=$4 v out rc
     v=$EXDIR/v-$code; rm -rf "$v"; mkdir -p "$v"
     cp "$EXDIR/manifest" "$EXDIR"/schema-*.md "$v/"
     sed -E "$expr" "$EXDIR/$file" > "$v/$file"
-    out=$(audit --session "$v/manifest")
+    if [ -n "${5-}" ]; then sed -E "$6" "$EXDIR/$5" > "$v/$5"; fi
+    out=$(audit --session "$v/manifest"); rc=$?
     check "$label is refused as $code" grep -qE "^spec-audit: [^:]+: $code: " <<<"$out"
+    check "…with exit status 1" eq "$rc" 1
     check "…and the planner names $code" mentions "$code"
 }
 check "the example manifest passes spec-audit --session (rot guard)" audit --session "$EXDIR/manifest"
@@ -402,6 +406,22 @@ variant "an exists: on a symbol the file lacks" seam-symbol-missing schema-reade
 variant "two exists: claims on one line" seam-multiple schema-reader.md 's#^(- exists: `parse` in `src/reader.py`)#\1, exists: `parse` in `src/reader.py`#'
 variant "an edge the dependant reads nothing of" blocked-by-not-seam schema-reader.md '/^### Reads$/,/^$/d'
 variant "an exists: on a file only inside an owned directory" seam-not-listed schema-reader.md 's#^- src/reader.py$#- src/#'
+READS_STORE='s#^- src/schema.py$#- src/schema.py\n- src/store.py#'
+NEEDS_LINE='s#^(- exists: `parse` in `src/reader.py`.*)$#\1\n- needs: `put` in `src/store.py` from LOT-@SLUG@#'
+variant "a needs seam naming an issue that is not under Blocked by" needs-without-blocked-by schema-reader.md "$READS_STORE;${NEEDS_LINE/@SLUG@/other}"
+variant "a needs seam on a blocker that does not own the path" needs-from-unknown schema-reader.md "$READS_STORE;${NEEDS_LINE/@SLUG@/schema-seam}"
+# the accepted case reads store.py through the needs line alone, so it is refused without it (the blocker
+# creates only src/schema.py): a one-body variant that keeps the schema read would be accepted either way
+NEEDS_ONLY='s#^- src/schema.py$#- src/store.py#'
+mkdir -p "$EXDIR/needs-ok"; cp "$EXDIR/manifest" "$EXDIR"/schema-*.md "$EXDIR/needs-ok/"
+sed -E 's|^### Owns$|### Owns\n- src/store.py|' "$EXDIR/schema-seam.md" > "$EXDIR/needs-ok/schema-seam.md"
+sed -E "$NEEDS_ONLY;${NEEDS_LINE/@SLUG@/schema-seam}" "$EXDIR/schema-reader.md" > "$EXDIR/needs-ok/schema-reader.md"
+out=$(audit --session "$EXDIR/needs-ok/manifest"); rc=$?
+check "the example with a needs seam, the blocker owning src/store.py, is accepted" eq "$rc" 0
+check "…and the blocker ships first" grep -q "session order: schema-seam, schema-reader" <<<"$out"
+sed -E "$NEEDS_ONLY" "$EXDIR/schema-reader.md" > "$EXDIR/needs-ok/schema-reader.md"
+out=$(audit --session "$EXDIR/needs-ok/manifest")
+check "(preservation) the same bodies without the needs line are blocked-by-not-seam" eq "$(refusal_codes "$out")" "blocked-by-not-seam "
 phrase() {  # <file> <text>: the text, whitespace folded, is in the file
     grep -qF -- "$2" <(tr -s " \n" " " < "$1")
 }
@@ -413,7 +433,8 @@ for agent in oss-spec-planner oss-spec-auditor; do
     check "…nor the auditor's 'the test it cannot run without it'" absent "$AGENTS/$agent.md" 'the test it cannot run without it'
     check "$agent states an edge as the dependant's Reads" phrase "$AGENTS/$agent.md" "the dependant's Reads"
 done
-check "the planner says what to do for a blocker that only adds to an existing file" phrase "$PLANNER" 'A blocker that only adds a symbol to an existing file gives no legal edge: put both in one unit, or file the dependant after the blocker merges.'
+check "the planner says a blocker that only adds a symbol to an existing file is an edge through a needs seam" phrase "$PLANNER" 'A blocker that only adds a symbol to an existing file is an edge through a `needs:` seam: the dependant lists the file under `### Reads`, writes ``needs: `<symbol>` in `<path>` from LOT-<slug>`` under `### Seams`, and names the same blocker under `### Blocked by`; the blocker owns the file.'
+check "…and no longer says it gives no legal edge (must remain refused)" absent "$PLANNER" 'gives no legal edge'
 check "the planner gives the migration name example" phrase "$PLANNER" '`000007_add_x.up.sql`'
 check "the schema-reader example lands its test in Tests to land" grep -q '^## Tests to land' "$EXDIR/schema-reader.md"
 check "…and owns and creates the test file it lands" bash -c 'grep -c "^- tests/test_reader.py$" "$1" | grep -qx 2' _ "$EXDIR/schema-reader.md"

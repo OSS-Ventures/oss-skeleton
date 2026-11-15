@@ -857,5 +857,156 @@ manifest 'ext standalone - ext.md'; srun
 check "a draft slug id whose <id>.md is a symlink out of the directory is refused" eq "$RC" 2
 check "…naming the confinement" has "outside the manifest's directory"
 
+echo "spec-audit: a needs seam, a symbol another issue adds to a file that exists"
+# nbody <id> <owns> <reads> <creates> <blocked by> <seams>: a session body with a Seams section, in $SES/<id>.md.
+nbody() {
+    mkdir -p "$SES"
+    printf '## Brief\n\n%s\n%s\n\n### Owns\n%s\n\n### Reads\n%s\n\n### Creates\n%s\n\n### Seams\n%s\n\n### Blocked by\n%s\n' \
+        "$SONNET" "${SIZEL-$SIZE}" "$2" "$3" "$4" "$6" "${5:-- none}" > "$SES/$1.md"
+}
+# the set of refusal codes on stderr, one line, sorted: asserted by equality so a second code beside it fails
+codes() { grep -o '^spec-audit: [^:]*: [a-z-]*: ' <<<"$OUT" | sed 's/.*: \([a-z-]*\): $/\1/' | sort -u | tr '\n' ' '; }
+NEED='- needs: `put` in `src/store.py` from LOT-prod'
+repo; put src/old.py x; put src/other.py x; put src/a.py x; put src/b.py x; put src/store.py 'def get(): pass'; commit; rm -rf "$SES"
+nbody prod '- src/store.py' '' '' '' ''
+nbody user '- src/old.py' '- src/store.py' '' '- LOT-prod' "$NEED"
+manifest 'user standalone - user.md' 'prod standalone - prod.md'; srun
+check "a session where the dependant needs a symbol the producer adds to an existing file is accepted" eq "$RC" 0
+check "…the order is computed, the producer first although the manifest lists the dependant first" has "session order: prod, user"
+nbody user '- src/old.py' '- src/store.py' '' '- LOT-prod' ''; srun
+check "(preservation) the same session without the needs line stays refused" eq "$(codes)" "blocked-by-not-seam "
+nbody user '- src/old.py' '- src/store.py' '' '' "$NEED"; srun
+check "a needs line with Blocked by none is needs-without-blocked-by, alone" eq "$(codes)" "needs-without-blocked-by "
+check "…and exit 1" eq "$RC" 1
+nbody user '- src/store.py' '' '' '- LOT-prod' "$NEED"; srun
+check "a needs path listed only under Owns is seam-not-listed, alone" eq "$(codes)" "seam-not-listed "
+check "…the message names Reads" has "seam-not-listed: .*Reads"
+nbody user '- src/old.py' '- src/' '' '- LOT-prod' '- needs: `put` in `src/` from LOT-prod'; srun
+check "a needs path naming a directory is seam-directory, alone" eq "$(codes)" "seam-directory "
+nbody user '- src/old.py' '' '' '- LOT-prod' '- needs: `put` in `../etc/passwd` from LOT-prod'; srun
+check "a needs path with .. is seam-path-unsafe, alone" eq "$(codes)" "seam-path-unsafe "
+nbody user '- src/old.py' '- src/store.py' '' '- LOT-ghost' '- needs: `put` in `src/store.py` from LOT-ghost'; srun
+check "a placeholder naming no row, also under Blocked by, is session-dangling-ref and nothing else" eq "$(codes)" "session-dangling-ref "
+check "…with exit 1, no traceback" eq "$RC" 1
+nbody user '- src/old.py' '- src/store.py' '' '' '- needs: `put` in `src/store.py` from LOT-ghost'; srun
+check "a placeholder naming no row, not under Blocked by, is needs-without-blocked-by and nothing else" eq "$(codes)" "needs-without-blocked-by "
+nbody user '- src/store.py' '- src/store.py' '' '- LOT-prod' "$NEED"; srun
+check "the dependant that also owns and reads the path is accepted when needs line and Blocked by agree" eq "$RC" 0
+for bad in LOT-prod_bad LOT-prodUpper lot-prod LOT-prod, 'LOT-prod)' LOT-prod.; do
+    nbody user '- src/old.py' '- src/store.py' '' '- LOT-prod' "- needs: \`put\` in \`src/store.py\` from $bad"; srun
+    check "the target $bad is no complete token: seam-malformed, and its Blocked-by entry stays unproven" \
+        eq "$(codes)" "blocked-by-not-seam seam-malformed "
+    run --standalone "$SES/user.md"
+    check "…and exactly seam-malformed in standalone mode" eq "$(codes)" "seam-malformed "
+done
+nbody user '- src/old.py' '- src/store.py' '' '- LOT-user' '- needs: `put` in `src/store.py` from LOT-user'; srun
+check "a needs from the body itself keeps blocked-by-not-seam, alone" eq "$(codes)" "blocked-by-not-seam "
+mkdir -p "$SES"; printf '## Questions\n1. Which store? — the owner\n' > "$SES/dec.md"
+nbody user '- src/old.py' '- src/store.py' '' '- LOT-dec' '- needs: `put` in `src/store.py` from LOT-dec'
+manifest 'dec decision - dec.md' 'user standalone - user.md'; srun
+check "a needs from a decision row keeps blocked-by-not-seam, alone" eq "$(codes)" "blocked-by-not-seam "
+ebody e; nbody lp '- src/old.py' '- src/store.py' '' '- LOT-e' '- needs: `put` in `src/store.py` from LOT-e'
+manifest 'e epic - e.md' 'lp lot e lp.md'; srun
+check "a needs from a lot's own epic keeps blocked-by-not-seam, alone" eq "$(codes)" "blocked-by-not-seam "
+nbody prod '- src/other.py' '' '' '' ''
+nbody user '- src/old.py' '- src/store.py' '' '- LOT-prod' "$NEED"
+manifest 'user standalone - user.md' 'prod standalone - prod.md'; srun
+check "a blocker owning another file is needs-from-unknown, alone" eq "$(codes)" "needs-from-unknown "
+ebody e; nbody lp '- src/store.py' '' '' '' ''; nbody user '- src/old.py' '- src/store.py' '' '- LOT-e' '- needs: `put` in `src/store.py` from LOT-e'
+manifest 'user standalone - user.md' 'e epic - e.md' 'lp lot e lp.md'; srun
+check "a standalone needing a symbol from an epic whose lot owns the path is accepted" eq "$RC" 0
+check "…the epic ships first" has "session order: e, user"
+nbody a '- src/a.py' '- src/b.py' '' '- LOT-b' '- needs: `x` in `src/b.py` from LOT-b'
+nbody b '- src/b.py' '- src/a.py' '' '- LOT-a' '- needs: `y` in `src/a.py` from LOT-a'
+manifest 'a standalone - a.md' 'b standalone - b.md'; srun
+check "two issues each needing the other's symbol are blocked-by-cycle, alone" eq "$(codes)" "blocked-by-cycle "
+check "…and no session order is printed" lacks "session order"
+NEWSTORE=$'- src/new.py\n- src/store.py'
+nbody prod "$NEWSTORE" '' '- src/new.py' '' ''
+nbody user $'- src/old.py\n- src/store.py' '- src/new.py' '' '- LOT-prod' "$NEED"
+manifest 'user standalone - user.md' 'prod standalone - prod.md'; srun
+check "a needs path not under Reads is seam-not-listed, and the real Creates edge to the same target is kept: no reads-needs-blocked-by" eq "$(codes)" "seam-not-listed "
+check "…and the producer ships first" has "session order: prod, user"
+nbody user '- src/old.py' $'- src/new.py\n- src/store.py' '' '- LOT-prod' "$NEED"; srun
+check "a valid needs line and a Creates read to one target are accepted (must remain allowed)" eq "$RC" 0
+check "…the producer first (must remain allowed)" has "session order: prod, user"
+nbody user '- src/old.py' $'- src/new.py\n- src/store.py' '' '- LOT-prod' "$NEED"$'\n- needs: `put` in `src/other.py` from LOT-prod'; srun
+check "one valid and one failing needs line to one target: only the failing line is refused, the edge is kept" eq "$(codes)" "seam-not-listed "
+check "…the producer first" has "session order: prod, user"
+nbody user '- src/old.py' '- src/store.py' '' '- LOT-user' '- needs: `put` in `src/other.py` from LOT-user'
+manifest 'user standalone - user.md'; srun
+check "a failing needs line from the body itself keeps the self-block refusal beside it" eq "$(codes)" "blocked-by-not-seam seam-not-listed "
+nbody prod '- src/other.py' '' '' '' ''
+nbody user '- src/old.py' '- src/store.py' '' '- LOT-prod' "$NEED"$'\n- needs: `get` in `src/store.py` from LOT-prod'
+manifest 'user standalone - user.md' 'prod standalone - prod.md'; srun
+check "two needs lines to a producer that owns another file are two needs-from-unknown lines" eq "$(grep -c 'needs-from-unknown' <<<"$OUT")" 2
+check "…each message names its own symbol" eq "$(grep 'needs-from-unknown' <<<"$OUT" | grep -c '`put`\|`get`')" 2
+check "…and the two messages differ" eq "$(grep 'needs-from-unknown' <<<"$OUT" | sort -u | wc -l | tr -d ' ')" 2
+nbody prod '- src/store.py' '' '' '' ''
+nbody user '- src/old.py' '- src/store.py' '' '- LOT-prod' '- exists: `put` in `src/store.py`'
+manifest 'user standalone - user.md' 'prod standalone - prod.md'
+run --standalone "$SES/user.md"
+check "an exists line on a symbol only the blocker adds is seam-symbol-missing, alone" eq "$(codes)" "seam-symbol-missing "
+check "…the message points at a needs seam" has "needs:"
+SIZEL='Expected size: ~15 implement minutes, ~100 production lines' nbody prod '- src/store.py' '' '' '' ''
+nbody user '- src/old.py' '- src/store.py' '' '- LOT-prod' "$NEED"; srun
+check "a 15-minute blocker another issue reaches only through a needs line has no unit-below-floor" lacks "unit-below-floor"
+check "…and the session is accepted" eq "$RC" 0
+nbody user '- src/old.py' '' '' '' ''; srun
+check "(preservation) the same 15-minute issue that nobody waits on is below the floor" has "prod: warning unit-below-floor"
+nbody prod '- src/store.py' '' '' '' ''
+
+echo "spec-audit: needs line spellings, in standalone mode"
+sn() { nbody user '- src/old.py' '- src/store.py' '' '- LOT-prod' "$1"; run --standalone "$SES/user.md"; }
+sn "$NEED"
+check "a plain needs line passes in standalone mode, as spec-check calls it (must remain allowed)" eq "$RC" 0
+sn '- needs: put in src/store.py from LOT-prod'
+check "a needs line without backticks is seam-malformed, alone" eq "$(codes)" "seam-malformed "
+sn '- **needs:** `put` in `src/store.py` from LOT-prod'
+check "a bold needs tag is seam-malformed, alone" eq "$(codes)" "seam-malformed "
+sn '- Needs: `put` in `src/store.py` from LOT-prod'
+check "a capitalised Needs: tag is read like exists: (must remain allowed)" eq "$RC" 0
+sn "$NEED; needs: \`get\` in \`src/store.py\` from LOT-prod"
+check "two needs claims on one line are seam-multiple, alone" eq "$(codes)" "seam-multiple "
+sn '- exists: `get` in `src/store.py`; needs: `put` in `src/store.py` from LOT-prod'
+check "an exists claim beside a needs claim is seam-multiple, alone" eq "$(codes)" "seam-multiple "
+sn '- the reader needs: a store'
+check "(preservation) needs: inside a sentence on an untagged seam line is not read" eq "$RC" 0
+sn '- exists: `get` in `src/store.py` — the reader needs: a store'
+check "the same words after an exists: tag on one line are seam-multiple, as exists: in prose already is" eq "$(codes)" "seam-multiple "
+sn '- needs: `put` in `src/store.py` from LOT-prod — the store gains it'
+check "a note after the target, behind whitespace, is allowed (must remain allowed)" eq "$RC" 0
+sn '- needs: `put` in `src/store.py` from LOT-prod, then more'
+check "a target followed by a comma is no complete token: seam-malformed" eq "$(codes)" "seam-malformed "
+nbody user '- src/old.py' '- src/store.py' '' '- #13' '- needs: `put` in `src/store.py` from #12'; run --standalone "$SES/user.md"
+check "a #n target absent from Blocked by is needs-without-blocked-by, alone" eq "$(codes)" "needs-without-blocked-by "
+nbody user '- src/old.py' '- src/store.py' '' '- #12' '- needs: `put` in `src/store.py` from #12'; run --standalone "$SES/user.md"
+check "…and the same number under Blocked by passes (must remain allowed)" eq "$RC" 0
+for num in '#011' '#0'; do
+    nbody user '- src/old.py' '- src/store.py' '' '- #11' "- needs: \`put\` in \`src/store.py\` from $num"; run --standalone "$SES/user.md"
+    check "a zero-padded or zero target $num is seam-malformed, alone" eq "$(codes)" "seam-malformed "
+done
+
+echo "spec-audit --session --filed: a needs seam after the issues exist"
+nbody prod "$NEWSTORE" '' '- src/new.py' '' ''
+nbody user '- src/old.py' $'- src/new.py\n- src/store.py' '' '- #11' '- needs: `put` in `src/store.py` from #11'
+manifest '#11 standalone - prod.md' '#12 standalone - user.md'; srun --filed
+check "a filed manifest, needs from #11 and blocked by #11, is accepted" eq "$RC" 0
+nbody prod '- src/store.py' '' '' '' ''
+nbody user '- src/old.py' '- src/store.py' '' '- #11' "$NEED"; srun --filed
+check "Blocked by rewritten to #11 while the needs line still says LOT-prod is session-partial only" eq "$(codes)" "session-partial "
+nbody other '- src/other.py' '' '' '' ''
+nbody user '- src/old.py' '- src/store.py' '' $'- #11\n- #13' "$NEED"
+manifest '#11 standalone - prod.md' '#12 standalone - user.md' '#13 standalone - other.md'; srun --filed
+check "…while an unrelated #13 that does not own the path stays refused" eq "$(codes)" "blocked-by-not-seam session-partial "
+manifest '#11 standalone - prod.md' '#12 standalone - user.md'
+nbody prod "$NEWSTORE" '' '- src/new.py' '' ''
+nbody user '- src/old.py' $'- src/new.py\n- src/store.py' '' '- #11' "$NEED"; srun --filed
+check "the same with a Creates read of #11 is session-partial only, the real edge kept (must remain allowed)" eq "$(codes)" "session-partial "
+mkdir -p "$SES"; printf '## Questions\n1. Which store? — the owner\n' > "$SES/dec.md"
+nbody user '- src/old.py' $'- src/new.py\n- src/store.py' '' $'- #11\n- #13' "$NEED"
+manifest '#11 standalone - prod.md' '#12 standalone - user.md' '#13 decision - dec.md'; srun --filed
+check "…and an unrelated refusal of the row, a decision under Blocked by, is still reported" eq "$(codes)" "blocked-by-not-seam session-partial "
+
 echo "spec-audit: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

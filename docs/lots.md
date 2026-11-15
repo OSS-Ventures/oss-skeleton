@@ -56,8 +56,16 @@ issue it files in one run.
 - **An epic may also group**, as a grouping tool and only when the grouped standalone issue would exceed the per-step ceiling; below it, one grouped standalone issue. Its lots are vertical slices of at least about 30 implement minutes each, built as one pull request. **An epic always keeps the human `full-review`; no project field and no grouping exempts it** (AGENTS.md § Before a bot pull request merges). A lot of a grouping epic may carry `## Reproduction` (Maestro routes the implement step per lot, from the lot's own issue); a standalone issue with one stays alone.
 - **An issue with an open `## Questions` is never folded into a ready unit.**
 - **Every issue that describes a change (an epic, a lot, a standalone issue; a decision issue carries none) carries `Expected size: ~<N> implement minutes, ~<M> production lines`**, once, outside the recap; production lines are counted as `full-review` counts them (no tests, fixtures or docs), a lot's line is its own size (the per-step ceiling reads it; the about-30-minute size of a grouping epic's lot is the planner's judgement, unchecked), and an epic's line is the unit total. A missing line (`size-missing`) is refused at the session audit only, a malformed one (`size-malformed`) everywhere.
-- **`### Blocked by` names a real seam only**: the issue reads what the other
-  creates. A human decision or a business question goes in the issue's
+- **`### Blocked by` names a real seam only**, of two kinds: the issue reads a
+  file the other creates, or it declares a symbol the other adds to a file that
+  exists, with ``needs: `<symbol>` in `<path>` from #<n>`` (`LOT-<slug>` before
+  filing) under `### Seams`, the path one of its own Reads files, the issue
+  named under `### Blocked by` and, in a session, owning the path. The line is
+  the declaration and the Blocked-by entry the edge, so the audit refuses one
+  without the other (`needs-without-blocked-by`, `needs-from-unknown`); it never
+  infers an edge from `### Owns` and never checks the symbol, and Maestro orders
+  by the Blocked-by entry. A `needs:` target must be a whole token, and a
+  `needs:` beside another claim on one line is `seam-multiple`. A human decision or a business question goes in the issue's
   `## Questions` section, which holds it back from `maestro:go` until it is
   answered, and is never an edge. A shared file is not an edge either: two
   units that own it meet in the resync (`docs/maestro.md` § No file holds), and

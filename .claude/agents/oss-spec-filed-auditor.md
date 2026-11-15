@@ -46,7 +46,7 @@ For every gap quote the line it comes from and name the issue.
   it cannot own says to put it in a doc the lot owns and name the line in the pull request body.
 - **Placeholders are resolved.** No lot slug placeholder survives in a body; every blocker names
   an issue; a task line names only its own issue; a struck task keeps no number.
-- **`### Blocked by` holds real seams only**: each entry is an issue whose Creates the body reads.
+- **`### Blocked by` holds real seams only**: each entry is an issue whose Creates the body reads, or one a `needs:` seam in the body names for a symbol it adds to a file the dependant's Reads list and it owns.
   A decision, a question or a shared file named there is a gap; a question belongs under
   `## Questions`.
 - **Every issue that describes a change carries its tier line**, once, outside the recap, exactly
