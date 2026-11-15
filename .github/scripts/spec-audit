@@ -25,7 +25,8 @@ audited as an epic's, a standalone issue as its own integrator, and across the s
     a seam only if the body also lists the path under Reads, so a lot that owns a file its blocker creates
     lists it under Reads too)
   - a `### Blocked by` edge to an issue of the session is a real seam: the body reads what that issue
-    creates (an epic's are its lots', and it reads what they read); an edge to a decision, to a lot's own
+    creates (an epic's are its lots', and it reads what they read), or a valid `needs:` line names that
+    issue; an edge to a decision, to a lot's own
     epic, free text there (a question) and a placeholder naming no row are refused
   - no cycle among one epic's lots, nor among delivery units, a lot standing for its epic
   - two lots of one epic never own a common file; across delivery units an overlap is allowed (the resync
@@ -59,7 +60,13 @@ agent-issue-brief, and each is the code's whole identity (the skill routes by it
   - a seam tagged `exists: `<symbol>` in `<path>`` whose path is a directory, is not one of the lot's
     own Owns / Reads files, or does not hold the symbol as a whole word
   - a seam line opening with the `exists` tag, emphasis and backticks aside, that is not the plain form
-    above, and a seam line holding more than one `exists:` claim
+    above, and a seam line holding more than one `exists:` or `needs:` claim
+  - a seam ``needs: `<symbol>` in `<path>` from <target>`` (target `#<n>` or `LOT-<slug>`, then end of line or
+    whitespace; tag in any case, target as written) that is not that plain form, has an unsafe or directory
+    path or one not among the body's Reads (the `exists:` codes), or a target absent from `### Blocked by`
+    (needs-without-blocked-by). The symbol is never checked. Under --session the target must own the path
+    (needs-from-unknown) and its Blocked-by edge is then a real seam; under --filed a `LOT-<slug>` target is
+    session-partial's.
 The tag opens the line, after any list marker or checkbox; untagged seams and other tags are not read.
 
 Warnings, `spec-audit: <lot>: warning <code>: <message>`, never change the exit code: a lot with no
@@ -85,7 +92,11 @@ SEAM = re.compile(LINE_START + r"exists:\s*`([^`]+)`\s+in\s+`([^`]+)`", re.IGNOR
 # Read on the line with `*`, `_` and backticks removed, so an emphasised or code-spanned tag is still seen —
 # and refused, since only SEAM's plain form is checked.
 TAG = re.compile(LINE_START + r"exists\s*:", re.IGNORECASE)
-CLAIM = re.compile(r"(?<![a-z])exists\s*:", re.IGNORECASE)
+CLAIM = re.compile(r"(?<![a-z])(?:exists|needs)\s*:", re.IGNORECASE)
+# The needs line: the tag is case-insensitive like exists:, the target is not (`(?i:...)` scopes the flag), and it
+# must be a whole token: PLACEHOLDER extracts a prefix of `LOT-producer_bad`, which would be read as `producer`.
+NEEDS = re.compile(LINE_START + r"(?i:needs):\s*`([^`]+)`\s+in\s+`([^`]+)`\s+from\s+(#[1-9][0-9]*|LOT-[a-z0-9][a-z0-9-]*)(?=\s|$)")
+NEEDS_TAG = re.compile(LINE_START + r"needs\s*:", re.IGNORECASE)
 MAESTRO_CONFIG = ".maestro.yml"
 # `path:<symbol or section>`, the path with no whitespace; backticks around the entry are dropped first.
 ENTRY_POINT = re.compile(r"^[\w.@+/-]+:\S")
@@ -225,19 +236,49 @@ def symbol_found(symbol, path):
     return found.returncode == 0
 
 
-def seam_problem(symbol, path, files, tracked):
+def seam_path_problem(path, files, tracked, where):
+    """The path faults of a seam line, both tags; `where` names the sections the path must be listed in."""
     if not brief.safe_path(path):
         return brief.problem("seam-path-unsafe", "a seam path is absolute, climbs out with `..`, or is malformed (`%s`)" % path[:80])
     if path.endswith("/") or exists(path + "/", tracked):
         return brief.problem("seam-directory", "a seam names a directory; name the file (`%s`)" % path[:80])
     if path not in files:
-        return brief.problem("seam-not-listed", "a seam path is not one of this lot's Owns or Reads files (`%s`)" % path[:80])
-    if not symbol_found(symbol, path):
-        return brief.problem("seam-symbol-missing", "seam symbol `%s` is not in `%s`" % (symbol[:80], path[:80]))
+        return brief.problem("seam-not-listed", "a seam path is not one of this lot's %s files (`%s`)" % (where, path[:80]))
     return None
 
 
-def seam_problems(body, owns, reads, tracked):
+def seam_problem(symbol, path, files, tracked):
+    if problem := seam_path_problem(path, files, tracked, "Owns or Reads"):
+        return problem
+    if not symbol_found(symbol, path):
+        return brief.problem("seam-symbol-missing", "seam symbol `%s` is not in `%s`; if another issue adds it, write a `needs:` "
+                             "seam naming it and list that issue under `### Blocked by`" % (symbol[:80], path[:80]))
+    return None
+
+
+def blocked_targets(body):
+    """What `### Blocked by` names, as a needs target is written: `#<n>` and `LOT-<slug>`."""
+    numbers, free = brief.blocked_by(body)
+    return {"#%d" % n for n in numbers} | {"LOT-" + slug for entry in free for slug in PLACEHOLDER.findall(entry)}
+
+
+def needs_problem(path, target, reads, tracked, body, filed):
+    """The first fault of a needs line that parsed: its path, then its Blocked-by entry (under --filed a placeholder
+    target skips that: session-partial reports it)."""
+    if problem := seam_path_problem(path, {e for e in reads if not e.endswith("/")}, tracked, "Reads"):
+        return problem
+    if not (filed and target.startswith("LOT-")) and target not in blocked_targets(body):
+        return brief.problem("needs-without-blocked-by", "a `needs:` seam names %s, which is not under `### Blocked by`; "
+                             "list it there, the edge is that entry" % target[:80])
+
+
+def needs_claims(body):
+    """[(symbol, path, target)] of the Seams lines that are a single, well-formed needs claim."""
+    matches = [(NEEDS.match(line), line) for line in brief.section(body, "Seams", 3)]
+    return [m.groups() for m, line in matches if m and len(CLAIM.findall(re.sub(r"[*_`]", "", line))) == 1]
+
+
+def seam_problems(body, owns, reads, tracked, filed=False):
     """A line opening with the tag and not parsing is refused: read as untagged, it would pass unchecked."""
     files = {e for e in owns + reads if not e.endswith("/")}
     problems = []
@@ -245,10 +286,16 @@ def seam_problems(body, owns, reads, tracked):
         plain = re.sub(r"[*_`]", "", line)
         match = SEAM.match(line)
         if len(CLAIM.findall(plain)) > 1:
-            problems.append(brief.problem("seam-multiple", "a seam line holds more than one `exists:` claim; give each its own (`%s`)"
-                                          % line.strip()[:80]))
+            problems.append(brief.problem("seam-multiple", "a seam line holds more than one `exists:` or `needs:` claim; give each "
+                                          "its own (`%s`)" % line.strip()[:80]))
         elif match:
             problems.append(seam_problem(*match.groups(), files, tracked))
+        elif needed := NEEDS.match(line):
+            _symbol, path, target = needed.groups()
+            problems.append(needs_problem(path, target, reads, tracked, body, filed))
+        elif NEEDS_TAG.match(plain):
+            problems.append(brief.problem("seam-malformed", "a seam opens with `needs` but does not read ``needs: `<symbol>` in "
+                                          "`<path>` from #<n>`` or ``from LOT-<slug>`` (`%s`)" % line.strip()[:80]))
         elif TAG.match(plain):
             problems.append(brief.problem("seam-malformed", "a seam opens with `exists` but does not read "
                                           "``exists: `<symbol>` in `<path>` `` (`%s`)" % line.strip()[:80]))
@@ -291,7 +338,7 @@ def migration_problems(owns, creates, specs):
     return found
 
 
-def lot_problems(body, integrator, all_creates, tracked, migrations, blocker_creates=()):
+def lot_problems(body, integrator, all_creates, tracked, migrations, blocker_creates=(), filed=False):
     owns, reads, creates = bullets(body, "Owns"), bullets(body, "Reads"), bullets(body, "Creates")
     problems = [] if owns else [brief.problem("no-owns", "the brief declares no `### Owns` paths")]
     def isdir(entry):
@@ -305,7 +352,7 @@ def lot_problems(body, integrator, all_creates, tracked, migrations, blocker_cre
                  and not covered(e, list(creates) + list(blocker_creates), owned_dir=e.endswith("/"))]
     problems += [brief.problem("reads-missing", "a Reads entry does not exist and no lot creates it (`%s`)" % e[:80])
                  for e in reads if not exists(e, tracked) and not covered(e, all_creates, owned_dir=e.endswith("/"))]
-    return problems + seam_problems(body, owns, reads, tracked) + migration_problems(owns, creates, migrations)
+    return problems + seam_problems(body, owns, reads, tracked, filed) + migration_problems(owns, creates, migrations)
 
 
 def overlaps(lots):
@@ -457,12 +504,47 @@ def reads_any(row, creates, rows=()):
     return any(covered(entry, creates, owned_dir=entry.endswith("/")) for entry in reads_of(row, rows))
 
 
-def session_edges(rows, filed):
+def owns_of(row, rows):
+    """What a row owns; an epic's are its lots'."""
+    if row["kind"] == "epic":
+        return [o for other in rows if other["epic"] == row["id"] for o in bullets(other["body"], "Owns")]
+    return bullets(row["body"], "Owns")
+
+
+def session_needs(row, rows, tracked, filed):
+    """(targets a valid needs line names, targets a failing one names, refusals). A line that passed lot_problems
+    is valid when its target is a session row owning the path; the body itself, a decision and its own epic are
+    left to session_edges' refusal, a target outside the session unchecked as Blocked by is, and under --filed
+    a placeholder target is session-partial's, and only unproven the numbered rows that own its path."""
+    named, failed, found = set(), set(), []
+    if row["kind"] not in BUILDS:
+        return named, failed, found
+    by_id = {other["id"]: other for other in rows}
+    for symbol, path, target in needs_claims(row["body"]):
+        key = target[len("LOT-"):] if target.startswith("LOT-") else target
+        if filed and target.startswith("LOT-"):
+            failed.update(k for k, r in by_id.items() if k.startswith("#") and covered(path, owns_of(r, rows)))
+            continue
+        if needs_problem(path, target, bullets(row["body"], "Reads"), tracked, row["body"], filed):
+            failed.add(key)
+        elif key in by_id and key not in (row["id"], row["epic"]) and by_id[key]["kind"] != "decision":
+            if covered(path, owns_of(by_id[key], rows)):
+                named.add(key)
+            else:
+                failed.add(key)
+                found.append((row["id"], brief.problem("needs-from-unknown", "`needs:` for `%s` names %s, which does not own `%s`; no "
+                                                       "issue of the session can add it there" % (symbol[:80], target[:80], path[:80]))))
+    return named, failed, found
+
+
+def session_edges(rows, filed, tracked):
     """({row id: set of row ids it is blocked by}, refusals). A `#n` outside the session is an issue that
     already exists, unchecked here; a placeholder must name a row, and none may survive the filing."""
     by_id = {row["id"]: row for row in rows}
     edges, found = {row["id"]: set() for row in rows}, []
     for row in rows:
+        named, failed, needs_found = session_needs(row, rows, tracked, filed)
+        found += needs_found
         numbers, free = brief.blocked_by(row["body"])
         targets = ["#%d" % n for n in numbers if "#%d" % n in by_id]
         for entry in free:
@@ -477,19 +559,21 @@ def session_edges(rows, filed):
                     targets.append(slug)
                 elif not filed:
                     found.append((row["id"], brief.problem("session-dangling-ref", "`LOT-%s` names no issue of the session" % slug)))
+        def refuse(why):
+            found.append((row["id"], brief.problem("blocked-by-not-seam", why)))
         for target in targets:
             shown = target if target.startswith("#") else "LOT-" + target
+            unproven = "blocked by %s, whose Creates this issue does not read: only a real seam is an edge" % shown
             if row["kind"] == "lot" and target == row["epic"]:
-                found.append((row["id"], brief.problem("blocked-by-not-seam", "a lot is not blocked by its own epic: name the "
-                                                       "sibling lot that creates what it reads")))
+                refuse("a lot is not blocked by its own epic: name the sibling lot that creates what it reads")
             elif by_id[target]["kind"] == "decision":
-                found.append((row["id"], brief.problem("blocked-by-not-seam", "blocked by a decision (%s): a decision is a question "
-                                                       "for `## Questions`, never a dependency edge" % shown)))
-            elif target == row["id"] or not reads_any(row, creates_of(by_id[target], rows), rows):
-                found.append((row["id"], brief.problem("blocked-by-not-seam", "blocked by %s, whose Creates this issue does not "
-                                                       "read: only a real seam is an edge" % shown)))
-            else:
+                refuse("blocked by a decision (%s): a decision is a question for `## Questions`, never a dependency edge" % shown)
+            elif target == row["id"]:
+                refuse(unproven)
+            elif target in named or reads_any(row, creates_of(by_id[target], rows), rows):
                 edges[row["id"]].add(target)
+            elif target not in failed:  # a failing needs line is that entry's one refusal
+                refuse(unproven)
     return edges, found
 
 
@@ -608,11 +692,11 @@ def session_audit(rows, filed, listed, tracked, migrations, limits):
         if row["kind"] in BUILDS:
             integrator = listed if row["kind"] == "lot" else set()
             refusals += [(row["id"], p) for p in lot_problems(row["body"], integrator, all_creates, tracked, migrations,
-                                                                  blocker_creates_of(row, rows))]
+                                                                  blocker_creates_of(row, rows), filed)]
         refusals += [(row["id"], p) for p in tier_problems(row)]
     for epic in [row["id"] for row in rows if row["kind"] == "epic"]:
         refusals += overlaps([(row["id"], row["body"]) for row in rows if row["epic"] == epic])
-    edges, edge_refusals = session_edges(rows, filed)
+    edges, edge_refusals = session_edges(rows, filed, tracked)
     refusals += edge_refusals + missing_edges(rows, edges)
     cycles = session_cycles(rows, edges)
     refusals += cycles

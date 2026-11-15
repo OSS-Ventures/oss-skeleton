@@ -910,6 +910,10 @@ check "a standalone issue in a cycle with another open issue is refused" eq "$RC
 check "…through that issue" has "#30: blocked-by-cycle: .*through #31"
 reset; lot 30 'src/a.py' ''; lot 31 'src/b.py' ''; blockedby 30 31; run 30
 check "a standalone issue blocked by an open issue that blocks nothing back is allowed" eq "$RC" 0
+reset; lot 30 'src/a.py' ''
+{ recap; printf '\n## Brief\n\n### Owns\n- src/a.py\n\n### Reads\n- src/b.py\n\n### Creates\n\n### Seams\n- needs: `put` in `src/b.py` from #99\n'; } > "$FIX/30.md"; run 30
+check "a standalone issue with a needs line and no Blocked by entry is refused" eq "$RC" 1
+check "…as needs-without-blocked-by, under its number" has "^spec-check: #30: needs-without-blocked-by: "
 cyc; chain 40; run 10
 check "a cycle through exactly 40 outside issues is still refused" eq "$RC" 1
 cyc; chain 41; run 10

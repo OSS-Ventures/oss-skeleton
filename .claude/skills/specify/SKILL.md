@@ -153,7 +153,7 @@ Run `make spec-check issue=<n> ref=<default-branch-head>` on each epic and each 
 | `owns-missing-creates` | mechanical | Add a Creates line only for an Owns path the plan already says is new (in the session audit, a path a declared `Blocked by` creates is accepted as is, but only when the body also lists it under `Reads`, since the edge is a seam by Reads alone; `spec-check` audits each issue alone); otherwise treat it as semantic (the path may be a typo or a missing lot) |
 | `seam-directory` | mechanical | Name the file the seam means |
 | `seam-not-listed` | mechanical | Add the seam's file to Reads |
-| `seam-malformed` | mechanical | Rewrite to the plain `exists:` form |
+| `seam-malformed` | mechanical | Rewrite to the plain form of its tag (`exists:` or `needs:`, the `needs:` target a whole `#<n>` or `LOT-<slug>` token); for a `needs:` line fix the line first, a `blocked-by-not-seam` reported beside it goes away with it |
 | `seam-multiple` | mechanical | Give each claim its own line |
 | `tasks-unreadable` | mechanical | Reformat the item as a task line, only if no listed issue changes |
 | `task-not-task` | mechanical | Drop the reference from the item, or reword it |
@@ -168,12 +168,14 @@ Run `make spec-check issue=<n> ref=<default-branch-head>` on each epic and each 
 | `creates-not-owned` | semantic | Own the file, or drop the Creates |
 | `reads-missing` | semantic | A lot must create it, or it lands first as data |
 | `seam-path-unsafe` | semantic | Replace the seam's path |
-| `seam-symbol-missing` | semantic | Drop the tag and block the lot on the lot that creates it |
+| `seam-symbol-missing` | semantic | If another issue adds the symbol, write a `needs:` seam naming it and list that issue under `### Blocked by`; if a lot of the plan creates it, drop the tag and block the lot on that lot |
+| `needs-without-blocked-by` | semantic | List the `needs:` target under `### Blocked by` (the edge is that entry), or drop the line |
+| `needs-from-unknown` | semantic | Name the issue that owns the seam's path and adds the symbol, or give that issue the file in its Owns |
 | `owns-overlap` | semantic | Combine the two lots, give the file to one of them, or promote them to separate delivery units; never order them with `### Blocked by` |
 | `reads-needs-blocked-by` | semantic | Add the creating lot under `### Blocked by` |
 | `migration-dir-foreign-file` | semantic | Read the message: a name the directory does not hold (wrong width, a test) is renamed to the configured pattern or moved to the package that reads the migration; a directory, or a parent of it, is replaced by the migration files themselves |
 | `migration-dir-spelling` | semantic | Write the migration directory exactly as `.github/agent-migrations` spells it |
-| `blocked-by-not-seam` | semantic | A question moves to `## Questions`; an issue whose Creates the body does not read leaves `### Blocked by` (it changes the order), or the owned file is also listed under `### Reads` when the body owns a file its blocker creates |
+| `blocked-by-not-seam` | semantic | A question moves to `## Questions`; an issue whose Creates the body does not read leaves `### Blocked by` (it changes the order); otherwise the owned file is also listed under `### Reads` when the body owns a file its blocker creates, or a symbol the blocker adds to a file that exists is declared with a `needs:` seam |
 | `session-dangling-ref` | semantic | Point the placeholder at the issue of the session it means, or drop it |
 | `tier-missing` | mechanical | Add the plan's `Expected minimum reviewer tier` line for that issue; a plan that gives none is semantic |
 | `size-missing` | mechanical | Add the plan's `Expected size: ~<N> implement minutes, ~<M> production lines` line for that issue; a plan that gives none is semantic |
