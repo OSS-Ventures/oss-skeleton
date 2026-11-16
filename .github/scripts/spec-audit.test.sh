@@ -955,6 +955,12 @@ check "…and the session is accepted" eq "$RC" 0
 nbody user '- src/old.py' '' '' '' ''; srun
 check "(preservation) the same 15-minute issue that nobody waits on is below the floor" has "prod: warning unit-below-floor"
 nbody prod '- src/store.py' '' '' '' ''
+nbody user '- src/old.py' '- src/store.py' '' '- LOT-prod' "$NEED"$'\n- The API needs: auth; the UI needs: data'; srun
+check "prose holding two needs: words beside a valid needs line is accepted in a session" eq "$RC" 0
+check "…the producer first" has "session order: prod, user"
+nbody user '- src/old.py' '' '' '- LOT-prod' "$NEED; needs: \`get\` in \`src/store.py\` from LOT-prod"; srun
+check "(preservation) a needs line holding a second needs claim, with no other proof of the edge, is seam-multiple and its Blocked-by entry is blocked-by-not-seam" eq "$(codes)" "blocked-by-not-seam seam-multiple "
+nbody prod '- src/store.py' '' '' '' ''
 
 echo "spec-audit: needs line spellings, in standalone mode"
 sn() { nbody user '- src/old.py' '- src/store.py' '' '- LOT-prod' "$1"; run --standalone "$SES/user.md"; }
@@ -974,6 +980,18 @@ sn '- the reader needs: a store'
 check "(preservation) needs: inside a sentence on an untagged seam line is not read" eq "$RC" 0
 sn '- exists: `get` in `src/store.py` — the reader needs: a store'
 check "the same words after an exists: tag on one line are seam-multiple, as exists: in prose already is" eq "$(codes)" "seam-multiple "
+sn '- The API needs: auth; the UI needs: data'
+check "(reproduction) two needs: words in untagged prose are not counted: accepted" eq "$RC" 0
+sn '- it needs: x; it exists: y'
+check "a needs: word beside one exists: word in untagged prose is accepted" eq "$RC" 0
+sn '- A exists: x; B exists: y'
+check "(preservation) two exists: words in untagged prose stay seam-multiple, alone" eq "$(codes)" "seam-multiple "
+sn '- Seam: exists: `a` in `src/store.py`; exists: `b` in `src/store.py`'
+check "(preservation) two exists: claims behind a leading word stay seam-multiple, alone" eq "$(codes)" "seam-multiple "
+sn '- **needs:** `put` in `src/store.py` from LOT-prod; the UI needs: data'
+check "an emphasised needs tag is read on the plain line: a second needs: word is seam-multiple, alone" eq "$(codes)" "seam-multiple "
+sn '1. exists: `get` in `src/store.py`; the API needs: auth'
+check "a numbered marker before the exists tag: a needs: word after it is seam-multiple, alone" eq "$(codes)" "seam-multiple "
 sn '- needs: `put` in `src/store.py` from LOT-prod — the store gains it'
 check "a note after the target, behind whitespace, is allowed (must remain allowed)" eq "$RC" 0
 sn '- needs: `put` in `src/store.py` from LOT-prod, then more'

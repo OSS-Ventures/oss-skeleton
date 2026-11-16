@@ -60,14 +60,14 @@ agent-issue-brief, and each is the code's whole identity (the skill routes by it
   - a seam tagged `exists: `<symbol>` in `<path>`` whose path is a directory, is not one of the lot's
     own Owns / Reads files, or does not hold the symbol as a whole word
   - a seam line opening with the `exists` tag, emphasis and backticks aside, that is not the plain form
-    above, and a seam line holding more than one `exists:` or `needs:` claim
+    above, a seam line opening with a tag holding a second `exists:` or `needs:` claim, and any other line holding two `exists:` words
   - a seam ``needs: `<symbol>` in `<path>` from <target>`` (target `#<n>` or `LOT-<slug>`, then end of line or
     whitespace; tag in any case, target as written) that is not that plain form, has an unsafe or directory
     path or one not among the body's Reads (the `exists:` codes), or a target absent from `### Blocked by`
     (needs-without-blocked-by). The symbol is never checked. Under --session the target must own the path
     (needs-from-unknown) and its Blocked-by edge is then a real seam; under --filed a `LOT-<slug>` target is
     session-partial's.
-The tag opens the line, after any list marker or checkbox; untagged seams and other tags are not read.
+The tag opens the line, after any list marker or checkbox; a line opening with a tag holds one claim, any other is read only for two `exists:` words.
 
 Warnings, `spec-audit: <lot>: warning <code>: <message>`, never change the exit code: a lot with no
 `### Entry points`, or one whose line is not `path:<symbol or section>`.
@@ -285,7 +285,7 @@ def seam_problems(body, owns, reads, tracked, filed=False):
     for line in brief.section(body, "Seams", 3):
         plain = re.sub(r"[*_`]", "", line)
         match = SEAM.match(line)
-        if len(CLAIM.findall(plain)) > 1:
+        if len((CLAIM if TAG.match(plain) or NEEDS_TAG.match(plain) else re.compile(r"(?<![a-z])exists\s*:", re.I)).findall(plain)) > 1:
             problems.append(brief.problem("seam-multiple", "a seam line holds more than one `exists:` or `needs:` claim; give each "
                                           "its own (`%s`)" % line.strip()[:80]))
         elif match:
