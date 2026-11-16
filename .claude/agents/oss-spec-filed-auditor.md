@@ -27,7 +27,10 @@ For every gap quote the line it comes from and name the issue.
   `## Completeness check` records for it (a non-goal, the default branch, an open issue) and its
   citation. You check that the exit and its citation are recorded, not that the citation holds:
   the plan's auditor checked that. An open decision is carried only by a `## Questions` entry in
-  every issue it holds back. Anything neither carries is a gap.
+  every issue it holds back or, when no issue of this run depends on it, by a decision issue you were given. Anything neither carries is a gap.
+- **A follow-up counts only where it is filed.** A body that sends part of an ask to a follow-up, or
+  says another issue carries it, is a gap unless that issue is one of the bodies you were given or an
+  exit the `## Completeness check` records with its quoted line.
 - **The recap matches the English detail.** Every body opens with the plain French recap, and
   each of its claims is one the English detail makes — a recap that promises another file, test,
   blocker or guarantee is a gap; name both lines. **Every action a human owes and every residual

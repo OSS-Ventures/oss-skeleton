@@ -24,6 +24,7 @@ owned skeleton.mk
 owned .claude/agents/oss-audit.md
 owned .claude/agents/oss-reviewer.md
 owned .claude/agents/oss-spec-auditor.md
+owned .claude/agents/oss-spec-extractor.md
 owned .claude/agents/oss-spec-filed-auditor.md
 owned .claude/agents/oss-spec-planner.md
 owned .claude/bin/

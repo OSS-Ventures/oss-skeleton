@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for the specify skill's own files: the three oss-spec-* agents and SKILL.md.
+# Tests for the specify skill's own files: the oss-spec-* agents and SKILL.md.
 # Hermetic: reads files only. Run: bash .claude/skills/specify/specify.test.sh
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -20,7 +20,8 @@ none() { [ -z "$1" ]; }
 # what ran). None of them may hold Bash, Edit, Write, NotebookEdit or Agent.
 EXPECTED="oss-spec-planner opus xhigh
 oss-spec-auditor opus xhigh
-oss-spec-filed-auditor sonnet high"
+oss-spec-filed-auditor sonnet high
+oss-spec-extractor sonnet high"
 
 # fm <file> <key>: one frontmatter value.
 fm() {
@@ -42,7 +43,7 @@ PY
 
 echo "specify: the agent files"
 listed=$(cd "$AGENTS" && ls oss-spec-*.md 2>/dev/null | sed 's/\.md$//' | tr '\n' ' ')
-check "exactly the three agents exist (found: $listed)" eq "$listed" "oss-spec-auditor oss-spec-filed-auditor oss-spec-planner "
+check "exactly the four agents exist (found: $listed)" eq "$listed" "oss-spec-auditor oss-spec-extractor oss-spec-filed-auditor oss-spec-planner "
 while read -r name model effort; do
     file=$AGENTS/$name.md
     check "$name parses, with a name equal to its file stem" eq "$(fm "$file" name)" "$name"
@@ -66,8 +67,8 @@ check "the skill spawns at least one agent by subagent_type" test -n "$types"
 for type in $types; do
     check "the spawned type $type has an agent file" test -f "$AGENTS/$type.md"
 done
-check "every one of the three agents is spawned by the skill" \
-    eq "$(printf '%s\n' $types | grep -c '^oss-spec-')" 3
+check "every one of the four agents is spawned by the skill" \
+    eq "$(printf '%s\n' $types | grep -c '^oss-spec-')" 4
 
 echo "specify: no issue number in the skill or its agents"
 check "no #<digits> in SKILL.md or the agent files" \
@@ -573,7 +574,7 @@ read -r -d '' F3 <<'EOF'
   `## Completeness check` records for it (a non-goal, the default branch, an open issue) and its
   citation. You check that the exit and its citation are recorded, not that the citation holds:
   the plan's auditor checked that. An open decision is carried only by a `## Questions` entry in
-  every issue it holds back. Anything neither carries is a gap.
+  every issue it holds back or, when no issue of this run depends on it, by a decision issue you were given. Anything neither carries is a gap.
 EOF
 AUDITOR=$AGENTS/oss-spec-auditor.md
 FILED=$AGENTS/oss-spec-filed-auditor.md
@@ -602,6 +603,9 @@ check "the auditor reads the line an exists: seam cites (A4)" pin "$AUDITOR" "$A
 check "the filed auditor reads the exits of the completeness check (F1)" pin "$FILED" "never the plan they came from, save the exits its \`## Completeness check\` records: what an issue builds is read from its body alone."
 check "the filed auditor is given the sources, the check and the answers (F2)" pin "$FILED" "with the human's own messages verbatim, each source document they point to, whole, the decision ledger, the plan's \`## Completeness check\` and the closed decision issues with their answers. You hold nothing else."
 check "the filed auditor lists each ask and requirement with its issue or exit (F3)" pin "$FILED" "$F3"
+check "(must remain refused) a decision issue alone does not carry a decision a lot depends on" phrase "$FILED" 'or, when no issue of this run depends on it, by a decision issue you were given'
+check "(must remain refused) the old unconditional decision-issue wording is gone" absent "$FILED" 'or by a decision issue you were given'
+check "(must remain allowed) a Questions entry in every held-back issue still carries an open decision" phrase "$FILED" 'An open decision is carried only by a'
 check "SKILL.md no longer holds the old step-1 opening" absent "$SKILL" "**Keep the human's own words.**"
 check "SKILL.md no longer holds the old step-3 test opening" absent "$SKILL" "**An existing test that ranges over what the plan adds has an owner too.**"
 check "SKILL.md no longer holds the old step-4 input end" absent "$SKILL" "passing part 0, the objections and the run facts:"
@@ -618,6 +622,91 @@ check "(preservation) the planner still says ranges over what the plan adds, onc
 check "(preservation) the skill keeps needs no owner" phrase "$SKILL" "needs no owner"
 check "(preservation) the auditor keeps its route for a decision a lot would have to invent" phrase "$AUDITOR" '**A decision a lot would have to invent is a `## Questions` entry**, never a blocker.'
 check "(preservation) the Codex adapter plays step 1 as written" pin "$ADAPTER" "Its steps 0, 1, 2, 6, 7, 9 and 10 are yours exactly as written"
+
+echo "specify: the extractor lists every requirement with no plan in view, main gives each number one evidenced state"
+EXTRACTOR=$AGENTS/oss-spec-extractor.md
+read -r -d '' X1 <<'EOF'
+**Number every requirement before planning, with a reader that never sees the plan.** Once each source is read to its end, spawn `Agent` with `subagent_type: "oss-spec-extractor"` once per source document and once for the human's own messages, all in one message, each given only its document whole and a prefix of its own for its numbers (A, B, … for the documents, M for the messages), never the plan, the ledger, the research or your restatement of the ask. The human's messages are a document like the others, and the only one when they point to none: no document is asked for when they point to none. A document over about 30 KB, measured with `wc -c` on it as saved, goes to two or more spawns, each given it whole and told which part (top-level headings, or messages) it lists. A spawn that returns no list is retried once as it was. A list that does not end on its count line was cut: give that part to two spawns, once, each with a prefix of its own (a split document's parts never share one); a part still cut, or a spawn that still returns no list after its one retry, stops the run for that part: tell the human which part could not be listed and offer to split the session, as for an oversize part 0. Past about 100 KB of lists in all, tell the human to split the session. A step-2 answer already recorded in the ledger is numbered by you with its own fragment after the last row; any other message that asks or decides something after the lists came back is listed in one spawn with a prefix of its own the same way, and a row it overturns leaves as a non-goal that cites it. A cut sign a list reports is a claim: check it against the signs above, and treat only one that holds as above. A source that clears after its list came back, because the human supplied the rest or said where it ends, is listed again, whole, by a spawn with a prefix of its own. The earlier list's rows for that source leave the record, replaced by the new list's.
+EOF
+read -r -d '' X2 <<'EOF'
+**The lists are a net, not the universe of the ask.** A list can miss a requirement or read one backwards, and an ask with no number, a negation, a direction or a consequence the design reveals can be missing from all of them: the fragment is the requirement, a reading that differs from it is wrong, and the step-5 auditor still reads every source itself. Keep one disposition record, a file in the session scratchpad, giving every number exactly one state:
+
+- **carried**: an open issue `#<n>` whose body you fetched holds the line, quoted verbatim, and `grep -F` finds the quote in that body file; a quote it does not find carries nothing;
+- **out**: a non-goal citing the human's words or the ledger row that settled it, the default branch quoting the `file:line` that already does it, or, for a row that only informs and that no issue needs, its own fragment; a list's done or out tag says what the source says and is never the evidence, and a number the human puts off without dropping it is open, not out;
+- **open**: a decision not made yet, carried by a `## Questions` entry in every issue it holds back or, when no issue of this run depends on it, by a decision issue (step 7), never by a memory file or a note, and also a ledger row marked open (step 2), which is how it reaches the planner;
+- **to plan**: every other number, and every number whose state you cannot evidence in the code or a fetched body.
+EOF
+read -r -d '' X3 <<'EOF'
+A number only partly carried, done or decided is split into `<id>a` and `<id>b`, each with its own state: partly is not a state. States are settled by reading, never by asking the human number by number; step 2 asks only what changes the plan. A follow-up promised for the rest counts only once that issue exists and its fetched body holds the line. The rows to plan go to every spawn that writes part 0 (step 3 and each fold of steps 4 and 5), whose cluster table gives each slug the numbers it carries, as ranges, and each cluster spawn gets the rows its slugs' ranges hold; exits stay in the record and part 0 lists no number by state, an open number reaching the planner as its open ledger row; a row part 0 lists as carried by no slug gets a state with its evidence from you, or part 0 is re-spawned once. A gap found after the filing goes through `issue-edit` under step 9's rules, or into a new issue through steps 3 to 9. **When the human asks whether anything was forgotten**, at any step or after the filing, re-read the sources and the bodies as fetched, the exits already claimed included, against the record; never answer from memory.
+EOF
+read -r -d '' X5 <<'EOF'
+7. the disposition record of step 1 (every number with its fragment, its state and its evidence) and the ranges part 0 gives each slug.
+EOF
+read -r -d '' X6 <<'EOF'
+The numbers the auditor names as not checked go, before any fold, to one more spawn of the same auditor with the same inputs, told to run the disposition-record bullet on those numbers alone (one more Opus pass, so only on the numbers named): that spawn completes this pass, it is not a second one, and a number it still leaves unchecked is shown at step 6 as unchecked.
+EOF
+read -r -d '' X7 <<'EOF'
+The disposition record stays a file in the session scratchpad, never in a body: the section gives its count line and names by number and fragment each row no issue of this run carries.
+EOF
+read -r -d '' X8 <<'EOF'
+the hot-file table, the disposition record's count line (`<N> numbers: <a> carried, <b> out, <c> open, <d> to plan, of which <e> unchecked`), the completeness check's result
+EOF
+read -r -d '' X9 <<'EOF'
+4. **A decision issue per open decision whose owner is outside the session, or that the human left open in the session with no issue of this run depending on it** (`decision: <what is to be decided>`, label `decision`, who closes it), filed first.
+EOF
+read -r -d '' A5 <<'EOF'
+- **The disposition record, when you are given one, is checked, never copied.** Main numbered every
+  requirement of each source with a reader that never saw the plan, and gave each number one state:
+  carried by an open issue with its line quoted, out with its citation, open, or to plan, with the
+  slug whose range holds it. It stands for the list the first bullet asks for. Check each state's
+  evidence against the source and the bodies: a carrying line or a citation that does not answer its
+  fragment (a reading that inverts it included), a done or out tag standing as its own evidence, a
+  number with no state, a number to plan that no slug's range holds or whose slug's body does not
+  carry it, and a follow-up promised for it that no issue holds are each a gap, named by number with
+  the line it comes from. Report defects only, and end with the numbers you did not check, or "every
+  number checked". The record is a net, not the ask: you still read each source yourself, and an ask
+  it gives no number is a gap. A number whose decision no issue of this run depends on is carried by the decision issue step 7 files for it; one a lot depends on also needs that lot's `## Questions` entry. Given only numbers, run this bullet on them alone.
+EOF
+read -r -d '' F4 <<'EOF'
+- **A follow-up counts only where it is filed.** A body that sends part of an ask to a follow-up, or
+  says another issue carries it, is a gap unless that issue is one of the bodies you were given or an
+  exit the `## Completeness check` records with its quoted line.
+EOF
+read -r -d '' P7 <<'EOF'
+- **When the caller gives you numbered rows to plan**, part 0's cluster table also gives each slug the
+  numbers its body carries, as ranges (A12-A30, A41), and every row given sits in the ranges of at
+  least one slug or is listed in part 0 with why no slug carries it; every other number stays the
+  caller's. A cluster part's bodies carry every row the caller gives it.
+EOF
+check "the skill numbers every requirement with a reader that never sees the plan (X1)" pin "$SKILL" "$X1"
+check "the skill keeps the lists a net and one disposition record, four states (X2)" pin "$SKILL" "$X2"
+check "the skill triages each number to one state, never by asking (X3)" pin "$SKILL" "$X3"
+check "the skill's who-does-what row names the extractor (X4)" phrase "$SKILL" '| 1 | main, and `oss-spec-extractor` once per source |'
+check "step 5 hands the auditor the disposition record (X5)" pin "$SKILL" "$X5"
+check "step 5 re-spawns the auditor for the numbers it did not check (X6)" pin "$SKILL" "$X6"
+check "step 5 keeps the record out of every body (X7)" pin "$SKILL" "$X7"
+check "step 6 shows the count line before the completeness check's result (X8)" pin "$SKILL" "$X8"
+check "step 7.4 files a decision issue for an open decision no issue depends on (X9)" pin "$SKILL" "$X9"
+check "step 8 fetches every lot, standalone and decision issue the run filed" pin "$SKILL" "the epic, every lot and standalone issue, and every decision issue this run filed"
+check "the extractor says: you never see the plan, the ledger or the research" pin "$EXTRACTOR" "you never see the plan, the ledger or the research"
+check "the extractor says: Never merge two requirements to save rows." pin "$EXTRACTOR" "Never merge two requirements to save rows."
+check "the extractor says: It never replaces the fragment, and where the two differ the fragment wins" pin "$EXTRACTOR" "It never replaces the fragment, and where the two differ the fragment wins."
+check "the extractor says: A tag says what the document says, never that it is true" pin "$EXTRACTOR" "A tag says what the document says, never that it is true."
+check "the extractor says: You report them and go on listing what is there;" pin "$EXTRACTOR" "You report them and go on listing what is there; main checks each sign and decides whether the run stops."
+check "the extractor says: Main reads a list without it as cut." pin "$EXTRACTOR" "Main reads a list without it as cut."
+check "the extractor is a net, not a guarantee" phrase "$EXTRACTOR" "A net, not a guarantee."
+check "the auditor checks the disposition record, never copies it (A5)" pin "$AUDITOR" "$A5"
+check "the filed auditor counts a follow-up only where it is filed (F4)" pin "$FILED" "$F4"
+check "the planner gives each slug the numbers it carries as ranges (P7)" pin "$PLANNER" "$P7"
+check "the Codex adapter writes the lists itself and says no independent extractor ran" pin "$ADAPTER" "before you write any plan; the context that lists them then plans them, so say in the plan that no independent extractor ran"
+check "the Codex adapter names the spawns that do not apply to it (C3)" phrase "$ADAPTER" 'the splits by size, the late-message spawn and the completion spawn of step 5 do not apply to you'
+check "the Codex adapter reads the extractor's file" phrase "$ADAPTER" 'Read `.claude/agents/oss-spec-extractor.md`'
+check "the Codex adapter's step list includes step 1" phrase "$ADAPTER" "per steps 1, 3, 5 and 8 below"
+check "the Codex adapter carries no count of agents (must remain refused)" absent "$ADAPTER" "spawns three read-only agents"
+check "the extractor never stops the run itself (must remain refused)" absent "$EXTRACTOR" "stop the run"
+check "a reference to another document is no sign (must remain allowed)" phrase "$EXTRACTOR" "a reference to another document is no sign"
+check "(preservation) the skill keeps one question at a time" phrase "$SKILL" "**One question at a time**"
+check "(preservation) the skill keeps one pass, not a loop" phrase "$SKILL" "**One pass, not a loop.**"
 
 echo
 echo "specify: $PASS passed, $FAIL failed"
