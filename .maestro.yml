@@ -168,6 +168,11 @@ conflicts: resolve
 merge:
   hold_files: false
 
+# generic: Maestro's step prompts carry one project-agnostic paragraph on how to
+# test, lint and migrate; empty is Maestro's default, a fixed front-end/back-end
+# layout.
+prompt_profile: generic
+
 # Optional: where the How-to-test parser Maestro's implement and review prompts
 # name reads from, a literal relative file as an Owns path, never a directory;
 # unset, it is .github/agent-how-to-test.
