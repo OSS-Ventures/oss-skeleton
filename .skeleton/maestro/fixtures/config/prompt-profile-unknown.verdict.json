@@ -1,5 +1,5 @@
 {
   "verdict": "refused",
   "reason": "prompt_profile: \"bogus\", want downstream-project or generic",
-  "maestro": "ef8d275"
+  "maestro": "25429c8"
 }

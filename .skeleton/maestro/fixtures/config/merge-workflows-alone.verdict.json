@@ -1,5 +1,5 @@
 {
   "verdict": "refused",
   "reason": "merge.required_workflows: needs merge.skippable_checks (the strict CI reading reads the workflow runs)",
-  "maestro": "ef8d275"
+  "maestro": "25429c8"
 }
