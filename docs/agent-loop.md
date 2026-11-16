@@ -157,7 +157,11 @@ never edited. Three places cooperate:
   directory to added, next-numbered files, appended checksum lines and appended
   list entries, refusing anything else, a test included. Both are no-ops while
   nothing is configured, though the renumber exits 2 on missing or inconsistent
-  refs whatever is configured. The scripts' headers have the exit codes.
+  refs whatever is configured. The scripts' headers have the exit codes. The
+  check names each file it refuses, a modified one, the checksum file or the list
+  included, with `::maestro-refused::<path>`, and never for a numbering fault.
+  Maestro offers to drop a file on a human's `/maestro retry drop` only when
+  every file named is an added one.
 
 The bound: the number is checked against the default branch as it is when the
 run publishes, so two runs that both publish before either merges can carry the

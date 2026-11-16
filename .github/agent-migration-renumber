@@ -30,7 +30,8 @@ the publisher's to throw away). Exit codes:
      keeps the mode it has on the default branch, which the migration check
      holds unchanged.
   1  renumbering refused, HEAD untouched; why goes to stderr. The publisher
-     refuses the publish with it, and agent-migration-check would refuse a
+     refuses the publish with it (the check's stderr, marker lines included,
+     is forwarded), and agent-migration-check would refuse a
      stale number anyway.
   2  usage, HEAD untouched: any argument after --worktree, a variable missing
      or not naming a commit, HEAD not MAESTRO_HEAD, or MAESTRO_MERGE_BASE not
