@@ -130,7 +130,7 @@ import sys, yaml
 c = yaml.safe_load(open(sys.argv[1]))
 known = {"version", "project", "repo", "claude_code_version", "workdir", "image_family", "gate", "qa",
          "steps", "epic", "write_paths", "deny_paths", "add_only_paths", "publish_checks", "caps", "cross_family_review",
-         "conflicts", "merge"}
+         "conflicts", "merge", "prompt_profile"}
 problems = []
 if type(c.get("version")) is not int or c["version"] != 1:
     problems.append("version is not 1")
@@ -161,6 +161,8 @@ if c.get("merge") != {"hold_files": False}:
     problems.append("merge is not exactly hold_files: false")
 if c.get("conflicts") != "resolve" or "resolve" not in steps:
     problems.append("conflicts: resolve and steps.resolve do not go together")
+if c.get("prompt_profile") != "generic":
+    problems.append("prompt_profile is not generic")
 if c.get("cross_family_review") != {"enabled": False}:
     problems.append("cross_family_review is not disabled")
 for k in ("write_paths", "deny_paths", "add_only_paths", "publish_checks"):
