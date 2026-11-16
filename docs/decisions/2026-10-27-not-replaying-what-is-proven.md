@@ -158,9 +158,9 @@ gate, which is correct.
   to the merged one after the merge (a binding through that field refused every
   honest push). Accepted at the write-access level the attestation has, and
   shadow by default; a binding that survives the merge is future work.
-- **oss-maestro's `scripts/ci-tested-tree.sh` has the same exposure**, and the gap
-  this port closed: an old green run wins over a newer red one there, where
-  `tested-tree` judges the newest run. Maestro should take both.
+- **The script this was ported from has the same exposure**, and the gap this
+  port closed: an old green run wins over a newer red one there, where
+  `tested-tree` judges the newest run.
 - **`gate-attest` sees the index's view of the tree**, not ignored files, symlink
   targets outside the repository, case-only renames on a case-insensitive
   filesystem, `core.fileMode=false`, clean filters or environment variables

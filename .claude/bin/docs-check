@@ -65,6 +65,11 @@
 #      § Who reads `AGENTS.md`, and why it stays lean). `--instructions` runs item 5
 #      and this alone; `--report` prints the sizes behind them and exits 0.
 #
+#   9. the skeleton names no downstream project, skeleton source only: no tracked
+#      file but the names list itself and the vendored .skeleton/maestro/ holds a
+#      name from .skeleton/downstream-names (whole word, fixed string, any case).
+#      A missing or empty list, or a scan that crashes, is a FAIL, never a pass.
+#
 # A pointer written `<path> § Heading` resolves only against that file's own
 # headings, when the path is a scanned file; a bare `§ Heading` resolves against
 # every scanned file's.
@@ -752,6 +757,36 @@ if [ -n "$HAS_MODULES" ]; then
         done <<< "$MOD"
         if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
             echo "  FAIL the module markup check crashed (exit $rc)"; FAIL=$((FAIL + 1))
+        fi
+    fi
+fi
+
+# --- 9. the skeleton names no downstream project ----------------------------
+# Skeleton source, and a template copy until its first sync (the list leaves then).
+# A missing or empty list is a FAIL, or the guard would switch itself off (and
+# an empty -f line matches everything). All of .skeleton/maestro/ is excluded:
+# it is vendored, replaced on every contract sync, and holds the upstream API
+# value (a schema description, an enum value, a fixture).
+if [ -n "$HAS_MODULES" ]; then
+    NAMES=.skeleton/downstream-names
+    if [ ! -f "$NAMES" ]; then
+        echo "  FAIL $NAMES is missing: the downstream-name check has no list"
+        FAIL=$((FAIL + 1))
+    elif ! grep -Evq '^[[:space:]]*(#|$)' "$NAMES"; then
+        echo "  FAIL $NAMES holds no name: the downstream-name check would match everything"
+        FAIL=$((FAIL + 1))
+    else
+        PATS=$WORK/downstream-patterns
+        grep -Ev '^[[:space:]]*(#|$)' "$NAMES" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' > "$PATS"
+        DN=$(git grep -n -I -i -w -F -f "$PATS" -- . ':(exclude).skeleton/maestro/' ':(exclude).skeleton/downstream-names' 2>&1); rc=$?
+        if [ "$rc" -eq 0 ]; then
+            while IFS= read -r line; do
+                echo "  FAIL names a downstream project (.skeleton/downstream-names): ${line%%:*}:$(printf '%s' "$line" | cut -d: -f2)"
+                FAIL=$((FAIL + 1))
+            done <<< "$DN"
+        elif [ "$rc" -ne 1 ]; then
+            echo "  FAIL the downstream-name check crashed (exit $rc): $(printf '%s' "$DN" | tail -1)"
+            FAIL=$((FAIL + 1))
         fi
     fi
 fi

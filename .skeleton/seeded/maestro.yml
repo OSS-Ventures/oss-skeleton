@@ -160,7 +160,7 @@ caps:
 cross_family_review:
   enabled: false
 
-# Joyd's decision: no issue waits for the files of another open Maestro PR. Two
+# The template's choice: no issue waits for the files of another open Maestro PR. Two
 # PRs on one file meet in the resync, which steps.resolve runs; it exists only
 # under conflicts: resolve. The rollback criteria are docs/maestro.md
 # § No file holds.

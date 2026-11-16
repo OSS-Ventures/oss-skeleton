@@ -43,9 +43,9 @@ the publisher's to throw away). Exit codes:
      silently restored at exit 0; one off its history would drop the commits
      between, also at exit 0. This check refuses all three up front.
 
-Why it exists: a testbed epic of nine lots published nothing because the
-default branch took the next migration number from another pull request while
-the run built, and the patch had numbered its own the same. A number is the one
+Why it exists: a downstream project's epic of nine lots published nothing
+because the default branch took the next migration number from another pull
+request while the run built, and the patch had numbered its own the same. A number is the one
 part of a migration the run cannot know in advance and publish can decide
 mechanically.
 

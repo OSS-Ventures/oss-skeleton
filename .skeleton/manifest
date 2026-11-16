@@ -90,3 +90,4 @@ skeleton-only docs/decisions.md
 skeleton-only docs/decisions/
 skeleton-only .skeleton/eval/baselines/
 skeleton-only .github/workflows/artifact-port.yml
+skeleton-only .skeleton/downstream-names
