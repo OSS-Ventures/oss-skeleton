@@ -6,5 +6,5 @@
   "verdict": "refused",
   "code": "issue_owns_outside_write_paths",
   "reason": "Maestro did not start: this issue's `### Owns` lists paths no run of this project may write (outside `write_paths`, or on `deny_paths`): `Makefile`. A run would end with part of the change and the rest left to a human. Take them out of `### Owns` (a human's change, or another issue), or change .maestro.yml: take the entries on `deny_paths` off it, then apply `maestro:go` again.",
-  "maestro": "ef8d275"
+  "maestro": "25429c8"
 }
