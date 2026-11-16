@@ -293,7 +293,7 @@ there can be filed as a lot's reproduction.
 
 ## Brief
 
-Part of the epic. <goal, two or three lines>
+<goal, two or three lines>
 
 Expected minimum reviewer tier: <Sonnet or Opus> — <why, read off what the code will do>
 Expected size: ~<N> implement minutes, ~<M> production lines
@@ -330,6 +330,8 @@ Expected size: ~<N> implement minutes, ~<M> production lines
 ## Questions
 1. <a question a human answers before `maestro:go`> — <who closes it>
 ```
+
+The template serves a standalone issue and a lot alike: a lot of an epic opens its goal with "Part of the epic.", and a standalone issue, which merges alone, never does.
 
 Blockers are written as placeholders (`LOT-<slug>`) that the skill resolves to issue numbers
 once the issues exist. `## Tests to land` is optional to Maestro, not to this plan: a behaviour lot
