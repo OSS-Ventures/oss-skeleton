@@ -7,6 +7,8 @@
 # in any fixture. This suite does not run spec-check: Maestro's
 # admission fixtures are not spec-check fixtures (spec-check always asks for a
 # `## Completeness check`, and refuses an integrator path per entry).
+# A verdict's `maestro` stamp is optional; when present it must be a non-empty
+# prefix of SOURCE's SHA.
 #
 # The classification table below is the one map between Maestro's codes and
 # spec-check's (docs/agent-loop.md). Each row is one of:
@@ -173,7 +175,9 @@ for path in sorted(set(paths)):
     rel = os.path.relpath(path, fixtures)
     verdict = json.load(open(path, encoding="utf-8"))
     codes_in(verdict, found)
-    stamp = verdict.get("maestro")
+    if "maestro" not in verdict:
+        continue  # no stamp: a verdict need not carry one; a present one must still be SOURCE's
+    stamp = verdict["maestro"]
     if not isinstance(stamp, str) or not stamp or not sha.startswith(stamp):
         problems.append("%s: maestro %r is not a prefix of SOURCE's %s" % (rel, stamp, sha))
 for code in sorted(found - set(declared) - SUCCESS):
@@ -203,36 +207,55 @@ BRIEF=$ROOT/.github/agent-issue-brief
 CODES=$ROOT/.skeleton/maestro/codes.json
 classify() { python3 "$TMP/classify.py" "$1" "$2" "$3" "$BRIEF" "${4:-$CODES}" 2>&1; }
 
+# restamp <name> <mode> [json]: copy the corpus to $TMP/<name> and rewrite every
+# *verdict.json's maestro key, so a stamp case never depends on what the vendored
+# corpus carries. strip: delete it; set: that value on every verdict; one: that
+# value only on epic/accepted/verdict.json, every other verdict stripped.
+cat > "$TMP/restamp.py" <<'PY'
+import glob, json, os, shutil, sys
+src, dst, mode = sys.argv[1:4]
+value = json.loads(sys.argv[4]) if len(sys.argv) > 4 else None
+shutil.copytree(src, dst)
+for path in glob.glob(os.path.join(dst, "**", "*verdict.json"), recursive=True):
+    verdict = json.load(open(path, encoding="utf-8"))
+    verdict.pop("maestro", None)
+    if mode == "set" or (mode == "one" and os.path.relpath(path, dst) == "epic/accepted/verdict.json"):
+        verdict["maestro"] = value
+    json.dump(verdict, open(path, "w", encoding="utf-8"))
+PY
+restamp() { python3 "$TMP/restamp.py" "$FIXTURES" "$TMP/$1" "${@:2}"; }
+SHA7=$(cut -c1-7 "$SOURCE")
+
 echo "maestro-fixtures"
 
 out=$(classify "$FIXTURES" "$SOURCE" "$TMP/table"); rc=$?
-check "every code codes.json declares is classified, each row is live, every fixture code is declared, and every verdict is stamped with SOURCE's commit" \
+check "every code codes.json declares is classified, each row is live, every fixture code is declared, and every verdict's maestro stamp, when present, is a prefix of SOURCE's commit" \
     '[ $rc = 0 ] || { echo "$out"; false; }'
 
 # --- negative cases: what the table must refuse ------------------------------
 cp -R "$FIXTURES" "$TMP/fx"
 
 mkdir "$TMP/fx/epic/novel"
-printf '{"verdict":"refused","code":"novel_code","maestro":"df58fe1"}\n' > "$TMP/fx/epic/novel/verdict.json"
+printf '{"verdict":"refused","code":"novel_code"}\n' > "$TMP/fx/epic/novel/verdict.json"
 out=$(classify "$TMP/fx" "$SOURCE" "$TMP/table"); rc=$?
 check "a fixture code that codes.json does not declare fails, naming it" '[ $rc = 1 ] && grep -q "code novel_code appears in a fixture and is not declared" <<<"$out"'
 rm -r "$TMP/fx/epic/novel"
 
 mkdir "$TMP/fx/epic/nested"
-printf '{"verdict":"repaired","code":"accepted","repairs":[{"code":"nested_repair"}],"advisories":[{"code":"nested_advisory"}],"maestro":"df58fe1"}\n' > "$TMP/fx/epic/nested/verdict.json"
+printf '{"verdict":"repaired","code":"accepted","repairs":[{"code":"nested_repair"}],"advisories":[{"code":"nested_advisory"}]}\n' > "$TMP/fx/epic/nested/verdict.json"
 out=$(classify "$TMP/fx" "$SOURCE" "$TMP/table"); rc=$?
 check "a code inside repairs[] or advisories[] is inventoried too" \
     '[ $rc = 1 ] && grep -q "code nested_repair" <<<"$out" && grep -q "code nested_advisory" <<<"$out"'
 rm -r "$TMP/fx/epic/nested"
 
 cp "$FIXTURES/issue/tests-to-land-ok.verdict.json" "$TMP/fx/issue/zz.verdict.json"
-sed -i.bak 's/"accepted"/"zz_issue_code"/' "$TMP/fx/issue/zz.verdict.json"; rm -f "$TMP/fx/issue/zz.verdict.json.bak"
+sed -i.bak 's/"accepted"/"zz_issue_code"/g' "$TMP/fx/issue/zz.verdict.json"; rm -f "$TMP/fx/issue/zz.verdict.json.bak"
 out=$(classify "$TMP/fx" "$SOURCE" "$TMP/table"); rc=$?
 check "a code in fixtures/issue/*.verdict.json is inventoried too" '[ $rc = 1 ] && grep -q "code zz_issue_code" <<<"$out"'
 rm "$TMP/fx/issue/zz.verdict.json"
 
 mkdir "$TMP/fx/epic/newshape"
-printf '{"verdict":"refused","code":"zz_new_shape","maestro":"df58fe1"}\n' > "$TMP/fx/epic/newshape/step-verdict.json"
+printf '{"verdict":"refused","code":"zz_new_shape"}\n' > "$TMP/fx/epic/newshape/step-verdict.json"
 out=$(classify "$TMP/fx" "$SOURCE" "$TMP/table"); rc=$?
 check "a code in any *verdict.json under fixtures, whatever its directory or name, is inventoried" \
     '[ $rc = 1 ] && grep -q "code zz_new_shape" <<<"$out"'
@@ -269,13 +292,33 @@ out=$(classify "$FIXTURES" "$SOURCE" "$TMP/table-fx"); rc=$?
 check "a fixture row naming no fixture fails" '[ $rc = 1 ] && grep -q "names no fixture" <<<"$out"'
 
 printf '0000000000000000000000000000000000000000 2026-10-16\n' > "$TMP/source-other"
-out=$(classify "$FIXTURES" "$TMP/source-other" "$TMP/table"); rc=$?
+restamp stamp-real set "\"$SHA7\""
+out=$(classify "$TMP/stamp-real" "$TMP/source-other" "$TMP/table"); rc=$?
 check "a verdict whose maestro is not a prefix of SOURCE's SHA fails (provenance mismatch)" \
     '[ $rc = 1 ] && grep -q "is not a prefix of SOURCE" <<<"$out"'
 
-sed -i.bak 's/"maestro": *"[0-9a-f]*"/"maestro": ""/' "$TMP/fx/epic/accepted/verdict.json"
-out=$(classify "$TMP/fx" "$SOURCE" "$TMP/table"); rc=$?
+restamp stamp-empty one '""'
+out=$(classify "$TMP/stamp-empty" "$SOURCE" "$TMP/table"); rc=$?
 check "an empty maestro stamp fails: the empty string is a prefix of everything" '[ $rc = 1 ] && grep -q "epic/accepted/verdict.json: maestro" <<<"$out"'
+
+restamp stamp-none strip
+out=$(classify "$TMP/stamp-none" "$SOURCE" "$TMP/table"); rc=$?
+check "a corpus whose verdicts carry no maestro stamp passes" '[ $rc = 0 ] && [ -z "$out" ]'
+
+restamp stamp-all set "\"$SHA7\""
+out=$(classify "$TMP/stamp-all" "$SOURCE" "$TMP/table"); rc=$?
+check "a corpus stamped with a prefix of SOURCE's commit still passes" '[ $rc = 0 ] && [ -z "$out" ]'
+
+restamp stamp-mixed one "\"$SHA7\""
+out=$(classify "$TMP/stamp-mixed" "$SOURCE" "$TMP/table"); rc=$?
+check "one stamped verdict among unstamped ones passes" '[ $rc = 0 ] && [ -z "$out" ]'
+
+for bad in '""' null 7 '"0000000"'; do
+    restamp "stamp-bad-$bad" one "$bad"
+    out=$(classify "$TMP/stamp-bad-$bad" "$SOURCE" "$TMP/table"); rc=$?
+    check "a malformed maestro stamp ($bad) fails, naming the verdict" \
+        '[ $rc = 1 ] && grep -q "epic/accepted/verdict.json: maestro" <<<"$out"'
+done
 
 out=$(classify "$TMP/empty" "$SOURCE" "$TMP/table"); rc=$?
 check "a fixtures directory with no verdicts fails rather than passing on nothing" \
