@@ -292,6 +292,7 @@ there can be filed as a lot's reproduction.
 Part of the epic. <goal, two or three lines>
 
 Expected minimum reviewer tier: <Sonnet or Opus> — <why, read off what the code will do>
+Expected size: ~<N> implement minutes, ~<M> production lines
 
 ### Owns
 - <path/to/file.ext>

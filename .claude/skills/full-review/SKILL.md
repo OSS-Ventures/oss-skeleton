@@ -11,7 +11,7 @@ Two reviewers on one diff, each one's findings handed to the other to refute, an
 
 **One pass by default** — the rigour comes from the cross-challenge in §4, not from repeating the review. Whether a second cycle is owed is read off what the fixes changed, by the rule `AGENTS.md` § Review cycle owns (§7).
 
-**User-triggered, for cost — not for permission.** Codex runs freely elsewhere (`AGENTS.md` § Codex); this skill is expensive, spending two full reviews plus a challenge pass on every finding.
+**Gated by the doors below, for cost — not for permission.** Codex runs freely elsewhere (`AGENTS.md` § Codex); this skill is expensive, spending two full reviews plus a challenge pass on every finding.
 
 **A change built in lots comes through no door at all.** `AGENTS.md` § Review cycle makes this skill the standing shape there — one scoped run per lot before it merges, then one on the assembled diff — so the doors below apply to a change that was *not* built in lots.
 
