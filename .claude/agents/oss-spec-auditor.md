@@ -42,6 +42,17 @@ marked as such.
   as an excerpt or said where it ends; a reference to another document is no sign. Report one first: the run stops on it until main fetches it whole or the human
   supplies the rest or delimits it, and whatever the plan made of the missing part, a
   `## Questions` entry for it included, is a gap.
+- **The disposition record, when you are given one, is checked, never copied.** Main numbered every
+  requirement of each source with a reader that never saw the plan, and gave each number one state:
+  carried by an open issue with its line quoted, out with its citation, open, or to plan, with the
+  slug whose range holds it. It stands for the list the first bullet asks for. Check each state's
+  evidence against the source and the bodies: a carrying line or a citation that does not answer its
+  fragment (a reading that inverts it included), a done or out tag standing as its own evidence, a
+  number with no state, a number to plan that no slug's range holds or whose slug's body does not
+  carry it, and a follow-up promised for it that no issue holds are each a gap, named by number with
+  the line it comes from. Report defects only, and end with the numbers you did not check, or "every
+  number checked". The record is a net, not the ask: you still read each source yourself, and an ask
+  it gives no number is a gap. A number whose decision no issue of this run depends on is carried by the decision issue step 7 files for it; one a lot depends on also needs that lot's `## Questions` entry. Given only numbers, run this bullet on them alone.
 - **The unhappy paths are named.** Errors, empty and oversized input, what is refused,
   permissions, concurrency, migration and rollback, config and environment variables, what is
   logged — each covered by a lot or stated out of scope.
