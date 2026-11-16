@@ -96,7 +96,7 @@ standalone issue (one pull request) or an epic (its lots, one pull request) (`do
   (docs, the integration step) to the last wave.
 - **An edge between two lots must be real**: the dependant's Reads covers a file the blocker
   Creates (`blocked-by-not-seam` otherwise; never invent a Creates line, in a test or a doc, to make
-  one real). A blocker that only adds a symbol to an existing file is an edge through a `needs:` seam: the dependant lists the file under `### Reads`, writes ``needs: `<symbol>` in `<path>` from LOT-<slug>`` under `### Seams`, and names the same blocker under `### Blocked by`; the blocker owns the file. "Easier after" is
+  one real). A blocker that only adds a symbol to an existing file is an edge through a `needs:` seam: the dependant lists the file under `### Reads`, writes ``needs: `<symbol>` in `<path>` from LOT-<slug>`` under `### Seams`, and names the same blocker under `### Blocked by`; the blocker owns the file. An epic body carries no `### Blocked by`: its lots do. "Easier after" is
   not an edge, and neither is a shared file: two writers of one file are never ordered with
   `### Blocked by` (below), unless the dependant also lists the file under `### Reads` (§ The session manifest).
 - **A human decision or business question is never an edge.** It goes in the issue's
