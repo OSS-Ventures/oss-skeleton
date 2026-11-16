@@ -216,10 +216,7 @@ behaviour, not a setting to copy:
 #### No file holds
 
 The template ships `merge.hold_files: false`, with `conflicts: resolve` and
-`steps.resolve`: Joyd's decision. What Maestro does with them, read off
-oss-maestro's decision records "No file holds" (2026-10-21) and "C6b, the
-resync" (2026-10-15), and its runbook's section on the files an open pull
-request holds:
+`steps.resolve`. What Maestro does with them, as Maestro documents it:
 
 - **No issue waits for files.** An issue whose `### Owns` covers a file an open
   Maestro pull request changes is admitted, and an epic's lot is not skipped as
