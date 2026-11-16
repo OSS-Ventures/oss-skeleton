@@ -235,6 +235,7 @@ case_ delete "$MAIN" 'migration 000003_mine.up.sql; rm "$M/000002_second.up.sql"
 check "a deleted migration beside it is refused" rc delete 1
 case_ down "$MAIN" 'migration 000003_mine.up.sql; add "$M/000003_mine.down.sql"'
 check "a file of another suffix beside it is refused, never renamed" rc down 1
+check "…and the check's marker for it is forwarded on stderr" grep -qx -- "::maestro-refused::$M/000003_mine.down.sql" "$TMP/down.err"
 case_ other_file "$MAIN" 'migration 000003_mine.up.sql; add "$M/helper.sql"'
 check "a file that is not a migration beside it is refused" rc other_file 1
 case_ wronghash "$MAIN" 'add "$M/000003_mine.up.sql"; printf "%064d  000003_mine.up.sql\n" 0 >> "$M/checksums.txt"'

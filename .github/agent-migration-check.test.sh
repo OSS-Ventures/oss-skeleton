@@ -102,6 +102,8 @@ case_staged() {
     run_check "$name" "$idx" "$BASE"
 }
 passes() { grep -qx 0 "$TMP/$1.rc" && [ ! -s "$TMP/$1.out" ]; }
+marked() { grep -qx -- "::maestro-refused::$2" "$TMP/$1.err"; }
+markers_are() { [ "$(grep -c '^::maestro-refused::' "$TMP/$1.err")" -eq "$2" ]; }
 refused() { grep -qx 1 "$TMP/$1.rc" && grep -qF -- "$2" "$TMP/$1.out" \
     && [ "$(wc -l < "$TMP/$1.out")" -eq 1 ]; }
 
@@ -378,6 +380,55 @@ e2e e2e_mv 'git mv "$M/000001_first.up.sql" "$M/000004_first.up.sql"; append_sum
 check "a rename in the patch file is refused once applied" refused e2e_mv "modifies, deletes or renames"
 check "…and checking wrote nothing to the worktree" test -z "$(git -C "$REPO" status --porcelain)"
 
+echo "agent-migration-check — the marker line for a file-specific refusal"
+
+check "a refused added file is named by a marker line on stderr" marked name_000004_a_down_sql "$M/000004_a.down.sql"
+check "…and the marker is alone on stdout's side: the problem line is unchanged" refused name_000004_a_down_sql "$NAME"
+case_ down_alone 'migration 000004_a.up.sql; add "$M/000004_a.down.sql"'
+check "a refused down file beside a good migration is one problem" refused down_alone "$NAME"
+check "…with one marker" markers_are down_alone 1
+check "…naming the down file" marked down_alone "$M/000004_a.down.sql"
+check "…and no second problem is announced" bash -c "! grep -q '^refused too:' '$TMP/down_alone.err'"
+case_ two_down 'add "$M/000004_a.down.sql"; add "$M/000005_b.down.sql"'
+check "two refused files give one problem line" refused two_down "$NAME"
+check "…and two markers" markers_are two_down 2
+check "…one for each" bash -c "grep -qx '::maestro-refused::$M/000004_a.down.sql' '$TMP/two_down.err' && grep -qx '::maestro-refused::$M/000005_b.down.sql' '$TMP/two_down.err'"
+for numbering in twice gap skip belowmain belowbase other_skip; do
+    check "a numbering fault ($numbering) names no file" markers_are $numbering 0
+done
+case_ edit_marked "printf 'more\n' >> \"\$M/000001_first.up.sql\""
+check "an edited migration is named by a marker" marked edit_marked "$M/000001_first.up.sql"
+check "a deleted migration is named by a marker" marked delete "$M/000002_second_table.up.sql"
+check "a migration whose mode changed is named by a marker" marked chmod "$M/000001_first.up.sql"
+check "a checksum file whose mode changed is named by a marker" marked sums_mode "$M/checksums.txt"
+check "a list whose mode changed is named by a marker" marked tables_mode "$M/expected_tables.txt"
+check "a checksum file rewritten is named by a marker" marked prepend "$M/checksums.txt"
+check "a list reordered is named by a marker" marked tables_reorder "$M/expected_tables.txt"
+check "a list entry appended alone names the list" marked tables_alone "$M/expected_tables.txt"
+check "a bad list line names the list" marked tables_dup "$M/expected_tables.txt"
+check "a wrong checksum line names the checksum file" marked wronghash "$M/checksums.txt"
+check "a missing checksum line names no file" markers_are nosum 0
+check "a path spelling the directory another way is named" marked fold_upper "back-end/Migrations/000001_x.up.sql"
+case_ several 'add "$M/helper.go"; printf "more\n" >> "$M/000001_first.up.sql"; migration 000005_a.up.sql'
+check "several problems: stdout holds only the first" refused several "modifies, deletes or renames"
+check "…every file named, once" bash -c "grep -qx '::maestro-refused::$M/helper.go' '$TMP/several.err' && grep -qx '::maestro-refused::$M/000001_first.up.sql' '$TMP/several.err'"
+check "…the numbering fault is detailed too" grep -q "the next number is" "$TMP/several.err"
+check "…the other problems are announced" grep -q '^refused too: ' "$TMP/several.err"
+check "…the refusal line comes after every detail line" bash -c "[ \"\$(grep -n '^refused: ' '$TMP/several.err' | cut -d: -f1)\" -gt \"\$(grep -n 'the next number is' '$TMP/several.err' | cut -d: -f1)\" ]"
+check "the edit refusal's problem line is byte-identical to before" grep -qxF -- "problem=the patch modifies, deletes or renames a file already in a migration directory: a migration that has run is never edited, so nothing is published — add a new one instead" "$TMP/edit_000001_first.up.sql.out"
+check "…and its stdout is still empty" test ! -s "$TMP/edit_000001_first.up.sql.log"
+check "an allowed patch prints no marker (log)" bash -c "! grep -q maestro-refused '$TMP/one.log' '$TMP/one.err'"
+check "an allowed patch with kept modes prints no marker" bash -c "! grep -q maestro-refused '$TMP/mode_kept.log' '$TMP/mode_kept.err'"
+case_staged space_name "$M/000004 a.up.sql"
+check "a path with a space is refused" refused space_name "$NAME"
+check "…with no marker, since it cannot be named" markers_are space_name 0
+NLPATH="$M/x
+::maestro-refused::src/a.ts"
+case_staged newline_name "$NLPATH"
+check "a path carrying a newline is refused" refused newline_name "$NAME"
+check "…and cannot forge a marker line" bash -c "! grep -qx '::maestro-refused::src/a.ts' '$TMP/newline_name.err'"
+check "…it is shown escaped" grep -qF '\n::maestro-refused::src/a.ts' "$TMP/newline_name.err"
+
 echo "agent-migration-check — mutants"
 
 # Each mutant drops one rule; the case that rule exists for must then pass,
@@ -424,6 +475,11 @@ mutant "with listed entries unread, a duplicate is accepted — the case above i
 mutant "with the base's prefix unread, a reorder is accepted — the case above is what catches it" \
     'if not after.startswith(before):' 'if False:' m_tables_reorder \
     "migration 000004_a.up.sql; printf '# header\nb\na\nschema_migrations\nc\n' > $T"
+if make_mutant 'sys.stderr.write("::maestro-refused::%s\n" % found.path)' 'pass' \
+    && SUT="$CFG/mutant.py" case_ m_marker 'add "$M/000004_a.down.sql"' \
+    && grep -qx 1 "$TMP/m_marker.rc" && ! marked m_marker "$M/000004_a.down.sql"; then
+    echo "  ok   with the marker write dropped, the marker is gone — the case above is what catches it"; PASS=$((PASS + 1))
+else echo "  FAIL with the marker write dropped (the mutant still marks)"; FAIL=$((FAIL + 1)); fi
 MUTDIR="$TMP/cfg_unknown" mutant "with the config's keys unchecked, an unknown key is accepted — the case above is what catches it" \
     'if key not in KEYS:' 'if False:' m_cfg_unknown 'add src/a.ts y'
 
