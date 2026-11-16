@@ -22,7 +22,7 @@ What is checked:
 
   * the file's shape against .skeleton/maestro/schema.json, by a stdlib
     validator for the keywords that schema uses (SUPPORTED_KEYWORDS): unknown
-    keys, wrong types, a value out of range or off its enum or pattern, a
+    keys (inside a known block one beyond edit distance 2 of its keys is an advisory), wrong types, a value out of range or off its enum or pattern, a
     missing required key, each reported as `<dotted.path>: <message>`. A bool
     is never a number; patterns match with re.search, compiled as RE2 reads them (compile_pattern). The schema cannot express
     all of Maestro's load rules, so Maestro's own loader stays the full check
@@ -139,6 +139,7 @@ MAX_PUBLISH_CHECKS = 4
 EPIC_FIX = "add epic.integrator_paths to .maestro.yml (the template carries the block)"
 PLACEHOLDER = re.compile(r"^<.*>$", re.S)
 SKIP = "  skip maestro-config-check: "
+TYPO_DISTANCE = 2  # a key this close to a known one is read as a typo
 
 
 class Unreadable(Exception):
@@ -234,8 +235,19 @@ def load_schema():
     return _schema
 
 
-def validate(value, schema, path, problems):
-    """Append `<path>: <message>` for each way `value` breaks `schema`; a keyword applies only to its type."""
+def edit_distance(a, b):
+    """Levenshtein distance, two rows; a transposition costs 2."""
+    row = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        prev, row = row, [i]
+        for j, cb in enumerate(b, 1):
+            row.append(min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (ca != cb)))
+    return row[-1]
+
+
+def validate(value, schema, path, problems, advisories=None):
+    """Append `<path>: <message>` for each way `value` breaks `schema`; a keyword applies only to its type.
+    A far unknown key of a known block goes to `advisories`; with None it is a problem (strict)."""
     wanted = schema.get("type", [])
     wanted = [wanted] if isinstance(wanted, str) else wanted
     if "boolean" in wanted and "string" not in wanted and isinstance(value, str) and value in BOOL_WORDS:
@@ -260,12 +272,26 @@ def validate(value, schema, path, problems):
             if items is False:
                 problems.append("%s[%d]: is not allowed" % (path, i))
             elif items is not True:
-                validate(item, items, "%s[%d]" % (path, i), problems)
+                validate(item, items, "%s[%d]" % (path, i), problems, advisories)
     if isinstance(value, dict):
-        validate_object(value, schema, path, problems)
+        validate_object(value, schema, path, problems, advisories)
 
 
-def validate_object(value, schema, path, problems):
+def unknown_key(key, known, path, where, problems, advisories):
+    """A top-level unknown key, or one within TYPO_DISTANCE of a known key, is a problem; else an advisory."""
+    near = min(known, key=lambda k: edit_distance(str(key), k), default=None)
+    if path == "":
+        problems.append("%s: is not a key Maestro knows" % where)
+    elif near is not None and edit_distance(str(key), near) <= TYPO_DISTANCE:
+        problems.append("%s: is not a key Maestro knows — did you mean %s?" % (where, near))
+    else:
+        (problems if advisories is None else advisories).append(
+            "%s: is not a key the vendored schema knows, and no key of %s is within edit distance 2 — read as a "
+            "key newer than .skeleton/maestro/schema.json, not a typo; Maestro's loader is the full check "
+            "(docs/maestro.md)" % (where, path))
+
+
+def validate_object(value, schema, path, problems, advisories=None):
     def join(key):
         return "%s.%s" % (path, key) if path else str(key)
 
@@ -276,11 +302,11 @@ def validate_object(value, schema, path, problems):
     extra = schema.get("additionalProperties", True)
     for key, child in value.items():
         if key in known:
-            validate(child, known[key], join(key), problems)
+            validate(child, known[key], join(key), problems, advisories)
         elif extra is False:
-            problems.append("%s: is not a key Maestro knows" % join(key))
+            unknown_key(key, sorted(known), path, join(key), problems, advisories)
         elif isinstance(extra, dict):
-            validate(child, extra, join(key), problems)
+            validate(child, extra, join(key), problems, advisories)
 
 
 _loader = None
@@ -599,12 +625,12 @@ def check_app_gate(config, problems):
                        APP_GATE_COMMAND, APP_GATE_COMMAND))
 
 
-def problems_of(config):
+def problems_of(config, advisories=None):
     # Maestro refuses only some placeholders at load (project, repo, the CLI
     # version, workdir, image family); a setup line or a machine left as one
     # loads, and fails on the first run.
     problems = ["%s is still a <…> placeholder" % where for where in placeholders(config)]
-    validate(config, load_schema(), "", problems)
+    validate(config, load_schema(), "", problems, advisories)
     check_how_to_test(config, problems)
     check_version(config, problems)
     write = string_list(config, "write_paths")
@@ -707,11 +733,13 @@ def doctor_lines_of_file():
     if isinstance(project, str) and PLACEHOLDER.match(project):
         print("· .maestro.yml is the unfilled template — the project is not onboarded onto Maestro (docs/maestro.md)")
         return emit(lane_lines(False))
+    advisories = []
     try:
-        problems = problems_of(config)
+        problems = problems_of(config, advisories)
     except Unreadable as error:
         problems = ["%s; nothing was checked" % error]
-    return emit([("✗ .maestro.yml: " + p, True) for p in problems] + doctor_lines(config) + lane_lines(True))
+    return emit([("✗ .maestro.yml: " + p, True) for p in problems]
+                + [("· .maestro.yml: " + a, False) for a in advisories] + doctor_lines(config) + lane_lines(True))
 
 
 def main():
@@ -738,14 +766,17 @@ def main():
         print(SKIP + ".maestro.yml is the unfilled template (`project` is a placeholder), so its lists are not "
               "checked until it is filled in")
         return 0
+    advisories = []
     try:
-        problems = problems_of(config)
+        problems = problems_of(config, advisories)
     except Unreadable as error:
         print("maestro-config-check: refused — %s; nothing was checked" % error)
         return 1
     except SchemaError as error:
         print("maestro-config-check: refused — %s; nothing was checked" % error)
         return 2
+    for advisory in advisories:
+        print("maestro-config-check: advisory — " + advisory)
     if problems:
         print("maestro-config-check: .maestro.yml has problems:")
         print("\n".join("  - " + p for p in problems))

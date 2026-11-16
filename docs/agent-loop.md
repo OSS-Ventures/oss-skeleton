@@ -88,7 +88,10 @@ placeholder: the file is seeded into every synced project, and checking the
 unfilled template would turn a fresh sync's harness red. A project that does not
 use Maestro leaves the template as it is, since a seeded file is copied again
 by any sync it is absent from. Maestro refuses unknown keys, so no key of the
-skeleton's own can be added; the schema is oss-maestro's `internal/config`, which
+skeleton's own can be added; the check reads an unknown key of a known block as an
+advisory when it is more than two edits from the block's keys, and as a typo (a
+failure) when closer, so a far one passes the harness while Maestro's own loader
+stays the full check; the schema is oss-maestro's `internal/config`, which
 the template follows.
 
 The classification table in `.github/scripts/maestro-fixtures.test.sh` is the
