@@ -473,7 +473,7 @@ PART0='**Part 0** is the plan without bodies (items 1, 3 and 4 below), a **clust
 PARTK='**Part <k>**, a cluster, is given the run facts, part 0 and the slugs of its cluster, and returns only the `body:<slug>.md` blocks of exactly those slugs (item 2), with no manifest and no plan.'
 BATCH='A cluster is an output batch, never a delivery unit: each body keeps its own `Expected size`, an epic is one unit, and an epic'"'"'s lots span clusters only if part 0'"'"'s cluster table says so; two tickets are linked when one'"'"'s `### Blocked by` names the other or they share a seam.'
 INFO='An info string is `body:<slug>.md` with a slug of `[a-z0-9][a-z0-9-]*`, spec-audit'"'"'s own slug grammar, and nothing else; anything else, such as `body:../x`, `body:a/b.md`, an uppercase or a leading `-`, is refused.'
-S_PART0='**Spawn part 0 first**, then one fresh planner per cluster of its cluster table, each given the step-3 inputs (the human'"'"'s messages verbatim, the ledger, the research, and the run facts with the Spec checker field, the migration lines and the Demo data), part 0 inline and the slugs it writes.'
+S_PART0='**Spawn part 0 first**, then one fresh planner per cluster of its cluster table, each given the step-3 inputs (the human'"'"'s messages verbatim and the source documents whole, the ledger, the research, and the run facts with the Spec checker field, the migration lines and the Demo data), part 0 inline and the slugs it writes.'
 S_WC='A part'"'"'s size is the whole text main received for it, measured with `wc -c` on that text saved as it came; an oversize cluster is re-spawned as two clusters and part 0 is re-folded by a fresh planner to update its table, while an oversize part 0 stops the run: tell the human to split the feature into two sessions.'
 S_FOLD='**One fold rule, for steps 4 and 5:** a fold spawn is given part 0 and the objections or findings, never bodies; it re-folds part 0, then only the clusters whose bodies change are re-spawned, and a fold that adds or renames a slug re-spawns its cluster, since the audit reads a file per slug.'
 S_AUDIT='Main audits only part 0'"'"'s session manifest, once every body is written, never a part alone, and takes each issue'"'"'s title from its `# title` line.'
@@ -512,6 +512,112 @@ import re, sys
 infos = re.findall(r"^`{3,}(body:\S*)$", open(sys.argv[1], encoding="utf-8").read(), re.M)
 sys.exit(0 if infos and all(re.fullmatch(r"body:[a-z0-9][a-z0-9-]*\.md", i) for i in infos) else 1)
 PY3
+
+echo "specify: source documents are input, a cut one stops the run, every ask has an exit, a test whose assertion changes has an owner, an exists: seam is today's"
+pin() {  # <file> <text>: the text, whitespace folded and trimmed, is in the file
+    local p; p=$(tr -s ' \n' ' ' <<<"$2"); p=${p# }; p=${p% }
+    phrase "$1" "$p"
+}
+tpin() {  # <text>: the same, in the lot body template on stdin
+    local p; p=$(tr -s ' \n' ' ' <<<"$1"); p=${p# }; p=${p% }
+    grep -qF -- "$p" <(tr -s ' \n' ' ' <<<"$TEMPLATE")
+}
+read -r -d '' E1 <<'EOF'
+**Keep the human's own words, and the source documents they point to.** Every message in which they asked for something or decided something is input to steps 3 to 8, verbatim — a paraphrase is where a requirement gets lost — and so is every source document they point to (a page, a brief, a spec), whole (a step-5 fold gets the line the auditor quotes). **Read each one to its end, following any continuation or next page, before planning.** A source document looks cut when it shows an unread continuation, a last heading with nothing under it, or a reference to a part of itself it does not hold; a reference to another document is no sign, and an excerpt the human gave as one is whole as given. Fetch one that looks cut again; if it still does, stop and tell the human, who supplies the rest or says where it ends; pass their answer with the document. A source document that cannot be fetched at all stops the run the same way. **A cut source stops the run wherever it is found**, by you, the planner or an auditor: no fold, no presentation and no filing until it is whole or the human has delimited it, and its missing part never becomes an open decision or a `## Questions` entry. When it clears, the run goes back to step 3 with the whole document: a fresh part 0, then step 4 and step 5 once each on the new plan, which is not a second pass of the old one.
+EOF
+read -r -d '' E3A <<'EOF'
+**An existing test that ranges over what the plan adds has an owner too, and so has one whose assertion or fixture must change with a literal or a behaviour a lot changes.**
+EOF
+read -r -d '' E3B <<'EOF'
+or list it as an integrator path, and grep the same way for the literal or the symbol a lot changes, giving each test whose assertion or fixture must change with it to that lot or to an integrator path; `### Reads` grants no write. A test that only has to stay green, unedited, needs no owner.
+EOF
+read -r -d '' P2 <<'EOF'
+**A source document that looks cut stops the run.** The signs are an unread continuation, a last
+heading with nothing under it, or a reference to a part of itself it does not hold, unless the
+human gave it as an excerpt or said where it ends; a reference to another document is no sign. Name the document and the sign under item 4, and plan
+nothing from the missing part, a `## Questions` entry for it included. In a cluster part, write that
+line before the first body block: main stops on it and never re-spawns the cluster for it.
+EOF
+read -r -d '' P3 <<'EOF'
+So is an existing test whose assertion or fixture must change with a literal or a behaviour a lot
+changes: grep for the literal or the symbol and route it the same way; a hit that stays green
+unedited needs no owner.
+EOF
+read -r -d '' P4 <<'EOF'
+the symbol itself is never checked. An `exists:` line describes the default branch as it is today, never what the lot will make of it.
+EOF
+read -r -d '' A2 <<'EOF'
+- **Every ask, every decision and every source requirement lands somewhere.** Each thing the human
+  asked for or decided, and each requirement of a source document they point to, is carried by an
+  issue of this run (its brief or its seams, or, while it is open, a `## Questions` entry in every
+  issue it holds back) or leaves by one of three exits, each with its citation: a non-goal, citing
+  the human's words or the ledger row that settled it; the default branch, quoting the `file:line`
+  that already does what it asks; an open issue you were given, with the line that carries it.
+  List each with where it went. An orphan is a gap, and so is an exit without its citation; a
+  non-goal no decision of the human's settled is a gap that needs their decision.
+- **No source document looks cut.** The signs are an unread continuation, a last heading with
+  nothing under it, or a reference to a part of itself it does not hold, unless the human gave it
+  as an excerpt or said where it ends; a reference to another document is no sign. Report one first: the run stops on it until main fetches it whole or the human
+  supplies the rest or delimits it, and whatever the plan made of the missing part, a
+  `## Questions` entry for it included, is a gap.
+EOF
+read -r -d '' A3 <<'EOF'
+every node of a tenant), and those whose assertion or fixture must change with a literal or a behaviour a lot changes (grep for the literal or the symbol): one that no lot owns
+EOF
+read -r -d '' A4 <<'EOF'
+For an `exists:` seam, read the cited line and enough of the code around it to establish what it does today: a description of what a lot will make of the symbol, rather than what the code does today, is a gap.
+EOF
+read -r -d '' F3 <<'EOF'
+- **Each ask and decision**, and each requirement of a source document the human points to, is
+  listed with the issue and the line that carries it, or with the exit the plan's
+  `## Completeness check` records for it (a non-goal, the default branch, an open issue) and its
+  citation. You check that the exit and its citation are recorded, not that the citation holds:
+  the plan's auditor checked that. An open decision is carried only by a `## Questions` entry in
+  every issue it holds back. Anything neither carries is a gap.
+EOF
+AUDITOR=$AGENTS/oss-spec-auditor.md
+FILED=$AGENTS/oss-spec-filed-auditor.md
+check "step 1 keeps the source documents, reads each to its end, stops on a cut one and restarts at step 3 (E1)" pin "$SKILL" "$E1"
+check "step 3 owns a test whose assertion or fixture must change, opening (E3)" pin "$SKILL" "$E3A"
+check "step 3 routes it to the lot or an integrator path (E3)" pin "$SKILL" "$E3B"
+check "step 4 passes the source documents whole (E4)" pin "$SKILL" "passing part 0, the objections and the run facts, with the source documents whole:"
+check "step 5 gives the auditor each source document whole (E5)" pin "$SKILL" "1. the human's messages verbatim, and each source document they point to, whole;"
+check "step 5 gives the auditor the open issues already carrying part of the ask (E6)" pin "$SKILL" "their delivery units and the hot-file table, and the open issues step 1 found already carrying part of the ask, each with the line that carries it"
+check "step 5 records each exit with its citation (E7)" pin "$SKILL" "or left open, each ask, decision or source requirement no issue of this run carries, with its exit (a non-goal, the default branch, an open issue) and its citation,"
+check "step 6 shows each exit on its own line (E8)" pin "$SKILL" "the completeness check's result with each ask, decision or source requirement no issue of this run carries on its own line, with its exit and its citation,"
+check "step 8 gives the filed auditor the source documents, the check and the answers (E9)" pin "$SKILL" "Give it, inline: the human's messages verbatim and the source documents whole, the ledger, the plan's \`## Completeness check\`, the closed \`decision\` issues with their answers, and those bodies."
+check "the planner is given the source documents (P1)" pin "$PLANNER" "the human's own words and the source documents they point to, the decision ledger,"
+check "the planner stops on a cut source (P2)" pin "$PLANNER" "$P2"
+check "the planner owns a test whose assertion or fixture must change (P3)" pin "$PLANNER" "$P3"
+check "the planner's exists: line is the default branch as it is today (P4)" pin "$PLANNER" "$P4"
+check "the planner's worked example describes today, not the lot's work (P6)" pin "$PLANNER" '- exists: `parse` in `src/reader.py` — a function that takes no argument and returns nothing today'
+check "the template's tagged seam line says what it is on the default branch today (P5)" tpin '- exists: `<symbol>` in `<path/to/file.ext>` — <what it is on the default branch today>'
+check "the template's tagged seam line no longer says quoted from the epic" none "$(grep -F 'exists:' <<<"$TEMPLATE" | grep -F 'quoted from the epic')"
+check "(preservation) the template's untagged seam line keeps quoted from the epic" tpin '- <a seam this plan creates, quoted from the epic>'
+check "the auditor is given the source documents (A1)" pin "$AUDITOR" "the human's own messages verbatim and each source document they point to, whole, the decision ledger,"
+check "the auditor is given the open issues already carrying part of the ask (A1)" pin "$AUDITOR" "human or blocked, the open issues already carrying part of the ask, each with the line that carries it, and the run facts"
+check "the auditor asks for an exit with its citation and reports a cut source first (A2)" pin "$AUDITOR" "$A2"
+check "the auditor owns a test whose assertion or fixture must change (A3)" pin "$AUDITOR" "$A3"
+check "the auditor reads the line an exists: seam cites (A4)" pin "$AUDITOR" "$A4"
+check "the filed auditor reads the exits of the completeness check (F1)" pin "$FILED" "never the plan they came from, save the exits its \`## Completeness check\` records: what an issue builds is read from its body alone."
+check "the filed auditor is given the sources, the check and the answers (F2)" pin "$FILED" "with the human's own messages verbatim, each source document they point to, whole, the decision ledger, the plan's \`## Completeness check\` and the closed decision issues with their answers. You hold nothing else."
+check "the filed auditor lists each ask and requirement with its issue or exit (F3)" pin "$FILED" "$F3"
+check "SKILL.md no longer holds the old step-1 opening" absent "$SKILL" "**Keep the human's own words.**"
+check "SKILL.md no longer holds the old step-3 test opening" absent "$SKILL" "**An existing test that ranges over what the plan adds has an owner too.**"
+check "SKILL.md no longer holds the old step-4 input end" absent "$SKILL" "passing part 0, the objections and the run facts:"
+check "SKILL.md no longer holds the old step-5 item 1" absent "$SKILL" "1. the human's messages verbatim;"
+check "SKILL.md no longer holds the old step-8 input list" absent "$SKILL" "Give it, inline: the human's messages verbatim, the ledger,"
+check "the planner no longer holds the old inputs" absent "$PLANNER" "the human's own words, the decision ledger,"
+check "the planner no longer holds the old example" absent "$PLANNER" "the function to extend"
+check "the auditor no longer holds the old inputs" absent "$AUDITOR" "the human's own messages verbatim, the decision ledger,"
+check "the auditor no longer holds the old bullet" absent "$AUDITOR" "maps to a lot, a seam or a stated non-goal"
+check "the filed auditor no longer holds the old opening" absent "$FILED" "never the plan they came from. You are read-only"
+check "the filed auditor no longer holds the old inputs" absent "$FILED" "verbatim and the decision ledger. You hold nothing else."
+check "the filed auditor no longer holds the old bullet" absent "$FILED" "is listed with the issue and the line that carries it. Anything no issue carries is a gap."
+check "(preservation) the planner still says ranges over what the plan adds, once" eq "$(tr -s ' \n' ' ' < "$PLANNER" | grep -oF 'ranges over what the plan adds' | wc -l | tr -d ' ')" 1
+check "(preservation) the skill keeps needs no owner" phrase "$SKILL" "needs no owner"
+check "(preservation) the auditor keeps its route for a decision a lot would have to invent" phrase "$AUDITOR" '**A decision a lot would have to invent is a `## Questions` entry**, never a blocker.'
+check "(preservation) the Codex adapter plays step 1 as written" pin "$ADAPTER" "Its steps 0, 1, 2, 6, 7, 9 and 10 are yours exactly as written"
 
 echo
 echo "specify: $PASS passed, $FAIL failed"
