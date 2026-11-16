@@ -206,7 +206,9 @@ behaviour, not a setting to copy:
   publishes the same result again, with no machine and no seat, so it lifts
   only what changed outside the work — `write_paths` widened on the default
   branch, a repaired config, a deployed fix. To change the work, close the
-  pull request and label the issue again.
+  pull request and label the issue again. A refusal whose check named added
+  integrator files (`::maestro-refused::<path>`) can be lifted by dropping them
+  with `/maestro retry drop`.
 - **Integration runs targeted checks only** — build, types and lint on what
   it touched, and the named tests — because the final gate runs `make all`
   once on the integrated head.

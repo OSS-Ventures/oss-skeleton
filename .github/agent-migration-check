@@ -10,8 +10,13 @@ directories and their rules come from .github/agent-migrations, read from beside
 script, so they are the checked-out commit's, which the patch cannot reach; that file's
 comments are the grammar and the rules. Exits 0 when no directory is configured, or when
 the patch leaves the configured ones alone or only adds to them as allowed; 1 otherwise,
-a missing or malformed config included, with the reason on stderr and, when $GITHUB_OUTPUT
-is set, as one fixed `problem=` line there; 2 on a usage error.
+a missing or malformed config included. A refusal prints every problem it finds on
+stderr, each file-specific one followed by `::maestro-refused::<path>` at column 0
+(the path as git gives it, once; none for a numbering fault, a missing checksum
+line, a base file that lacks its final newline or a path Maestro would not accept as one), then `refused: <first problem>`
+and a `refused too:` line per other kind. When $GITHUB_OUTPUT is set it gets one
+fixed `problem=` line, the first problem's; a missing or malformed config, or a
+git failure, stops at once with no marker. 2 on a usage error.
 
 Why each rule:
 
@@ -42,8 +47,9 @@ Why each rule:
     with no migration names something nothing creates, and removing or
     rewriting one loosens whatever the list holds the schema to.
 
-Paths go to stderr, never into the problem: they are the implementer's text
-(or the config's), and the problem reaches the issue.
+Paths reach Maestro's refusal only as validated marker lines and as escaped
+prose on stderr, never into the problem: they are the implementer's text (or
+the config's), and the problem reaches the issue.
 """
 import hashlib
 import os
@@ -51,6 +57,7 @@ import re
 import subprocess
 import sys
 import unicodedata
+from collections import namedtuple
 
 CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-migrations")
 KEYS = ("width", "suffix", "checksums", "append")
@@ -64,6 +71,8 @@ IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 CHECKSUM_LINE = re.compile(r"^([0-9a-f]{64})  (\S+)$")
 REGULAR_FILE = "100644"
 SHOWN = 3000
+MAX_MARKER_PATH = 300
+MARKER_PATH_RE = re.compile(r"^[A-Za-z0-9._+/-]+$")
 
 P_CONFIG = (".github/agent-migrations is malformed or missing, so the migration directories "
             "were not checked and nothing is published")
@@ -121,6 +130,26 @@ def fold(path):
 def refuse(problem, detail):
     sys.stderr.write("%s\n" % detail[:SHOWN])
     raise Refusal(problem)
+
+
+Problem = namedtuple("Problem", "problem detail path")
+
+
+def shown(path):
+    """A path as prose: unchanged when printable, else its escaped repr, so
+    a path cannot carry a line break (and a forged marker) into stderr."""
+    return path if path.isprintable() else ascii(path)
+
+
+def nameable(path):
+    """Mirrors Maestro's validRefusedPath, internal/publish/refusedpaths.go: a
+    repo-relative path of at most MAX_MARKER_PATH bytes, of MARKER_PATH_RE
+    characters only, with no empty, `.` or `..` segment."""
+    if not path or len(path.encode("utf-8", "surrogateescape")) > MAX_MARKER_PATH:
+        return False
+    if not MARKER_PATH_RE.match(path):
+        return False
+    return not any(segment in ("", ".", "..") for segment in path.split("/"))
 
 
 # --- the config -------------------------------------------------------------
@@ -224,119 +253,136 @@ def base_mode(base, path):
 
 
 def appended_lines(base, path, p_append, p_lines):
-    """What the index adds after the base's content of path, which must end in
-    a newline: anything else is the file edited rather than appended to."""
+    """(what the index adds after the base's content of path, a Problem or None).
+    The base's content must end in a newline: anything else is the file edited
+    rather than appended to."""
     before = git("cat-file", "blob", "%s:%s" % (base, path))
     if before and not before.endswith(b"\n"):
-        refuse(P_BASE_NEWLINE, "%s has no final newline on the base" % path)
+        return "", Problem(P_BASE_NEWLINE, "%s has no final newline on the base" % shown(path), None)
     after = staged(path)
     if not after.startswith(before):
-        refuse(p_append, "%s is not the base's content with lines after it" % path)
+        return "", Problem(p_append, "%s is not the base's content with lines after it" % shown(path), path)
     appended = after[len(before):].decode("utf-8", "replace")
     if not appended.endswith("\n"):
-        refuse(p_lines, "the lines appended to %s do not end in a newline" % path)
-    return appended
+        return "", Problem(p_lines, "the lines appended to %s do not end in a newline" % shown(path), path)
+    return appended, None
 
 
 # --- one directory ----------------------------------------------------------
 
 def sort_touched(base, touched, spec):
-    """The added migration names and the appendable files changed; refuses
-    anything else."""
+    """(the added migration names, the appendable files changed, the problems);
+    a file with a problem is left out of the names, one problem per file."""
     root = spec["dir"]
     appendable = {root + spec[k] for k in ("checksums", "append") if k in spec}
     migration = re.compile(r"^(\d{%d})_%s%s$" % (spec["width"], SLUG, re.escape(spec["suffix"])))
-    added, appended_to = [], set()
+    added, appended_to, problems = [], set(), []
     for status, path in touched:
         if path in appendable and status == "M":
-            if mode(path) != base_mode(base, path):
-                refuse(P_MODE, "%s changes mode" % path)
             appended_to.add(path)
+            if mode(path) != base_mode(base, path):
+                problems.append(Problem(P_MODE, "%s changes mode" % shown(path), path))
             continue
         if status != "A":
-            refuse(P_CHANGED, "not an addition (%s): %s" % (status, path))
+            problems.append(Problem(P_CHANGED, "not an addition (%s): %s" % (status, shown(path)), path))
+            continue
         name = path[len(root):]
         if "/" in name or not migration.match(name):
-            refuse(P_NAME, "not a migration: %s" % path)
-        if mode(path) != REGULAR_FILE:
-            refuse(P_NAME, "not a regular file: %s" % path)
-        added.append(name)
-    return sorted(added), appended_to
+            problems.append(Problem(P_NAME, "not a migration: %s" % shown(path), path))
+        elif mode(path) != REGULAR_FILE:
+            problems.append(Problem(P_NAME, "not a regular file: %s" % shown(path), path))
+        else:
+            added.append(name)
+    return sorted(added), appended_to, problems
 
 
 def check_numbers(base, main, spec, added):
     width = spec["width"]
     numbers = sorted(int(n[:width]) for n in added)
     on_base, on_main = highest(base, spec), highest(main, spec)
+    problems = []
     if numbers[0] <= on_base:
-        refuse(P_BASE, "adds %0*d, the base already reaches %0*d" % (width, numbers[0], width, on_base))
-    if numbers[0] <= on_main:
-        refuse(P_MAIN, "adds %0*d, main now reaches %0*d" % (width, numbers[0], width, on_main))
-    if numbers[0] != max(on_base, on_main) + 1:
-        refuse(P_NEXT, "adds %0*d, the next number is %0*d"
-               % (width, numbers[0], width, max(on_base, on_main) + 1))
+        problems.append(Problem(P_BASE, "adds %0*d, the base already reaches %0*d"
+                                % (width, numbers[0], width, on_base), None))
+    elif numbers[0] <= on_main:
+        problems.append(Problem(P_MAIN, "adds %0*d, main now reaches %0*d"
+                                % (width, numbers[0], width, on_main), None))
+    elif numbers[0] != max(on_base, on_main) + 1:
+        problems.append(Problem(P_NEXT, "adds %0*d, the next number is %0*d"
+                                % (width, numbers[0], width, max(on_base, on_main) + 1), None))
     if numbers != list(range(numbers[0], numbers[0] + len(numbers))):
-        refuse(P_SEQUENCE, "adds %s" % ", ".join("%0*d" % (width, n) for n in numbers))
+        problems.append(Problem(P_SEQUENCE, "adds %s" % ", ".join("%0*d" % (width, n) for n in numbers), None))
+    return problems
 
 
 def check_checksums(base, spec, added, appended_to):
     path = spec["dir"] + spec["checksums"]
     if path not in appended_to:
         if added:
-            refuse(P_LINES, "%s is unchanged beside %s" % (path, ", ".join(added)))
-        return
-    appended = appended_lines(base, path, P_APPEND, P_LINES)
+            return [Problem(P_LINES, "%s is unchanged beside %s" % (shown(path), ", ".join(added)), None)]
+        return []
+    appended, fault = appended_lines(base, path, P_APPEND, P_LINES)
+    if fault:
+        return [fault]
     lines = appended[:-1].split("\n")
     if len(lines) != len(added):
-        refuse(P_LINES, "%d line(s) appended for %d migration(s)" % (len(lines), len(added)))
+        return [Problem(P_LINES, "%d line(s) appended for %d migration(s)" % (len(lines), len(added)), path)]
     for line, name in zip(lines, added):
         match = CHECKSUM_LINE.match(line)
         if not match or match.group(2) != name:
-            refuse(P_LINES, "appended %r where the line for %s belongs" % (line[:120], name))
+            return [Problem(P_LINES, "appended %r where the line for %s belongs" % (line[:120], name), path)]
         digest = hashlib.sha256(staged(spec["dir"] + name)).hexdigest()
         if match.group(1) != digest:
-            refuse(P_LINES, "%s records %s, the file hashes to %s" % (name, match.group(1), digest))
+            return [Problem(P_LINES, "%s records %s, the file hashes to %s" % (name, match.group(1), digest), path)]
+    return []
 
 
 def check_list(base, spec, added):
     path = spec["dir"] + spec["append"]
     if not added:
-        refuse(P_LIST_ALONE, "%s changes beside no added migration" % path)
-    appended = appended_lines(base, path, P_LIST_APPEND, P_LIST_LINES)
+        return [Problem(P_LIST_ALONE, "%s changes beside no added migration" % shown(path), path)]
+    appended, fault = appended_lines(base, path, P_LIST_APPEND, P_LIST_LINES)
+    if fault:
+        return [fault]
     before = git("cat-file", "blob", "%s:%s" % (base, path)).decode("utf-8", "replace")
     listed = {line.strip() for line in before.split("\n")}
     for line in appended[:-1].split("\n"):
         if not IDENTIFIER.match(line) or line in listed:
-            refuse(P_LIST_LINES, "appended %r to %s" % (line[:120], path))
+            return [Problem(P_LIST_LINES, "appended %r to %s" % (line[:120], shown(path)), path)]
         listed = listed | {line}
+    return []
 
 
 def check_directory(base, main, spec, all_changes):
+    """(the line to print when the directory is clean or None, the problems)."""
     touched = [(s, p) for s, p in all_changes if p.startswith(spec["dir"])]
     if not touched:
-        print("migrations: the patch adds none to %s" % spec["dir"])
-        return
-    added, appended_to = sort_touched(base, touched, spec)
+        return "migrations: the patch adds none to %s" % spec["dir"], []
+    added, appended_to, problems = sort_touched(base, touched, spec)
     if added:
-        check_numbers(base, main, spec, added)
+        problems = problems + check_numbers(base, main, spec, added)
     if "append" in spec and spec["dir"] + spec["append"] in appended_to:
-        check_list(base, spec, added)
+        problems = problems + check_list(base, spec, added)
     if "checksums" in spec:
-        check_checksums(base, spec, added, appended_to)
-    if added:
-        print("migrations: ok — adds %s to %s, numbered next on the base and main as fetched"
-              % (", ".join(added), spec["dir"]))
+        problems = problems + check_checksums(base, spec, added, appended_to)
+    if problems or not added:
+        return None, problems
+    return ("migrations: ok — adds %s to %s, numbered next on the base and main as fetched"
+            % (", ".join(added), spec["dir"])), []
 
 
 def check_spellings(specs, all_changes):
-    """Refuses a path another spelling of a configured directory: its bytes
+    """Problems for a path another spelling of a configured directory: its bytes
     escape the prefix match every other rule runs on, while a case-insensitive
     clone writes it into the directory itself."""
     folded = [(spec["dir"], fold(spec["dir"])) for spec in specs]
+    problems = []
     for _, path in all_changes:
         for directory, folded_dir in folded:
             if fold(path).startswith(folded_dir) and not path.startswith(directory):
-                refuse(P_FOLD, "%s spells %s another way" % (path, directory))
+                problems.append(Problem(P_FOLD, "%s spells %s another way" % (shown(path), directory), path))
+                break
+    return problems
 
 
 def real_index():
@@ -351,14 +397,47 @@ def real_index():
 
 
 def check(base, main, specs):
+    """Every problem of the patch, in the order a single refusal would have
+    named them; a clean directory's line is printed only while none was found."""
     # Both refs resolved before anything else, so a fetch that left no main
     # refuses here rather than only on the patch that happens to add a number.
     for ref in (base, main):
         git("rev-parse", "--quiet", "--verify", ref + "^{commit}")
     all_changes = changes(base)
-    check_spellings(specs, all_changes)
+    problems = check_spellings(specs, all_changes)
     for spec in specs:
-        check_directory(base, main, spec, all_changes)
+        line, found = check_directory(base, main, spec, all_changes)
+        if line and not problems and not found:
+            print(line)
+        problems = problems + found
+    return problems
+
+
+def report(problems):
+    """Every detail, each file-specific one followed by its marker line (once
+    per path): Maestro offers to drop a file only when a check names it."""
+    named = set()
+    for found in problems:
+        detail = found.detail
+        if found.path and not nameable(found.path):
+            detail += " (this path cannot be named in a marker)"
+        sys.stderr.write("%s\n" % detail[:SHOWN])
+        if found.path and nameable(found.path) and found.path not in named:
+            named.add(found.path)
+            sys.stderr.write("::maestro-refused::%s\n" % found.path)
+
+
+def refused(first, others):
+    """Exit 1 once: the first problem is the one `problem=` line, the rest are
+    announced on stderr by their fixed text."""
+    output = os.environ.get("GITHUB_OUTPUT")
+    if output:
+        with open(output, "a", encoding="utf-8") as fh:
+            fh.write("problem=%s\n" % first)
+    sys.stderr.write("refused: %s\n" % first)
+    for other in others:
+        sys.stderr.write("refused too: %s\n" % other)
+    return 1
 
 
 def main(argv):
@@ -377,15 +456,15 @@ def main(argv):
             refuse(P_GIT, "GIT_INDEX_FILE names no throwaway index")
         if os.path.realpath(index) == real_index():
             refuse(P_REAL_INDEX, "GIT_INDEX_FILE is %s" % index)
-        check(argv[1], argv[2], specs)
+        problems = check(argv[1], argv[2], specs)
     except Refusal as refusal:
-        output = os.environ.get("GITHUB_OUTPUT")
-        if output:
-            with open(output, "a", encoding="utf-8") as fh:
-                fh.write("problem=%s\n" % refusal)
-        sys.stderr.write("refused: %s\n" % refusal)
-        return 1
-    return 0
+        return refused(str(refusal), [])
+    if not problems:
+        return 0
+    report(problems)
+    texts = [found.problem for found in problems]
+    others = [t for i, t in enumerate(texts) if t != texts[0] and t not in texts[:i]]
+    return refused(texts[0], others)
 
 
 if __name__ == "__main__":
