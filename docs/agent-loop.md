@@ -88,7 +88,10 @@ placeholder: the file is seeded into every synced project, and checking the
 unfilled template would turn a fresh sync's harness red. A project that does not
 use Maestro leaves the template as it is, since a seeded file is copied again
 by any sync it is absent from. Maestro refuses unknown keys, so no key of the
-skeleton's own can be added; the schema is oss-maestro's `internal/config`, which
+skeleton's own can be added; the check reads an unknown key of a known block as an
+advisory when it is more than two edits from the block's keys, and as a typo (a
+failure) when closer, so a far one passes the harness while Maestro's own loader
+stays the full check; the schema is oss-maestro's `internal/config`, which
 the template follows.
 
 The classification table in `.github/scripts/maestro-fixtures.test.sh` is the
@@ -98,7 +101,7 @@ map between every code Maestro declares in the vendored `codes.json` and
 that suite until the code is classified, and the suite also fails a fixture
 code `codes.json` does not declare, a code it marks `admission_only` that a
 fixture shows, a declared code that is not `admission_only` and that no fixture shows, and a `codes.json` that is not
-a list of `{code, admission_only}` entries, each with a `summary` (one line, at most 160 bytes, no trailing period, a known kind then `: ` and text), with distinct codes. A `maestro-only` code's meaning is that `summary` in `codes.json`: its row states the classification, plus a reason where `spec-check` cannot see it, which a filed-text code always carries. The `stricter` rows are skeleton
+a list of `{code, admission_only}` entries, each with a `summary` (one line, at most 160 bytes, no trailing period, a known kind then `: ` and text), with distinct codes, and a verdict whose `maestro` stamp, when it carries one, is empty, not a string, or not a prefix of `SOURCE`'s commit (a verdict without a stamp passes). A `maestro-only` code's meaning is that `summary` in `codes.json`: its row states the classification, plus a reason where `spec-check` cannot see it, which a filed-text code always carries. The `stricter` rows are skeleton
 policy, not drift: `owns_integrator_path`, `owns_only_integrator_paths` and
 `owns_moved_to_integrator`, where `owns-registry` and `owns-integrator-dir` refuse any integrator path;
 `reads_inferred_dependency`, where `reads-needs-blocked-by` refuses a Reads of what another lot creates

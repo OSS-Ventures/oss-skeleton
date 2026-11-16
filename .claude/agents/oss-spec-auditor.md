@@ -90,8 +90,8 @@ marked as such.
   that no lot owns and no integrator path lists is a gap, since the lot that turns it red will
   edit a file it does not own.
 - **Every edge is real and every wave as wide as it can be.** For each `Blocked by`, name what
-  the later lot reads that the earlier creates: a file in the dependant's Reads that the blocker
-  Creates. An edge with no such answer is cuttable: say which seam (a fixture, a
+  the later lot reads that the earlier brings: a file in the dependant's Reads that the blocker
+  Creates, or a `needs:` symbol in a file the dependant reads and the blocker owns. An edge with no such answer is cuttable: say which seam (a fixture, a
   stubbed signature) would cut it, and whether a later lot could then move earlier. An edge that
   only orders two writers of one file is a gap: inside an epic they are combined, given to one
   lot, or promoted to separate delivery units.
@@ -99,8 +99,9 @@ marked as such.
   its fields; nothing one lot needs from another is left for the lot to invent.
 - **Every seam is located.** Cite the `file:line` where the symbol is defined today, or write
   `NOT FOUND`. A `NOT FOUND` seam must be one a lot of this plan creates, that lot owns and creates
-  the file, and every lot using it is blocked by it; an `exists:` seam answered `NOT FOUND` is
-  always a gap.
+  the file, and every lot using it is blocked by it; a `needs:` symbol answered `NOT FOUND` is
+  accepted when the blocker owns the file and the dependant is blocked by it, since it is absent by design;
+  an `exists:` seam answered `NOT FOUND` is always a gap.
 - **Creates and Reads.** Every file a lot creates is under its Owns; a Reads entry another lot
   creates is under Blocked by; a Reads entry that exists nowhere and that no lot creates is a gap.
 - **Entry points** are `path:<symbol or section>`, each existing or created by the lot. A lot with

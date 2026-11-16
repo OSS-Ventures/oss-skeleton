@@ -65,7 +65,9 @@ Each step depends on the one before it. Do them in this order.
   (`maestro-config-check`): the file against the shape of the vendored schema,
   `.skeleton/maestro/schema.json`, plus the consistency rules the schema cannot
   say. The schema's own description lists the rules it leaves out, so this
-  command stays the full check: it is the one that runs Maestro's loader.
+  command stays the full check: it is the one that runs Maestro's loader. An unknown key of a known block
+  is an advisory when it is more than two edits from every key there, and a typo
+  that fails when it is closer; a far one passes the harness, and the loader decides.
   `how_to_test_path`, when set, is checked as a literal relative file, and
   `make doctor` says with a `·` line when that file, or the default
   `.github/agent-how-to-test`, is absent from the tree.
