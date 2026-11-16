@@ -67,7 +67,7 @@ issue it files in one run.
   by the Blocked-by entry. A `needs:` target must be a whole token, and a
   line opening with `exists:` or `needs:` that holds a second claim of either word is `seam-multiple`, as is any line with two `exists:` words; a `needs:` word on a line that does not open with a tag is not counted. A human decision or a business question goes in the issue's
   `## Questions` section, which holds it back from `maestro:go` until it is
-  answered, and is never an edge. A shared file is not an edge either: two
+  answered, and is never an edge. An epic carries no `### Blocked by` of its own, its lots do: the session audit reads an epic's entry only through its lots' Reads, never through their `needs:` seams, and refuses it as `blocked-by-not-seam` otherwise. A shared file is not an edge either: two
   units that own it meet in the resync (`docs/maestro.md` § No file holds), and
   inside an epic overlapping writers are combined, given to one lot, or promoted
   to separate delivery units.
