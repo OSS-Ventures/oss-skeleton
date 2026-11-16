@@ -154,7 +154,7 @@ Run `make spec-check issue=<n> ref=<default-branch-head>` on each epic and each 
 | `seam-directory` | mechanical | Name the file the seam means |
 | `seam-not-listed` | mechanical | Add the seam's file to Reads |
 | `seam-malformed` | mechanical | Rewrite to the plain form of its tag (`exists:` or `needs:`, the `needs:` target a whole `#<n>` or `LOT-<slug>` token); for a `needs:` line fix the line first, a `blocked-by-not-seam` reported beside it goes away with it |
-| `seam-multiple` | mechanical | Give each claim its own line |
+| `seam-multiple` | mechanical | Give each claim its own line; a `needs:` word on a line that does not open with a tag is not counted, and under `--session` a `blocked-by-not-seam` reported beside a multi-claim needs line goes away with it |
 | `tasks-unreadable` | mechanical | Reformat the item as a task line, only if no listed issue changes |
 | `task-not-task` | mechanical | Drop the reference from the item, or reword it |
 | `recap-missing` | mechanical | Write the recap of the body's profile from the plan, the English detail unchanged |

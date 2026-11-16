@@ -69,7 +69,7 @@ CODES = {
     "needs-without-blocked-by": ("semantic", "a `needs:` seam names an issue that is not under `### Blocked by`"),
     "needs-from-unknown": ("semantic", "a `needs:` seam names an issue of the session that does not own the seam path"),
     "seam-malformed": ("mechanical", "a seam opens with the `exists` or `needs` tag but is not the plain form"),
-    "seam-multiple": ("mechanical", "a seam line holds more than one `exists:` or `needs:` claim"),
+    "seam-multiple": ("mechanical", "a seam line opening with a tag holds a second claim, or any seam line holds two `exists:` words"),
     "owns-overlap": ("semantic", "two lots own a common file"),
     "reads-needs-blocked-by": ("semantic", "a lot reads what another lot creates without being Blocked by it"),
     "migration-dir-foreign-file": ("semantic", "a lot owns a file in a migration directory that is not a migration"),
