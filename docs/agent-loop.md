@@ -443,8 +443,7 @@ repository.
 
 The three parity gaps the lane had over Maestro — a single issue without
 `## Tests to land`, an optional `gate.ready` command, and an epic body carrying
-`## Reproduction` — are closed on OSS-Ventures/oss-maestro `main`
-(`d16ce6583650`, read on 2026-10-15; its decisions.md entry of 2026-10-14).
+`## Reproduction` — are closed in Maestro.
 Maestro has since made `## Tests to land` optional for every issue (the
 vendored contract at `6f0b59d`); the skeleton's own rule is in § A
 `maestro:go` issue is a lot brief, plus its tests.

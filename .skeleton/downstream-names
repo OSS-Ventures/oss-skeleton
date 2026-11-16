@@ -1,0 +1,5 @@
+# Names no skeleton file may carry (word match, case-insensitive): downstream projects.
+# One per line; blank and # lines are skipped. docs-check § 9 reads it.
+vela
+discover.y
+testbed

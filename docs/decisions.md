@@ -1350,7 +1350,7 @@ single issue's pull request closed nothing either, unless the model's own body
 happened to say so — and a model's `Closes #99` was posted live, closing an
 issue nobody had decided to close.
 
-Reversed by human decision on 2026-10-01, adopting the testbed's rule. The lane now
+Reversed by human decision on 2026-10-01, adopting a downstream project's rule. The lane now
 writes every closing line itself, from numbers (`docs/agent-loop.md` § Closing
 the issue): `Closes #<n>` on a single issue's pull request; `Closes #n` for a
 lot whose owned paths the patch touches; `Closes #<epic>` only when nothing the
@@ -1378,27 +1378,27 @@ space, closes the demonstrated forms and keeps the prose.
 ## The lane dispatches its own gate instead of waiting for the approval click
 
 A pull request opened with `GITHUB_TOKEN` gets its `pull_request` runs in an
-approval-required state. Measured on a testbed pull request: the run sat at
+approval-required state. Measured on a downstream project's pull request: the run sat at
 `action_required`, and the pull request showed no check at all until somebody
 clicked "Approve workflows to run". Here, `gate.yml` had never run on a bot
 pull request without that click — so the sentence `AGENTS.md` carried, that
 `gate.yml` on the pull request is the run of record, described a run that did
 not start on its own.
 
-Decided by a human on 2026-10-01, adopting the testbed's design: a `checks` job holding
+Decided by a human on 2026-10-01, adopting that project's design: a `checks` job holding
 only `actions: write` dispatches `gate.yml` on the branch `publish` pushed — a
 `workflow_dispatch` from `GITHUB_TOKEN` always creates a run. Three
-measurements in the testbed shaped it (`docs/agent-loop.md` has the detail):
+measurements in that project shaped it (`docs/agent-loop.md` has the detail):
 
 - **A bare `if:` never ran it.** The implicit `success()` reads every upstream
-  job, and two implementers are skipped on every run (seen on a testbed run).
+  job, and two implementers are skipped on every run (seen on that project's run).
   The condition carries `!cancelled()`.
 - **A dispatched suite never enters the pull request's status-check rollup**
-  (seen on a testbed pull request). So the dispatched run posts its verdict as a commit status,
+  (seen on that project's pull request). So the dispatched run posts its verdict as a commit status,
   `gate (dispatched)`, from two jobs holding only `statuses: write`. That a
   status shows there is GitHub's documented behaviour, not yet observed.
 - **The gate runs after `publish`**, so a failure is visible, not prevented:
-  a testbed lane pull request opened with its lint job red.
+  that project's lane pull request opened with its lint job red.
 
 **What it costs, stated:** model-written code now runs in CI with no human
 having looked at it. What bounds it: no `gate.yml` job references a secret,
@@ -1501,25 +1501,25 @@ seeded files that an owned pattern also matched — were raised by both
 reviewers independently and fixed after the cap, so **no reviewer has read
 those last fixes**; the pull request carries that as a limitation.
 
-## Porting the testbed's harness: parity, with the skeleton ahead where it already was
+## Porting a downstream project's harness: parity, with the skeleton ahead where it already was
 
-Issue #44 brought the skeleton level with the downstream testbed's harness,
+Issue #44 brought the skeleton level with a downstream project's harness,
 in two passes: every process and guard improvement
-the testbed had proved since the last port, generically — no Go, Postgres, tenants or
-product paths. It went in lots: hardening (the blocker's abbreviations,
+that project had proved since the last port, generically — nothing specific to that
+project's stack or product. It went in lots: hardening (the blocker's abbreviations,
 allowlist-reach's exact rules, the apostrophe in docs-check, the hooks'
 executable bit), the secret-dump guard, the lane, the append-only migration
 directories, the lot worktree tool, and the repository checks. The two late
-testbed commits joined the lane lot: Sonnet builds and Opus reviews and
+commits of that project joined the lane lot: Sonnet builds and Opus reviews and
 integrates, and the GitHub App token.
 
 **Where the skeleton was already ahead, it stayed ahead**: each lot ported a
-delta into the skeleton's file, never the testbed's file over it — the OpenRouter
+delta into the skeleton's file, never that project's file over it — the OpenRouter
 review, the write boundary and its fold, gate readiness, the token pick, the
 blocker's `git -c` handling, `gate.yml` without a concurrency group, and no
 database in the implementers.
 
-**Not ported: the testbed's auto-format hook.** A formatter hook was removed
+**Not ported: that project's auto-format hook.** A formatter hook was removed
 for resolving the formatter from `PATH` (`docs/guards.md` § Why the hooks are
 few and tokenised), and the rule that a hook
 earns its place by blocking or deciding something has not changed.
@@ -1527,7 +1527,7 @@ earns its place by blocking or deciding something has not changed.
 Codex challenged the plan. Rejected, with why:
 
 - **"Defer the lot tool and the migration check."** The goal was parity with
-  the testbed; both shipped with their contract fixed in the lot brief, and the
+  that project; both shipped with their contract fixed in the lot brief, and the
   migration check is inert until a directory is listed.
 - **"The secret guard will be inert in synced projects, since
   `.claude/settings.json` is seeded."** True, and kept: the guard ships, and
@@ -1537,7 +1537,7 @@ Codex challenged the plan. Rejected, with why:
 Taken: one lane lot instead of three; the resync starting a `gate.yml` that
 exists in the project, which the App token later replaced with a push that
 fires the pull request's own run; and the hooks' wiring check kept in
-`make doctor` rather than moved into the harness (the entry on the testbed's history,
+`make doctor` rather than moved into the harness (the entry on that project's history,
 below, says why).
 
 ## The lane's guards come from the commit the patch is built on
@@ -1567,7 +1567,7 @@ beside a status nobody had yet seen render there; and a push by `GITHUB_TOKEN`
 starts no workflow at all, so a branch kept current by the lane could never
 start its own checks.
 
-Ported from the testbed: `publish` and the new resync push, and `publish`
+Ported from a downstream project: `publish` and the new resync push, and `publish`
 opens the pull request, with a GitHub App installation token. A pull request an
 App opens gets `gate.yml`'s ordinary `pull_request` run, and an App's push fires
 `synchronize`. The `checks` job, the two status jobs and `gate.yml`'s
@@ -1584,11 +1584,11 @@ alone, and only those two jobs name it: as a repository secret, any
 same-repository branch's workflow could read a key that mints tokens on every
 repository the App is installed on. The App token carries no `workflows`
 permission in `publish`, which is why `publish` builds on the current default
-branch: a testbed run built and reviewed a whole epic on the event's
+branch: that project's run built and reviewed a whole epic on the event's
 commit and lost it at the push, the default branch having changed a workflow
 file meanwhile.
 
-**Added over the testbed: the check before any model.** A missing variable or
+**Added over that project: the check before any model.** A missing variable or
 environment would otherwise fail at the mint, after the model had been paid
 for. So `route`'s readiness refuses first when `AGENT_APP_CLIENT_ID` is empty,
 or the environment is missing, or its policy admits anything but the default
@@ -1632,10 +1632,10 @@ script sits at the 800-line cap of `AGENTS.md` § Conventions (`wc -l
 .claude/hooks/block-secret-dump.py`), and a fourth narrowing would have bought a
 fourth regression.
 
-## Two lessons from the testbed's history, ported generically
+## Two lessons from a downstream project's history, ported generically
 
 **"Hook bypass: an exact match let the abbreviation straight through"**, in
-the testbed's words. git accepts any unambiguous abbreviation of a long option, so
+that project's words. git accepts any unambiguous abbreviation of a long option, so
 `git commit --no-veri` skips the hooks exactly as `--no-verify` does —
 re-measured here on git 2.50.1, with a pre-commit that exits 1 — and the
 blocker's exact comparison passed it. It now matches every abbreviation from
@@ -1643,7 +1643,7 @@ blocker's exact comparison passed it. It now matches every abbreviation from
 commit message reading `--no-verify` is not taken for the option.
 
 **"The hooks can still be unwired by a checkout that predates the move"**, in
-the testbed's words: a clone whose `core.hooksPath` does not point at `.githooks/` runs
+that project's words: a clone whose `core.hooksPath` does not point at `.githooks/` runs
 no hook, and nothing says so. Two different failures sit there. A hook file
 that lost its executable bit is skipped by Git in silence, and that is a fact
 about the tree, so the harness checks it. Whether `core.hooksPath` is set is a
@@ -1792,10 +1792,10 @@ review's first cycle found it.
 
 ## The lane reviews, referees and gates before it opens a pull request
 
-Ported from the testbed by this repo's issue #46 and PR #47. The lane used to open its pull
+Ported from a downstream project by this repo's issue #46 and PR #47. The lane used to open its pull
 request first and then post two review comments on it, each one model in one
 pass, neither gating anything; the gate ran only on the open pull request, so a
-red one was visible rather than prevented — a testbed lane pull request opened
+red one was visible rather than prevented — that project's lane pull request opened
 with its lint job failing. Now every finished run is reviewed by two model families,
 cross-challenged, refereed and fixed for up to `AGENT_REVIEW_MAX_CYCLES`
 cycles, and gated on the exact tree and parent `publish` will push; one push
@@ -1815,7 +1815,7 @@ standing for anything built in lots.
 **What was refused, so the arithmetic stays the one decided on**: fixing after
 the pull request opens, which makes every cycle a push and a CI run; both
 reviewers on every cycle rather than the review model alone after the first —
-the testbed's human call on cost; and a referee deciding for itself whether another
+that project's human call on cost; and a referee deciding for itself whether another
 cycle is owed. `.github/agent-review-cycle` decides that from the diff and a
 class map — the local re-review rule mechanised — because a fixer grading its
 own fix is the self-classification `AGENTS.md` § Review cycle refuses.
@@ -1824,15 +1824,15 @@ own fix is the self-classification `AGENTS.md` § Review cycle refuses.
 the final gate runs `gate.yml`'s commands, held equal to them by the
 structural suite, on a toolchain block the project fills in. The referees'
 and the final gate's toolchains are placeholders like the implementers', and
-`route` refuses before any spend while they are — added over the testbed, as the
+`route` refuses before any spend while they are — added over that project, as the
 GitHub App check was, so a missing toolchain fails no paid-for run. The
 OpenRouter request keeps this repo's timeout and sends no reasoning-effort
-parameter, which the testbed raised for its own default model.
+parameter, which that project raised for its own default model.
 
-**Fixed here, and ahead of the testbed.** `final-verify` vouched only the newest
+**Fixed here, and ahead of that project.** `final-verify` vouched only the newest
 refereed candidate and failed when the vouch refused it, and the decision then
 fell back to that same candidate by its referee's result alone, so a candidate
-nothing had vouched for could be published ungated; the testbed's port had the
+nothing had vouched for could be published ungated; that project's port had the
 same defect. It now walks the candidates newest first, gates the newest one
 vouched for, names the refused ones — which degrades the run — and falls back
 to the implementer's patch when none is. The OpenRouter script follows no
@@ -1865,13 +1865,13 @@ The class they share: a value read by two owners with two meanings — a status
 word, an exit code, a file's owner. Each side's suite passed, because each
 tested its own reading.
 
-## Porting the testbed's lane after its first live runs: a Linux harness, a timeout already wrong, and a closer that misread
+## Porting a downstream project's lane after its first live runs: a Linux harness, a timeout already wrong, and a closer that misread
 
-Ported from three testbed commits (issue #50), each a
-change the testbed made after review before publish first ran live there. Four
+Ported from three commits of a downstream project (issue #50), each a
+change that project made after review before publish first ran live there. Four
 decisions in it cost something to learn.
 
-**The guard suites run under Linux inside `make all`.** A testbed pull request passed
+**The guard suites run under Linux inside `make all`.** That project's pull request passed
 `make all` on macOS while the same tree's CI `harness` job failed on
 `ubuntu-latest`: `/usr/bin/jq: Argument list too long`. A suite handed `jq` a
 findings array larger than 128 KiB as one argument, and Linux caps a single
@@ -1879,11 +1879,11 @@ argv string at that size (`MAX_ARG_STRLEN`) where macOS caps only the argv as
 a whole. The fix there fed the array through stdin; the gap it exposed is that
 the gate authorising a commit ran the suites on a kernel CI does not, so the
 class could return in any later suite and pass locally again. So `make all`
-runs `harness-linux` where it ran `harness`, and the testbed proved it before adopting
+runs `harness-linux` where it ran `harness`, and that project proved it before adopting
 it: with the old argument put back, `make harness` passed and the Linux run
 failed, as CI had. Three choices here:
 
-- **Native on a Linux host**, which the testbed does not do: the kernel the check
+- **Native on a Linux host**, which that project does not do: the kernel the check
   exists for is already the host's, and every Linux caller here — `gate.yml`,
   the lane's final gate — is a CI runner where Docker would only add minutes.
 - **Docker anywhere else, and a refusal without it.** A silent fallback to the
@@ -1902,7 +1902,7 @@ before publish (#47) gave `final-verify`'s `make harness` steps 15 minutes; the
 `make harness` job of #47's own gate run took 20m22s on a GitHub runner (run
 37200912191), and #49's took 16m19s (run 37312428088). The first live run would
 have timed out its gate and opened its pull request as a **Gate failed** draft.
-The Codex challenge of this port's plan found it, not the testbed. That port
+The Codex challenge of this port's plan found it, not that project. That port
 gave the steps 30, and the jobs 195 and 105 minutes, so the verdict still
 recorded after a timed-out gate; later entries may have moved them since.
 
@@ -1929,7 +1929,7 @@ first fence marker, in any container: a human closer after a code block is
 missed, the same safe direction. That last fix landed after the three-cycle
 cap, checked by tests built from the reviewer's own inputs.
 
-**The review model builds what owes a reproduction.** On a testbed issue the
+**The review model builds what owes a reproduction.** On that project's issue the
 dev model edited the code before writing a failing test and never wrote the
 RED run, twice, and Collect refused both
 after the model had been paid for. Whether a RED run is owed is already one
@@ -1943,18 +1943,18 @@ no database, and a project does it in `LOT_HOOK_CREATE`.
 
 ## `.github/` joins the rows where full-review runs
 
-The testbed's human set it on 2026-10-05: every lane pull request that day touched
+A downstream project's human set it on 2026-10-05: every lane pull request that day touched
 `.github/` and was reviewed by one model alone, though `.github/` is where a
 missed defect breaks the lane itself. Here the threshold table already opens
 `full-review` on its `any` rows; `.github/` and the migration directories
 `.github/agent-migrations` lists join them, and the Opus tier row with them.
-The testbed narrowed its size rows to an offer in the same change; the skeleton keeps
+That project narrowed its size rows to an offer in the same change; the skeleton keeps
 its three doors (the human, the threshold, the agent's own judgement), which
-already run on every row — the narrowing answered a cost the testbed measured, not a
+already run on every row — the narrowing answered a cost that project measured, not a
 rule a template should impose.
 
 The same port raised the implementer's and the lot builders' turns from 80 to
-150 (a testbed run stopped at 81 of 80 with its patch complete but no
+150 (that project's run stopped at 81 of 80 with its patch complete but no
 RED run), and the epic sub-agent turns check from an upper bound to equality,
 so a builder left at the old cap fails the suite rather than passing it.
 
@@ -2048,7 +2048,7 @@ run took 25m39s on a GitHub runner, inside the 30 with little to spare.
 
 ## `make harness` runs every suite at once, and the checker remembers
 
-Ported from the testbed, where the CI `harness` job had become the slowest
+Ported from a downstream project, where the CI `harness` job had become the slowest
 gate by far and held every merge. The skeleton's own serial run was no better:
 `time make harness` on this machine took 30m06s before the change, the
 regression suite alone 1 273 s of it (`Ran … in` from its own output), on a
@@ -2110,7 +2110,7 @@ was read for writes outside its temporary directory. One regression test wrote
 a probe into the real `.github/` for a few seconds, which every concurrent scan
 of `.github/` — the structural suite's among them — would have read; the probe
 is now virtual, the test asserts it never reaches the disk, and its twin
-without the probe passes. The testbed's other case, a suite rewriting
+without the probe passes. That project's other case, a suite rewriting
 `.claude/settings.json` beside the script reading it, does not exist here:
 `allowlist-reach.test.sh` works on fixtures. So every entry stands alone, and
 an entry joining two commands with `&&` is the way to serialise a pair that
@@ -2135,7 +2135,7 @@ runs of the change — all on a host whose load average moved between 8 and 78
 over the afternoon, so the ratio is the finding and no figure is a
 benchmark. `make harness-linux` took 27m05s there, in Docker on the same host.
 
-**The review's patch-readers run at `high`, six at most.** A testbed run spawned
+**The review's patch-readers run at `high`, six at most.** A downstream project's run spawned
 18 readers at `xhigh` for one review and hit the subscription's session limit
 with no review written. A reader reads and reports; the reviewer, still at
 `xhigh`, judges. The review prompt now splits a long patch into at most six
@@ -2144,17 +2144,17 @@ both the effort and the cap.
 
 ## `publish` re-parents a gated candidate when the default branch moved a workflow
 
-Ported from the testbed. The lane's App token is minted without `workflows`,
+Ported from a downstream project. The lane's App token is minted without `workflows`,
 so GitHub refuses it any branch whose `.github/workflows/` differs from the
 default branch's. A workflow change merged while a run was in flight therefore
-lost a reviewed, gated candidate at the push: a testbed epic lost every lot
+lost a reviewed, gated candidate at the push: that project's epic lost every lot
 that way, and a later run an 86-file candidate, after a pull request that moved
 a workflow, its suites and a doc had merged past `final-verify`.
 
 `publish` now builds the commit on the default branch when the gated parent's
 `.github/workflows/` differs from it and the candidate applies there, and
 always opens that pull request as a draft whose body says no gate ran on the
-tree. Three shapes were rejected on the way, each by a review of the testbed's
+tree. Three shapes were rejected on the way, each by a review of that project's
 change:
 
 - **"The default branch moved only under `.github/`"** as the trigger. It
@@ -2176,14 +2176,14 @@ can be rebuilt by hand rather than rerun.
 
 ## A rate-limited review retries once, on another slot, from the tree it was handed
 
-Ported from the testbed. A review hit the subscription's session limit
+Ported from a downstream project. A review hit the subscription's session limit
 fourteen minutes in, and the pull request opened as a draft with no finding
 from it, although another account had room. The rotation had picked once per
 run and held that slot to the end (*No mid-run failover*, as
 `docs/agent-loop.md` then said), so a limit on the picked slot cost the review.
 
 The picker now names an alternate slot beside its pick, and a review job whose
-model step ended on the usage limit runs once more on it. What the testbed's
+model step ended on the usage limit runs once more on it. What that project's
 three review cycles of the change settled, each kept here:
 
 - **The signal is structured, never prose.** `rate_limited` is true only when
@@ -2204,7 +2204,7 @@ three review cycles of the change settled, each kept here:
   a stream like `1 {}` that the stamp refuses.
 
 The skeleton's slot lookup is one dynamic `secrets[format(…)]`, not the
-testbed's static chain, so its alternate is written in the same two spellings
+that project's static chain, so its alternate is written in the same two spellings
 as the pick — the secret-name suffix and the index — and the retry's
 condition reads the index, since slot 1's suffix is empty and could not say
 "none". The structural suite allows the alternate lookup on a review's
@@ -2214,7 +2214,7 @@ re-applying `agent:go` picks again.
 
 ## A migration number the default branch overtook is renumbered at publish
 
-Ported from the testbed, where a nine-lot epic built for nearly three hours
+Ported from a downstream project, where a nine-lot epic built for nearly three hours
 and published nothing: another pull request had put the next migration number
 on the default branch while the run built, the patch had numbered its own the
 same, and the migration check refused the whole epic for a number. A number is
@@ -2222,7 +2222,7 @@ the one part of a migration the run cannot know in advance and publish can
 decide mechanically, so `publish` now renumbers it, from the default branch's
 own `agent-migration-renumber`, and opens the pull request as a draft.
 
-The testbed's script hard-coded its one directory, a six-digit width, a
+That project's script hard-coded its one directory, a six-digit width, a
 `.up.sql` suffix and its two manifest files. Here it reads
 `.github/agent-migrations` through `agent-migration-check`'s own parser,
 loaded as a module from beside it, so the two can never disagree on what a
@@ -2254,12 +2254,12 @@ positives outweighing it, and the draft and its banner carry the rest.
 
 ## The referee delegates its reading, and gains no command
 
-Ported from the same testbed run, whose first referee ended at 151 turns of
+Ported from the same downstream project's run, whose first referee ended at 151 turns of
 150 with its candidate unassembled. A referee may now hand groups of findings
 to a read-only `finding-reader`, as a reviewer hands parts of a patch to a
 `patch-reader`, and still alone fixes, runs and writes the ledger.
 
-The testbed also granted its referees the three commands they had been refused
+That project also granted its referees the three commands they had been refused
 most, its own formatter and linter among them, as exact strings once a review
 found that `make check-docs --eval='$(info $(shell env))'` printed the
 environment. The port first carried the one the skeleton owns, `make
@@ -2275,19 +2275,19 @@ wants `make check-docs` there grants it, knowingly, as it grants a test.
 ## `run_cases` reads its script from a file, bounded per case
 
 The structural checker runs a step's own `run` once per case, every case in
-one bash process. On the testbed it built that script as one `bash -c`
+one bash process. On a downstream project it built that script as one `bash -c`
 argument, and the draft matrix grew past Linux's 128 KiB cap on one argv
 string: every case read as unrun on CI, while macOS, which caps only the argv
 as a whole, stayed green. The script is now written to a file, and the bound on
 the call grows with the number of cases, so a matrix that grows with the draft
 rule does not outgrow it. `make harness-linux` exists for exactly this class of
-failure (*Porting the testbed's lane after its first live runs: a Linux
+failure (*Porting a downstream project's lane after its first live runs: a Linux
 harness, a timeout already wrong, and a closer that misread*); a regression
 test now runs a script no argv string could carry on either kernel.
 
-## The final gate's commands at once on one runner: measured on a testbed, refused
+## The final gate's commands at once on one runner: measured on a downstream project, refused
 
-A testbed's `final-verify` ran its gate's commands one step after another and
+A downstream project's `final-verify` ran its gate's commands one step after another and
 took 23 to 96 minutes a run, so it was changed to run them at once inside the
 job, through `run-parallel`. A probe then ran both shapes on one commit, each
 on its own hosted runner — two vCPUs, a private repository's. One after
@@ -2305,11 +2305,11 @@ Nothing here measured what that costs.
 
 ## The final gate runs a runner per unit
 
-Ported from the same testbed, which fanned its final gate out over a runner
+Ported from the same downstream project, which fanned its final gate out over a runner
 per lane after the entry above: one job choosing, a matrix of legs each gating
 the same patch bytes on the same parent, a fallback matrix, and a verdict job
-keeping the old job's name and outputs so nothing downstream changed. The
-testbed grouped its gate's commands into four lanes by measured times, one
+keeping the old job's name and outputs so nothing downstream changed. That
+project grouped its gate's commands into four lanes by measured times, one
 per toolchain of its stack. The skeleton knows no stack, so its unit is what
 it does know: `gate.yml`'s `make harness`, and each target `make all` runs.
 `make gate-targets` prints the same `PARALLEL` that `make all` runs, and
@@ -2332,10 +2332,10 @@ model time. A project extending `all` beyond `PARALLEL` is outside the
 contract, stated rather than detected: reading `all` back out of `make -pn`
 was judged less reliable than the rule.
 
-Three things differ from the testbed, each for a reason it did not have:
+Three things differ from that project, each for a reason it did not have:
 
 - **The pin check is a job of its own**, on the parent, with nothing
-  model-written ever on its runner; the testbed ran it in a leg, after the
+  model-written ever on its runner; that project ran it in a leg, after the
   apply. One step of one job holds the token, and both verdicts read it.
 - **The conflict path has a select job too.** The skeleton's conflict verdict
   tells a resolution its stamp refused (`refused`, never chosen) from one
@@ -2348,12 +2348,12 @@ Three things differ from the testbed, each for a reason it did not have:
   render nowhere. The renderer refuses it with the reason, as it refuses a
   `final` profile, and the sync writes nothing until it is gone.
 
-The testbed's run expected its gate to fall from 34 minutes to 12–14, an
+That project's run expected its gate to fall from 34 minutes to 12–14, an
 estimate it had not measured when this was ported; the skeleton cannot run
 its own lane, so nothing here measured either the wall time or the extra
 runner minutes the repeated setup costs.
 
-A review on the testbed found its select's decision lines checked by
+A review on that project found its select's decision lines checked by
 membership, so a later `gated=false` — the gate skipped, read as `skipped`,
 the pull request ready and ungated — or a `chosen_sha=$implementer_sha`
 inserted before the output block passed. The structural suite here pins them
@@ -2524,7 +2524,7 @@ final gate — `harness-linux` runs `make harness` directly. Elsewhere it builds
 the image `.github/scripts/harness-linux.Dockerfile` describes, layer-cached,
 and runs the suites in it by the image ID the build printed, never by the tag
 every worktree of the clone shares. The measurement is in the entry above on porting
-the testbed's lane after its first live runs.
+a downstream project's lane after its first live runs.
 
 **Why every reader of `PARALLEL` refuses an empty or odd one.** `make all` hands
 `PARALLEL` to a recursive `$(MAKE)` as its goals, so where the `Makefile`
@@ -2612,7 +2612,7 @@ it.
 
 An automatic dual review on size alone (five production files, two hundred
 lines) cost more wall-clock than it found: those diffs are large, not risky, and
-the ordinary single-reviewer cycle already reads them. The testbed measured the
+the ordinary single-reviewer cycle already reads them. A downstream project measured the
 cost, and the human decided: the size rows of the threshold table in `AGENTS.md`
 § full-review now **offer** a full review in a sentence and run nothing; the rows
 for a new module or interface, the guarded directories and the paths a project

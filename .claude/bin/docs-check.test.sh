@@ -33,6 +33,14 @@ tree() {
 # A source-markup fixture (module markers in the block) needs the helper that
 # composes it: install a stand-in unless the fixture asks for none (.nostub).
 prep() {
+    # A source tree (module markers) also needs a git tree and a names file for
+    # check 9, unless the fixture asks for none (.nonames, .nogit).
+    if grep -q '<!-- module:' "$TMP/$1/AGENTS.md"; then
+        mkdir -p "$TMP/$1/.skeleton"
+        [ -e "$TMP/$1/.nonames" ] || [ -e "$TMP/$1/.skeleton/downstream-names" ] \
+            || printf 'acme-downstream\n' > "$TMP/$1/.skeleton/downstream-names"
+        [ -d "$TMP/$1/.git" ] || [ -e "$TMP/$1/.nogit" ] || ( cd "$TMP/$1" && git init -q ) >/dev/null 2>&1
+    fi
     [ ! -e "$TMP/$1/.nostub" ] && [ ! -e "$TMP/$1/.skeleton/agents-block" ] \
         && grep -q '<!-- module:' "$TMP/$1/AGENTS.md" || return 0
     mkdir -p "$TMP/$1/.skeleton"
@@ -175,6 +183,50 @@ mkdir -p "$TMP/skonlyproject/.skeleton" "$TMP/skonlyproject/docs/decisions"
 printf '# DB\n' > "$TMP/skonlyproject/docs/decisions/0001-db.md"
 printf 'skeleton-only docs/decisions/\n' > "$TMP/skonlyproject/.skeleton/manifest"
 check "a project backticking its own docs/decisions/ record passes" passes skonlyproject
+
+echo "docs-check the skeleton names no downstream project:"
+# dn <name> <README.md text> <names file text, or - for none> [<block>]: a git
+# tree, the skeleton's source unless <block> is given. Synthetic names only, so
+# this file stays clean under the check it tests.
+dn() {
+    tree "$1" "$SCRIPT" "${4:-$SOURCE_BLOCK}" "$2"
+    mkdir -p "$TMP/$1/.skeleton"
+    printf '{"version": 1, "modules": {"alpha": {"rules": [], "files": [], "active": []}}}\n' > "$TMP/$1/.skeleton/catalogue.json"
+    if [ "$3" = - ]; then touch "$TMP/$1/.nonames"; else printf '%s\n' "$3" > "$TMP/$1/.skeleton/downstream-names"; fi
+    ( cd "$TMP/$1" && git init -q && git add -A ) >/dev/null 2>&1
+}
+DNAMES=$'# downstream projects\n\nacme-downstream'
+dn dnhit $'one\nBuilt for Acme-Downstream.' "$DNAMES"
+check "a tracked file naming a listed project fails, with file:line" \
+    fails dnhit "README.md:2"
+dn dnclean 'Nothing here.' "$DNAMES"
+check "a clean tree with a blank and a # line in the list passes" passes dnclean
+dn dnvendored 'Nothing here.' "$DNAMES"
+mkdir -p "$TMP/dnvendored/.skeleton/maestro"
+printf 'acme-downstream\n' > "$TMP/dnvendored/.skeleton/maestro/schema.json"
+( cd "$TMP/dnvendored" && git add -A ) >/dev/null 2>&1
+check "the name under the vendored .skeleton/maestro/ passes" passes dnvendored
+dn dnempty 'Nothing here.' $'# only a comment\n\n'
+check "a list with no pattern fails closed" fails dnempty "holds no name"
+dn dnnolist 'Nothing here.' -
+check "a source tree with no list fails" fails dnnolist "is missing"
+dn dncomposed 'Built for acme-downstream.' "$DNAMES" "$HEADINGS"
+check "a composed tree (no module markers) naming it passes: the check does not run" passes dncomposed
+dn dnword 'The acme-downstreamer is another word.' "$DNAMES"
+check "a word that merely contains the name passes (-w)" passes dnword
+dn dncrash 'Built for acme-downstream.' "$DNAMES"
+rm -rf "$TMP/dncrash/.git"; touch "$TMP/dncrash/.nogit"
+check "a source tree with no .git fails closed, never passes" fails dncrash "the downstream-name check crashed"
+dn dndothit 'Built for acme.d.' $'acme.d'
+check "a dotted entry matches its own text under -w" fails dndothit "README.md:1"
+dn dndotmiss 'Built for acmeXd.' $'acme.d'
+check "a dot in a list entry is literal: acmeXd passes (-F)" passes dndotmiss
+dn dntrail 'Built for acme-downstream.' $'acme-downstream \r'
+check "a list entry with a trailing space and CR still matches" fails dntrail "README.md:1"
+dn dnlead 'Built for acme-downstream.' $'  acme-downstream'
+check "a list entry with leading spaces still matches" fails dnlead "README.md:1"
+dn dnindent 'Nothing here.' $'  # a comment\nacme-downstream'
+check "an indented comment line in the list is skipped and a clean tree passes" passes dnindent
 
 echo "docs-check AGENTS.md budgets:"
 # BLOCK_MAX 22000, OUTSIDE_MAX 8000, ROOT_MAX 32768 are the script's; every
