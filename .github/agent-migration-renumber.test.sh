@@ -156,7 +156,7 @@ lands() {  # <name> <main>
 staged() { GIT_INDEX_FILE="$TMP/$1.idx" git -C "$REPO" cat-file blob ":$2"; }
 listed() { GIT_INDEX_FILE="$TMP/$1.idx" git -C "$REPO" ls-files -- "$2/"; }
 
-echo "agent-migration-renumber — the downstream-project's shape"
+echo "agent-migration-renumber — an epic racing the default branch's next number"
 
 case_ one "$MAIN" 'migration 000003_mine.up.sql "CREATE TABLE d ();"; table d; add src/a.txt y'
 check "a migration numbered as the default branch's newest is renumbered" rc one 0

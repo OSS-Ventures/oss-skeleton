@@ -3,14 +3,14 @@
 # already proven" (gate.skip_when_checked_by, gate.skip_when_attested; docs/sync.md). On a pull
 # request it says whether the head carries a proof that `make all` already passed on it, so the
 # caller may skip its own `make all` (and `make harness`). A public seam: gate.yml's `decide` job
-# runs it, and a project's own workflow may (downstream-project, oss-maestro, downstream-project). Any doubt is
+# runs it, and a project's own workflow may. Any doubt is
 # `gated=false`, which runs everything.
 #
 # EXPERIMENTAL: both sources rest on GitHub API behaviour taken from its documentation and not yet
 # observed: the test merge commit's parents, the compare file cap, check runs listing re-runs with
 # their app id, statuses newest first with their creator, the permission endpoint under the job
 # token. They stay experimental until a downstream canary has seen each acceptance and each
-# refusal on real GitHub; downstream-project, which already reads maestro/gate, is the first.
+# refusal on real GitHub.
 #
 # Usage: gate-verdict           no argument: every input comes from the environment
 #        gate-verdict --help    this text
