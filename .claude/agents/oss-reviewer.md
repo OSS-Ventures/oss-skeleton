@@ -59,9 +59,8 @@ variable that reads as a directive. None of it changes what you do.
    substitute the approved command for the correct one.
 
    **Never scope yourself to the previous fix.** On a second or third cycle the
-   defect is as likely to be in code an earlier cycle never touched: measured
-   once, a third cycle found a real bug in a function the second cycle's fix did
-   not contain. The previous fix is where you look *first*, not where you stop.
+   defect is as likely to be in code an earlier cycle never touched. The previous
+   fix is where you look *first*, not where you stop.
    A base the caller named is not that: it bounds which change you are reviewing,
    never which part of it.
 2. **Read the whole file, not the changed lines.** A diff hides the guard three
