@@ -50,6 +50,10 @@ Each step depends on the one before it. Do them in this order.
     `integrator_paths`). The path lists are the one copy: `make harness` holds
     the filled file to what Maestro and the write boundary need
     (`docs/agent-loop.md` § `.maestro.yml` is the one source of the path lists).
+  - `prompt_profile`: the template ships `generic`, Maestro's step prompts with
+    one project-agnostic paragraph on how to test, lint and migrate. Leave the
+    key empty only for Maestro's default layout, a `front-end/` and a
+    `back-end/` directory (Go and npm). A synced project keeps its own file.
 - **Run `make doctor`.** Once `project` is filled in, it prints every
   problem the default run reports as a `✗` and fails on it (an empty
   `write_paths`, which Maestro refuses, and epics left off among them), and
