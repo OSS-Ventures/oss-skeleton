@@ -642,7 +642,7 @@ check "default mode on the unfilled template is unchanged: the skip line" \
 # run on inline schemas through the module imported by path.
 d=$(fixture schema-ok); fill "$d"
 out=$(run "$d"); rc=$?
-check "the seeded template with project filled validates against the schema" '[ $rc = 0 ] || { echo "$out"; false; }'
+check "the seeded template with project filled validates against the schema, with no advisory" '[ $rc = 0 ] && ! grep -q advisory <<<"$out" || { echo "$out"; false; }'
 
 d=$(fixture schema-unknown-top); fill "$d" 'c["surprise"] = 1'
 out=$(run "$d"); rc=$?
@@ -650,7 +650,40 @@ check "an unknown top-level key is refused, named by its path" '[ $rc = 1 ] && g
 
 d=$(fixture schema-unknown-nested); fill "$d" 'c["caps"]["surprise"] = 1'
 out=$(run "$d"); rc=$?
-check "an unknown nested key is refused with its dotted path" '[ $rc = 1 ] && grep -q "caps.surprise: is not a key Maestro knows" <<<"$out"'
+check "a far unknown key of a known block is an advisory, not a failure" \
+    '[ $rc = 0 ] && grep -q "advisory — caps.surprise: is not a key the vendored schema knows" <<<"$out" && grep -q ".maestro.yml ok" <<<"$out"'
+
+d=$(fixture schema-near-miss); fill "$d" 'c["caps"]["open_pr"] = 1'
+out=$(run "$d"); rc=$?
+check "a key one edit from a known key is read as a typo and refused, naming the key" \
+    '[ $rc = 1 ] && grep -q "caps.open_pr: is not a key Maestro knows" <<<"$out" && grep -q "open_prs" <<<"$out"'
+
+edge() { # name, python edit, rc, whether an advisory is expected
+    d=$(fixture "edge-$1"); fill "$d" "$2"
+    out=$(run "$d"); rc=$?
+    if [ "$3" = 1 ]; then
+        check "edit distance boundary: $1 is a typo" '[ $rc = 1 ] && ! grep -q advisory <<<"$out"'
+    else
+        check "edit distance boundary: $1 is an advisory" '[ $rc = 0 ] && grep -q advisory <<<"$out"'
+    fi
+}
+edge caps-2 'c["caps"]["open_prsxy"] = 1' 1
+edge caps-3 'c["caps"]["open_prsxyz"] = 1' 0
+edge gate-2 'c["gate"]["setupxx"] = 1' 1
+edge gate-3 'c["gate"]["setupxyz"] = 1' 0
+edge short-2 'c["gate"]["envxy"] = 1' 1
+edge short-3 'c["gate"]["envxyz"] = 1' 0
+edge deep-1 'c["steps"]["implement"]["max_turn"] = 1' 1
+
+d=$(fixture schema-far-top); fill "$d" 'c["newblock"] = {}'
+out=$(run "$d"); rc=$?
+check "a far unknown top-level key still fails, with no advisory" \
+    '[ $rc = 1 ] && grep -q "newblock: is not a key Maestro knows" <<<"$out" && ! grep -q advisory <<<"$out"'
+
+d=$(fixture schema-far-and-real); fill "$d" 'c["caps"]["surprise"] = 1; c["caps"]["concurrent_runs"] = 13'
+out=$(run "$d"); rc=$?
+check "an advisory is printed beside a real problem, which alone fails the run" \
+    '[ $rc = 1 ] && grep -q "advisory — caps.surprise" <<<"$out" && grep -q "caps.concurrent_runs: must be at most 12" <<<"$out"'
 
 d=$(fixture schema-missing-required); fill "$d" 'del c["gate"]["command"]'
 out=$(run "$d"); rc=$?
@@ -714,6 +747,15 @@ d=$(fixture schema-doctor); fill "$d" 'c["surprise"] = 1; c["caps"]["concurrent_
 out=$(doctor "$d"); rc=$?
 check "doctor shows the schema problems as cross lines, from the same list as the normal run" \
     '[ $rc = 1 ] && grep -q "^✗ .maestro.yml: surprise: is not a key Maestro knows" <<<"$out" && grep -q "^✗ .maestro.yml: caps.concurrent_runs: must be at most 12" <<<"$out"'
+
+d=$(fixture schema-doctor-adv); fill "$d" 'c["caps"]["surprise"] = 1'
+out=$(doctor "$d"); rc=$?
+check "doctor shows a far unknown key as a dot line and exits 0" \
+    '[ $rc = 0 ] && grep -q "^· .maestro.yml: caps.surprise:" <<<"$out"'
+d=$(fixture schema-doctor-near); fill "$d" 'c["caps"]["open_pr"] = 1'
+out=$(doctor "$d"); rc=$?
+check "doctor shows a near miss as a cross line and exits 1" \
+    '[ $rc = 1 ] && grep -q "^✗ .maestro.yml: caps.open_pr:" <<<"$out"'
 
 d=$(fixture schema-doctor-missing); fill "$d"; rm -r "$d/.skeleton/maestro"
 out=$(doctor "$d"); rc=$?
@@ -820,6 +862,17 @@ def problems(value, schema):
 
 def types(*names):
     return {"type": list(names)}
+
+far = {"properties": {"blk": {"type": "object", "properties": {"setup": {}}, "additionalProperties": False}}}
+def sunk(value, schema):
+    out, adv = [], []
+    m.validate(value, schema, "", out, adv)
+    return out, adv
+assert len(problems({"blk": {"zzzzzzz": 1}}, far)) == 1, "strict default: a far nested key is a problem"
+out, adv = sunk({"blk": {"zzzzzzz": 1}}, far)
+assert (len(out), len(adv)) == (0, 1), "with a sink: no problem, one advisory"
+dist = [(("setup", "setupxx"), 2), (("setup", "setupxyz"), 3), (("", "ab"), 2), (("mode", "mdoe"), 2), (("Mode", "mode"), 1)]
+assert [(a, b, m.edit_distance(*a)) for a, b in dist if m.edit_distance(*a) != b] == []
 
 cases = [
     ("type passes", 1, {"type": "integer"}, 0), ("type fails", "1", {"type": "integer"}, 1),
