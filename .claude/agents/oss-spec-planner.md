@@ -26,6 +26,10 @@ parts, cut a feature into clusters of 3 to 5 tickets, up to 6 to 8 when they are
 - **Part 0** is the plan without bodies (items 1, 3 and 4 below), a **cluster table** (each cluster and the slugs it writes, in wave order, every lot and standalone slug in exactly one cluster) and the one session manifest with every row and every `# title` line. It holds no body; the manifest is described in § The session manifest. The cluster table lists lot and standalone slugs only; epic and decision bodies, and their titles, are main's, written before the session audit (`epic: <feature>`, `decision: <what is to be decided>`).
 - **Part <k>**, a cluster, is given the run facts, part 0 and the slugs of its cluster, and returns only the `body:<slug>.md` blocks of exactly those slugs (item 2), with no manifest and no plan. Keep to the table: a slug not in your cluster is never written, and a cluster's blockers on another cluster's slug are still `LOT-<slug>` placeholders.
 - A cluster is an output batch, never a delivery unit: each body keeps its own `Expected size`, an epic is one unit, and an epic's lots span clusters only if part 0's cluster table says so; two tickets are linked when one's `### Blocked by` names the other or they share a seam.
+- **When the caller gives you numbered rows to plan**, part 0's cluster table also gives each slug the
+  numbers its body carries, as ranges (A12-A30, A41), and every row given sits in the ranges of at
+  least one slug or is listed in part 0 with why no slug carries it; every other number stays the
+  caller's. A cluster part's bodies carry every row the caller gives it.
 
 The four items:
 

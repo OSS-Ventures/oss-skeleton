@@ -9,14 +9,15 @@ description: Turn a feature idea into a plan of delivery units and then into Git
 
 **Never run this skill when the environment variable `CODEX_RUN_ACTIVE` is set** (`printenv CODEX_RUN_ACTIVE`): `.claude/bin/codex-run` launched you to review, answer or challenge, and that is the whole task. A skill started from inside a `codex-run` run is a Codex run launching itself.
 
-The procedure is `.claude/skills/specify/SKILL.md`: read it in full first. Its steps 0, 1, 2, 6, 7, 9 and 10 are yours exactly as written, and so is its routing table of filing-audit codes. This adapter says only what changes where that file spawns an agent. Step 0's "check the agents exist" and the Claude skill's "if a named agent type is unavailable, stop" do not apply under Codex: you play those roles yourself, per steps 3, 5 and 8 below. The lot brief is `docs/lots.md` § The lot brief; the contract Maestro holds it to is `docs/agent-loop.md` § The contract a brief and a run are held to. Read both, copy neither.
+The procedure is `.claude/skills/specify/SKILL.md`: read it in full first. Its steps 0, 1, 2, 6, 7, 9 and 10 are yours exactly as written, and so is its routing table of filing-audit codes. This adapter says only what changes where that file spawns an agent. Step 0's "check the agents exist" and the Claude skill's "if a named agent type is unavailable, stop" do not apply under Codex: you play those roles yourself, per steps 1, 3, 5 and 8 below. The lot brief is `docs/lots.md` § The lot brief; the contract Maestro holds it to is `docs/agent-loop.md` § The contract a brief and a run are held to. Read both, copy neither.
 
 ## What changes
 
-Claude's skill spawns three read-only agents. You have no such tool, so you play each role yourself, in sequence, and **you say in the plan that no independent auditor ran**.
+Claude's skill spawns read-only agents. You have no such tool, so you play each role yourself, in sequence, and **you say in the plan that no independent auditor ran**.
 
 | Step | Claude | You |
 | ---- | ------ | --- |
+| 1 | `oss-spec-extractor` lists each source's requirements, never seeing the plan | Read `.claude/agents/oss-spec-extractor.md` and write those lists yourself, from each source and the human's messages, before you write any plan; the context that lists them then plans them, so say in the plan that no independent extractor ran; the splits by size, the late-message spawn and the completion spawn of step 5 do not apply to you |
 | 3 | `oss-spec-planner` writes the plan and every lot body | Read `.claude/agents/oss-spec-planner.md` as your instructions and write the plan and the lot bodies yourself, with the same template |
 | 4 | Codex challenges the plan | Run `.claude/bin/codex-run challenge "<attack prompt + the full plan>"` if the codex module is installed and fold what survives; from a Codex agent that run is the same model family in a fresh context, not a second model, and the plan says exactly that, never "challenged by a second model". Without the module, say the plan was not challenged |
 | 5 | `oss-spec-auditor`, a fresh pass | Read `.claude/agents/oss-spec-auditor.md` and run both of its sections on the finished plan, as a separate pass after you stop writing |

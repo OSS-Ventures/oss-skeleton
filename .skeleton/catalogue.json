@@ -238,7 +238,7 @@
     },
     "maestro": {
       "rev": 1,
-      "meaning": "8be332b51fb61c61f584ee8350cbe608b1021bf4082bc25098f351d8742a2041",
+      "meaning": "b75009a7cd17e29ab355052f72e6768445342a712a4ec3346370706004f46739",
       "name_fr": "Maestro et /specify",
       "accroche": "des tickets que des agents construisent seuls",
       "c_est_quoi": "Maestro est un service qui prend un ticket GitHub validé et le fait construire par des agents, jusqu'à une PR qu'un humain fusionne. La commande `/specify` transforme une idée en plan, puis en tickets au format que Maestro accepte.",
@@ -261,6 +261,7 @@
         ".claude/agents/oss-spec-planner.md",
         ".claude/agents/oss-spec-auditor.md",
         ".claude/agents/oss-spec-filed-auditor.md",
+        ".claude/agents/oss-spec-extractor.md",
         ".github/agent-write-boundary*",
         ".github/agent-issue-brief*",
         ".github/agent-migration-check*",
@@ -282,7 +283,8 @@
         ".agents/skills/specify/",
         ".claude/agents/oss-spec-planner.md",
         ".claude/agents/oss-spec-auditor.md",
-        ".claude/agents/oss-spec-filed-auditor.md"
+        ".claude/agents/oss-spec-filed-auditor.md",
+        ".claude/agents/oss-spec-extractor.md"
       ],
       "prefill": {
         "strong": [
