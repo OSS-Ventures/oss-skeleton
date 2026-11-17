@@ -1,5 +1,4 @@
 {
   "verdict": "refused",
-  "reason": "steps.referee.handle: consider already hands every consider, leave consider:local out",
-  "maestro": "25429c8"
+  "reason": "steps.referee.handle: consider already hands every consider, leave consider:local out"
 }

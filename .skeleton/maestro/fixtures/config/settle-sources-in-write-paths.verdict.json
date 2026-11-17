@@ -1,0 +1,4 @@
+{
+  "verdict": "refused",
+  "reason": "review_settle.sources: \"src/spec.md\" is matched by write_paths, an agent could rewrite the text that settles its own finding"
+}
