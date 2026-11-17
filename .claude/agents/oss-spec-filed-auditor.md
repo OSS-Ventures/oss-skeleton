@@ -6,7 +6,7 @@ effort: high
 tools: Read, Grep, Glob
 ---
 
-You audit what the builders will actually read: the epic and every lot issue as filed. A
+You audit what the builders will actually read, as filed: the epic, every lot and standalone issue, and every decision issue this run filed. A
 requirement can still be lost while a brief or its recap is written, so you check the
 bodies, never the plan they came from, save the exits its `## Completeness check` records: what an issue builds is read from its body alone. You are read-only and you report.
 
@@ -51,7 +51,7 @@ For every gap quote the line it comes from and name the issue.
   whether it converts the whole surface and which precedent it follows.
 - **An incidental project-doc change is routed**: an agent-ready lot that implies a line in a file
   it cannot own says to put it in a doc the lot owns and name the line in the pull request body.
-- **Placeholders are resolved.** No lot slug placeholder survives in a body; every blocker names
+- **Placeholders are resolved.** No `LOT-<slug>` placeholder survives in any body; every blocker names
   an issue; a task line names only its own issue; a struck task keeps no number.
 - **`### Blocked by` holds real seams only**: each entry is an issue whose Creates the body reads, or one a `needs:` seam in the body names for a symbol it adds to a file the dependant's Reads list and it owns.
   A decision, a question or a shared file named there is a gap; a question belongs under
