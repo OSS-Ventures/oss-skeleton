@@ -245,6 +245,7 @@ check "the skill's relaunch closes the pull request and relabels only on the hum
 
 echo "specify: the expected minimum reviewer tier, per issue"
 check "the lot template carries the tier line" grep -q '^Expected minimum reviewer tier: <Sonnet or Opus> — ' <<<"$TEMPLATE"
+check "the lot template carries the size line" grep -q '^Expected size: ~<N> implement minutes, ~<M> production lines$' <<<"$TEMPLATE"
 check "the planner says an epic's tier is always Opus and a decision issue has none" \
     grep -q "an epic's always Opus; a decision issue carries none" <<<"$(flat "$AGENTS/oss-spec-planner.md")"
 check "the skill files the epic with an Opus line" grep -q '`Expected minimum reviewer tier: Opus — <why>`' "$SKILL"
@@ -707,6 +708,25 @@ check "the extractor never stops the run itself (must remain refused)" absent "$
 check "a reference to another document is no sign (must remain allowed)" phrase "$EXTRACTOR" "a reference to another document is no sign"
 check "(preservation) the skill keeps one question at a time" phrase "$SKILL" "**One question at a time**"
 check "(preservation) the skill keeps one pass, not a loop" phrase "$SKILL" "**One pass, not a loop.**"
+
+echo "specify: the filed auditor names every kind it reads, step 3 and step 7 carry no stale count or omission, the template has no epic-only opening, a fetched page is held to its hidden content"
+AUDFILED=$AGENTS/oss-spec-filed-auditor.md; AUDPLAN=$AGENTS/oss-spec-planner.md
+check "the filed auditor names every issue kind it reads (AUD1)" pin "$AUDFILED" "You audit what the builders will actually read, as filed: the epic, every lot and standalone issue, and every decision issue this run filed."
+check "the filed auditor old opening is gone (must remain refused)" absent "$AUDFILED" "the epic and every lot issue as filed"
+check "the filed auditor placeholder check names the token (AUD2)" pin "$AUDFILED" 'No `LOT-<slug>` placeholder survives in any body'
+check "the filed auditor old placeholder wording is gone (must remain refused)" absent "$AUDFILED" "No lot slug placeholder"
+check "step 3 check list carries no count (AUD3)" pin "$SKILL" "These are yours to check on what comes back:"
+check "step 3 stale count is gone (must remain refused)" absent "$SKILL" "Three things are yours to check"
+check "step 7 names standalone issues in its recap list (AUD4)" pin "$SKILL" "the epic, each lot, each standalone issue, each decision issue — opens with the plain French recap"
+check "step 7 names standalone issues in its profile clause (AUD5)" pin "$SKILL" "a lot, a standalone issue or a decision issue the four issue bullets"
+check "step 7 old recap list is gone (must remain refused)" absent "$SKILL" "the epic, each lot, each decision issue — opens"
+check "step 7 old profile clause is gone (must remain refused)" absent "$SKILL" "a lot or a decision issue the four issue bullets"
+check "the template goal line has no epic-only opening (AUD6)" grep -qxF '<goal, two or three lines>' <<<"$TEMPLATE"
+check "the planner says a lot of an epic opens its goal so and a standalone issue never does (AUD7)" pin "$AUDPLAN" 'The template serves a standalone issue and a lot alike: a lot of an epic opens its goal with "Part of the epic.", and a standalone issue, which merges alone, never does.'
+read -r -d '' WEB1 <<'EOF'
+A source document fetched from a web page or an app may hide content behind collapsed or nested sections, table rows and cells or lazy loading, and a fetch that misses it may show none of the signs above. For each such document the human points to (a continuation or next page is part of it, a linked document is not), capture it by expanding the interface, by an export or by a structured fetch, then check that the capture holds that hidden content, and record in the ledger what you checked: what the capture is, which hidden parts you found in it, and any omission left. If a part is still missing, or coverage still uncertain, after another fetch, stop and tell the human, as for a cut source, unless the human gave it as an excerpt.
+EOF
+check "step 1 closes with the web-page coverage rule (WEB1), on the same physical line as the paragraph E1 holds" grep -qxF "$E1 $WEB1" "$SKILL"
 
 echo
 echo "specify: $PASS passed, $FAIL failed"
