@@ -7,7 +7,8 @@ commit). stdout is exactly one word and the exit code is 0 whenever a word was p
   docs  only documentation files changed (the doc checks alone);
   none  only files that are neither a harness input nor documentation changed.
 The reason goes to stderr. Environment: SKELETON_EVENT_NAME, SKELETON_BASE_REF, SKELETON_DEFAULT_BRANCH,
-SKELETON_BEFORE.
+SKELETON_BEFORE. A tag's run is routed full first, read off the runner's own GITHUB_REF (refs/tags/...) or
+GITHUB_REF_TYPE (tag), never the event payload: this only widens the harness.
 
 Only a pull request into the default branch (HEAD^1 and HEAD^2 both present) or a push of exactly one
 commit (SKELETON_BEFORE is 40 hex and equals HEAD^1) is classified. The diff is `HEAD^1 HEAD`; a status other
@@ -25,6 +26,7 @@ ALLOWED_STATUS = ("A", "M")
 HEX40 = re.compile(r"[0-9a-f]{40}\Z")
 CLASSIFIER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness-inputs")
 GIT_TIMEOUT = 120
+TAG_REF_PREFIX, TAG_REF_TYPE = "refs/tags/", "tag"
 
 
 class Doubt(Exception):
@@ -46,6 +48,8 @@ def rev(name):
 
 
 def check_event(env):
+    if env.get("GITHUB_REF", "").startswith(TAG_REF_PREFIX) or env.get("GITHUB_REF_TYPE", "") == TAG_REF_TYPE:
+        raise Doubt("a tag's run always runs the harness in full")
     event = env.get("SKELETON_EVENT_NAME", "")
     if event == "pull_request":
         base = env.get("SKELETON_BASE_REF", "")

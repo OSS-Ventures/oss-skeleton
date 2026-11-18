@@ -1401,8 +1401,8 @@ fi
 
 # --- release_tags shapes: the trigger, the verdict job and the saves, read off the three goldens -------------------
 if python3 -c 'import yaml' 2>/dev/null; then
-    python3 - "$TMP" <<'PY' > "$TMP/release-tags.out" 2>&1
-import re, sys, yaml
+    python3 - "$TMP" "$ROOT" <<'PY' > "$TMP/release-tags.out" 2>&1
+import os, re, sys, yaml
 tmp = sys.argv[1]
 def expect(cond, what):
     print(("ok   " if cond else "FAIL ") + what)
@@ -1460,6 +1460,54 @@ expect(len([s for s in steps_of(off) if str(s.get("uses", "")).startswith("actio
 expect("this workflow saves none" in off_text and "only a push to main saves one" not in off_text,
        "release-tags-push-off: the restore comment says this workflow saves none")
 expect("# release_tags.skip_default_branch_push: no run on a push of main." in off_text, "release-tags-push-off: the skip comment is rendered")
+# The tag step of R4: an unfilled gate fails a tag's run in each leg, right after the readiness step.
+TAG_READY_IF = "github.ref_type == 'tag' && steps.targets.outputs.filled != 'true'"
+TAG_READY_NAME = "A release tag runs the whole gate"
+TAG_READY_RUN = ('echo "::error::release_tags: a tag\'s run is a release verdict, and make gate-ready says the gate is not filled in"\n'
+                 "exit 1\n")
+for name, leg in (("release-tags", "gate"), ("release-tags-shards", "gate-shard"), ("release-tags-push-off", "gate")):
+    d = doc(name)
+    steps = d["jobs"][leg]["steps"]
+    at = [i for i, s in enumerate(steps) if s.get("id") == "targets"]
+    expect(len(at) == 1 and steps[at[0] + 1] == {"if": TAG_READY_IF, "name": TAG_READY_NAME, "run": TAG_READY_RUN},
+           "%s: the step after targets is the tag readiness step" % name)
+    step = steps[at[0] + 1] if at else {}
+    expect("env" not in step and "shell" not in step and "${{" not in step.get("run", ""), "%s: the tag step has no env, shell or expression in run" % name)
+    expect("# so an unfilled gate fails this job (each gate-shard leg) here instead of skipping make all." in read(name),
+           "%s: the tag step's comment is rendered" % name)
+    if name != "release-tags-push-off":
+        expect(str(steps[at[0] + 2].get("uses", "")).startswith("actions/cache/restore@"), "%s: the cache restore follows the tag step" % name)
+import subprocess
+ran = subprocess.run(["bash", "-c", TAG_READY_RUN], capture_output=True, text=True)
+expect(ran.returncode == 1 and ran.stdout.startswith("::error::release_tags:"), "the tag step's run exits 1 and prints an ::error::release_tags: line")
+# The readiness step is the real template's (the proof fixture's is a one-line stub).
+with open(sys.argv[2] + "/.skeleton/templates/.github/workflows/gate.yml", encoding="utf-8") as f:
+    template = yaml.safe_load(f)
+targets_run = [s for j in template["jobs"].values() for s in j.get("steps", []) if s.get("id") == "targets"][0]["run"]
+bindir = tmp + "/fake-make"
+os.makedirs(bindir, exist_ok=True)
+with open(bindir + "/make", "w") as f:
+    f.write("#!/bin/sh\necho not ready >&2\nexit 1\n")
+os.chmod(bindir + "/make", 0o755)
+outfile = tmp + "/targets.out"
+open(outfile, "w").close()
+unfilled = subprocess.run(["bash", "-c", targets_run], capture_output=True, text=True,
+                          env=dict(os.environ, PATH=bindir + ":" + os.environ["PATH"], GITHUB_OUTPUT=outfile, GITHUB_STEP_SUMMARY=tmp + "/summary.out"))
+expect(unfilled.returncode == 0 and open(outfile).read() == "filled=false\n",
+       "the targets script with a failing make gate-ready still exits 0 and writes filled=false (must remain allowed)")
+for name in ("gate-proofs-off", "gate-proofs-all", "gate-proofs-all-shards", "gate-proofs-noop"):
+    expect("github.ref_type" not in "".join(str(s.get("if", "")) for s in steps_of(doc(name))), "%s: no step names github.ref_type (must remain allowed)" % name)
+expect("# On a release tag an unfilled gate fails every leg (release_tags), so this job fails with them." in read("release-tags-shards"),
+       "release-tags-shards: the aggregator comment is rendered")
+expect("On a release tag an unfilled gate" not in read("gate-proofs-all-shards"), "gate-proofs-all-shards: no aggregator comment about tags (must remain allowed)")
+agg = [s for s in shards["jobs"]["gate"]["steps"]][0]["run"]
+def aggregate(result, draft, decided):
+    env = dict(os.environ, SHARDS_RESULT=result, DRAFT_PULL_REQUEST=draft, DECIDED_SKIP=decided)
+    return subprocess.run(["bash", "-c", agg], env=env, capture_output=True, text=True).returncode
+expect(aggregate("failure", "false", "false") == 1, "the aggregator refuses a failed leg on a tag")
+expect(aggregate("skipped", "false", "false") == 1, "the aggregator refuses skipped legs when neither exit applies")
+expect(aggregate("success", "false", "false") == 0, "the aggregator passes success (must remain allowed)")
+expect(aggregate("skipped", "true", "false") == 0, "the aggregator passes skipped legs on a draft pull request (must remain allowed)")
 plain = doc("gate-proofs-off")
 expect(on(plain)["push"] == {"branches": ["main"]}, "gate-proofs-off: on.push is still the branches of main (must remain allowed)")
 expect("tag-verdict" not in plain["jobs"], "gate-proofs-off: no tag-verdict job (must remain allowed)")

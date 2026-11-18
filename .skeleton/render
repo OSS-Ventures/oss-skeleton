@@ -381,6 +381,9 @@ step, id `skip`, reading `github.event_name`, `github.base_ref`, the
 repository's default branch and the space-joined globs through its `env`, and
 writing `skip=true` only on a pull request into the default branch whose every
 changed file is printable ASCII and matches one; nothing otherwise.
+`gate-ready-tag`: right after the make all job's readiness step, before `gate-cache-restore`, with a `release_tags`
+block the step that fails the job (each leg) on a tag whose gate is not filled in (`filled` is not `true`),
+`A release tag runs the whole gate`, with no `env`; nothing otherwise.
 `gate-run`: the job's last step, `make all` under the readiness condition (and
 SKIP_CONDITION with `skip_paths`) —
 with shards `make gate-shard`, the leg's targets handed over in the step's
@@ -923,6 +926,7 @@ def _build_slots():
                   "flake-packages-skip": GATE.flake_packages_skip_lines,
                   "gate-concurrency": GATE.gate_concurrency_lines, "pull-request-types": GATE.pull_request_types_lines,
                   "gate-fetch-depth": GATE.gate_fetch_depth_lines, "gate-skip-paths": GATE.gate_skip_paths_lines,
+                  "gate-ready-tag": GATE.gate_ready_tag_lines,
                   "harness-head": GATE.harness_head_lines, "draft-skip-note": GATE.draft_skip_note_lines,
                   "pins-head": GATE.pins_head_lines, "flake-check-job": flake_check_job_lines,
                   "gate-cache-restore": gate_cache_restore_lines, "gate-cache-save": gate_cache_save_lines})

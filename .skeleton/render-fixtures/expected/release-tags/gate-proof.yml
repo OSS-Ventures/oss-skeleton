@@ -33,6 +33,13 @@ jobs:
           persist-credentials: false
       - id: targets
         run: echo "filled=true" >> "$GITHUB_OUTPUT"
+      # release_tags (.skeleton/project.json, docs/release-tags.md): a tag's run is a release verdict,
+      # so an unfilled gate fails this job (each gate-shard leg) here instead of skipping make all.
+      - if: github.ref_type == 'tag' && steps.targets.outputs.filled != 'true'
+        name: "A release tag runs the whole gate"
+        run: |
+          echo "::error::release_tags: a tag's run is a release verdict, and make gate-ready says the gate is not filled in"
+          exit 1
       # gate.cache (.skeleton/project.json, docs/sync.md § Restoring a toolchain cache in the gate):
       # each cache is restored here, on every run, from the newest entry main saved;
       # only a push to main saves one, after this job's own run passed (the steps at the end).
