@@ -249,7 +249,7 @@ target was deleted, or one with only a pattern rule behind it), and a word with 
 existing file or directory (make calls it up to date). A name with no rule and no such path is left to
 make: it fails on it, unless a pattern rule or `.DEFAULT` can run it. One residual is not caught: a
 non-phony word that has a recipe and names an existing file or directory is skipped as up to date, so
-list it in `.PHONY` (the usual cause is a `test/`, `docs/` or `build/` directory). CI reads a `gate-ready` refusal as "unfilled, skip", so a broken
+list it in `.PHONY` (the usual cause is a `test/`, `docs/` or `build/` directory). CI reads a `gate-ready` refusal as "unfilled, skip" (except on a tag under `release_tags`, where an unfilled gate fails the job), so a broken
 `PARALLEL` is left to `make all`, and CI goes red on it, never green: `gate-ready` stays 0 on those
 words as on any broken `PARALLEL`. A parallel failure reports every broken target
 rather than stopping at the first; `brew install make && gmake all` gives
@@ -270,7 +270,7 @@ on pull requests, a `flake check` that is never required (below); under the
 proof keys below it also renders a `gate decision` and a `tested tree` job,
 never required either. The
 `make all` job **skips itself while `make gate-ready` says the gate is
-unfilled**, and says so in the job summary — a permanently red check is one
+unfilled** (except on a tag under `release_tags`, where an unfilled gate fails the job), and says so in the job summary — a permanently red check is one
 people learn to scroll past, the same failure as an unrun gate reported green —
 so a project that fills its targets in starts being gated with no edit to the
 workflow. Its toolchain is rendered

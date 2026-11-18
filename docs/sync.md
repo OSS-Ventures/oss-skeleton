@@ -36,7 +36,7 @@ Schema v3 is the header of `.skeleton/render`: a `toolchain.profiles` object —
 of shell lines or a `uses` action pinned by SHA with its tag — and optional
 keys: `runs_on` and `shards` (§ Runners and shards), the `gate` switches and
 `skip_paths` (§ Cheaper pull request runs), `gate.cache` (§ Restoring a toolchain
-cache in the gate), and the `preview`, `action_pins`, `docs_check`, `delivery` and `features` blocks, validated and never rendered (§ `project.json`, field by field). Nothing else is
+cache in the gate), the `release_tags` block (rendered into `gate.yml`'s `push` trigger, its `tag verdict` job and its cache save condition: `docs/release-tags.md`), and the `preview`, `action_pins`, `docs_check`, `delivery` and `features` blocks, validated and never rendered (§ `project.json`, field by field). Nothing else is
 a key of the file. A hand edit of the rendered workflow fails `make harness`,
 which re-renders and compares, and the next sync would overwrite it anyway.
 `.skeleton/` is in the write boundary's deny core, so a Maestro run never edits
@@ -47,7 +47,7 @@ the config the workflow is rendered from.
 Schema v1 also carried the retired agent lane's keys: the `implementer`,
 `opencode` and `referee` profiles and `command_permissions`. The renderer
 refuses a v1 file (`version` 1 is the retired lane's schema) and a v2 file
-(`version` 2 predates `runs_on`, `shards`, `gate`, `preview`, `action_pins`, `docs_check` and `delivery`), and the sync migrates both
+(`version` 2 predates `runs_on`, `shards`, `gate`, `preview`, `action_pins`, `docs_check`, `delivery` and `release_tags`), and the sync migrates both
 instead of leaving that to the project:
 
 - **What it strips** is exactly those four keys, whatever they hold, and it sets
@@ -55,7 +55,7 @@ instead of leaving that to the project:
   validate as v3, so a malformed `base` or `gate` is refused, and a v1 `final`
   or `fallback` profile or an unknown key still is. A v2 file loses nothing:
   only `version` becomes 3.
-- **A v1 or v2 file that holds `runs_on`, `shards`, `gate`, `preview`, `action_pins`, `docs_check` or `delivery` is refused**, since those
+- **A v1 or v2 file that holds `runs_on`, `shards`, `gate`, `preview`, `action_pins`, `docs_check`, `delivery` or `release_tags` is refused**, since those
   keys exist only from v3: set `version` to 3 by hand to use them.
 - **It is shown, never silent.** The rewrite is a generated write like the
   merged settings: it is made before the first write, refused through a symlink,
@@ -89,12 +89,12 @@ described in its own rows below the profiles.
 | `gate.cancel_superseded_pr_runs` | boolean | no, default `false` | `gate.yml`'s workflow-level `concurrency` | a newer push to a pull request cancels the run it supersedes; a push to `main` is never queued, replaced or cancelled |
 | `gate.skip_draft_gate` | boolean | no, default `false` | `pull_request.types`, the job-level `if` of the `make all` job (each `gate-shard` leg) and of the `harness`, `action pins` and `flake check` jobs, and the header's sentence on what runs on a draft | a draft pull request skips `make all`, `make harness`, `action pins` and `flake check` together, and marking it ready for review runs all four |
 | `gate.skip_paths` | list of globs | no, default `[]` | the `make all` job's checkout depth, its decision step, and the condition on its toolchain and final steps | a pull request whose every changed file matches a glob skips `make all`; at most `MAX_SKIP_PATHS`, each anchored and naming no protected path: § Skipping `make all` on listed paths |
-| `gate.cache` | list of objects | no, default `[]` | one `actions/cache/restore` step per entry after the `make all` job's readiness step, one `actions/cache/save` step per entry after its final run | at most `MAX_CACHE_ENTRIES`; each exactly `name`, `paths` and `key`. Restored on every run, saved by a run of `main` alone (a push to `main` and, with `gate.skip_tested_tree`, its nightly run): § Restoring a toolchain cache in the gate |
+| `gate.cache` | list of objects | no, default `[]` | one `actions/cache/restore` step per entry after the `make all` job's readiness step, one `actions/cache/save` step per entry after its final run | at most `MAX_CACHE_ENTRIES`; each exactly `name`, `paths` and `key`. Restored on every run, saved by a run of `main` alone (a push to `main` and, with `gate.skip_tested_tree`, its nightly run), never by a tag's run under `release_tags`, and by no run of `gate.yml` under `release_tags.skip_default_branch_push`: § Restoring a toolchain cache in the gate |
 | `gate.cache[].name` | string | yes | the steps' names | matches `CACHE_NAME_RE` (`[a-z0-9][a-z0-9-]{0,29}`), unique among the entries |
 | `gate.cache[].paths` | list of strings | yes | the steps' `path` | at least one, each exactly one of `CACHE_DIRS`, home cache directories only; no path in two places, within an entry or across them |
 | `gate.cache[].key` | string | yes | the steps' `key` and `restore-keys` | the prefix: literal `[A-Za-z0-9._-]`, opening with a letter or digit, and the tokens `{os}`, `{shard}` (only with `shards`) and `{hash:<glob>}`; at most `MAX_CACHE_KEY_LENGTH` characters and `MAX_KEY_HASHES` hashes, and at most `MAX_EXPANDED_KEY_LENGTH` (512, what `actions/cache` accepts) once expanded at its worst, run id included; unique among the entries |
-| `gate.skip_tested_tree` | boolean | no, default `false` | the `gate decision` job's push half, the `tested tree` job, a `schedule` trigger, and the `always()` condition of the `make harness`, `make all` and `action pins` jobs | a push to the default branch whose tree a pull request run already tested in full, or whose head an App check already proved, skips those jobs, and the nightly run then also saves `gate.cache`; the repository variable `SKELETON_SKIP_TESTED_TREE` says whether it skips at all, and is empty (shadow) until set by hand: § Skipping a tree already tested on main |
-| `gate.skip_make_all_job` | boolean | no, default `false` | the `make all` job (the `gate` job, or each `gate-shard` leg) as `if: ${{ false }}` | the job stays and reports `skipped`, which a required check reads as passing, for a project that runs `make all` outside GitHub Actions. Refused beside `shards`, a non-empty `gate.skip_paths` and a non-empty `gate.cache`: § Jobs a project does not run in CI |
+| `gate.skip_tested_tree` | boolean | no, default `false` | the `gate decision` job's push half, the `tested tree` job, a `schedule` trigger, and the `always()` condition of the `make harness`, `make all` and `action pins` jobs | a push to the default branch whose tree a pull request run already tested in full, or whose head an App check already proved, skips those jobs, and the nightly run then also saves `gate.cache`; the repository variable `SKELETON_SKIP_TESTED_TREE` says whether it skips at all, and is empty (shadow) until set by hand. Refused beside `release_tags`, whose module has no nightly run: § Skipping a tree already tested on main |
+| `gate.skip_make_all_job` | boolean | no, default `false` | the `make all` job (the `gate` job, or each `gate-shard` leg) as `if: ${{ false }}` | the job stays and reports `skipped`, which a required check reads as passing, for a project that runs `make all` outside GitHub Actions. Refused beside `shards`, a non-empty `gate.skip_paths`, a non-empty `gate.cache` and `release_tags`: § Jobs a project does not run in CI |
 | `gate.skip_flake_check_job` | boolean | no, default `false` | nothing: the `flake check` job is omitted | the job is not rendered at all, as it is never a required check: § Jobs a project does not run in CI |
 | `gate.small_runs_on` | string | no, default absent | `runs-on:` of the `gate decision`, `action pins`, `tested tree` and (with `shards`) aggregator jobs, and a `timeout-minutes` of 10 on the last two (`gate.timeouts.action_pins` replaces the 10 for `action pins`) | exactly `ubuntu-slim`, which `runs_on` never accepts: GitHub's one-CPU runner at about a third of the price per minute, for jobs of about a minute that need only bash, git, gh, jq and python3. `make harness` (it runs `harness-linux`, which needs Docker), the `make all` job and `flake check` stay on `runs_on`. **Experimental:** the image, its 15-minute limit and its unprivileged container are read from GitHub's documentation, and the first run of a project that sets it is the one to watch. `close-done-issues.yml` is not rendered and stays on `ubuntu-latest` |
 | `gate.timeouts` | object | no, default absent | a `timeout-minutes` on the `make harness` job, the `make all` job (the `gate` job, or each `gate-shard` leg) and the `action pins` job | optional integer keys `harness`, `make_all` and `action_pins`, each a number of minutes from 1 to 360 (GitHub's maximum; a boolean, a float, a string or an unknown key is refused); a key left out, or no object, renders no `timeout-minutes` and the file is byte-identical to before. No default is imposed: a hung job otherwise runs for GitHub's 360 minutes, and each project chooses from its own measured run times (a timed-out job concludes failure, so the required check goes red and the tested-tree recorder records nothing). With `small_runs_on` set `action_pins` is at most 15, the slim runner's limit. The shard aggregator, `gate decision`, the recorder and `flake check` take none: the structural guard refuses one there |
@@ -121,6 +121,11 @@ described in its own rows below the profiles.
 | `action_pins` | object | no | nothing: read by `verify-action-pins.sh` | `accepted_unverifiable`, a list (empty allowed) of `{org, accepted_by, accepted_on, reason}`: `org` a GitHub owner name, unique ignoring case; `accepted_by` and `reason` non-blank; `accepted_on` a real `YYYY-MM-DD`; any other key refused. `.skeleton/render_pins.py` is the one validator and reader; § Getting a `uses` SHA says what an entry accepts |
 | `docs_check` | object | no | nothing: read by `docs-check` and `make doctor` | a signed derogation from two `AGENTS.md` budgets: `root_max` and `outside_max`, integers from `docs-check`'s defaults (32768 and 8000) up to 1048576, `outside_max` at most `root_max`; `reason` (at most 300 characters) and `accepted_by` (at most 100) non-blank, with no format character (bidi controls, zero-width characters); `accepted_on` a real `YYYY-MM-DD`. All five or no block; optional `expires_on` (a real date from `accepted_on` to at most 180 days after it; an expired one is refused like any invalid block, the defaults holding) and `remediation_owner` (non-blank, at most 100, same rule as `accepted_by`); any other key refused. `.skeleton/render_docs.py` is the one validator and reader; § Raising the `AGENTS.md` ceilings says what it accepts |
 | `delivery` | object | no | nothing: read by `/specify` and `spec-check` through `render_delivery.py --limits` | the size limits of a delivery unit, every key optional: `min_implement_minutes` (default 45), `max_implement_minutes` (90), integers with `0 <= min < max <= 120`; `max_production_lines` (1000) and `max_risk_production_lines` (400), integers from 50 to 2000, the risk one at most the other. A boolean, string or float is refused, and any other key. § Sizing a delivery unit |
+| `release_tags` | object | no | `gate.yml`'s `push` trigger (`tags:` from `kinds`, `branches: [main]` unless `skip_default_branch_push`), a last job `tag verdict`, and a cache save a tag's run never meets | exactly the four keys below, any other refused; refused beside `gate.skip_make_all_job` and `gate.skip_tested_tree`; validated whatever the `release-tags` answer; `.skeleton/render_tags.py` is the one validator and reader: `docs/release-tags.md` § The `release_tags` block |
+| `release_tags.workflow` | string | yes | nothing: read by `ci-tag` | the workflow whose `required_jobs` make the verdict with gate.yml's `tag verdict`: `.github/workflows/<name>.yml` or `.yaml`, directly in that directory, opening with a letter or digit, at most 64 characters before the extension |
+| `release_tags.kinds` | list of strings | yes | the `tags:` filters, in the order staging, preprod, production | at least one, each a kind of `KINDS`, none twice |
+| `release_tags.required_jobs` | list of strings | yes | nothing: read by `ci-tag` | 1 to 64 unique job names as the jobs API reports them, each 1 to 100 characters, no space at either end, no `${{`, no control character; must hold `tag verdict` when `workflow` is `.github/workflows/gate.yml` |
+| `release_tags.skip_default_branch_push` | boolean | no, default `false` | `branches: [main]` left out of the `push` trigger | a push of `main` runs nothing in `gate.yml`, which then saves no `gate.cache` |
 
 A step is a run step or a uses step, never both, and `RUN_STEP_KEYS` and
 `USES_STEP_KEYS` are the only keys either accepts. `FORBIDDEN_STEP_KEYS` (`env`,
@@ -745,8 +750,8 @@ left behind: it is never a required check, and a kept skipped job would be noise
 `.github/scripts/harness-route` and `harness-inputs`, the manifest and
 `project.json` from `HEAD^1` (the base tip, or the pushed commit's parent), never
 from the change itself, and prints a scope. Only a pull request into the default
-branch, or a push of exactly one commit (`github.event.before` is `HEAD^1`), is
-routed; any other event, any doubt, any entry that is not a plain add or modify, a
+branch, or a branch push of exactly one commit (`github.event.before` is `HEAD^1`), is
+routed; a tag's push (`release_tags`), any other event, any doubt, any entry that is not a plain add or modify, a
 symlink, a gitlink, or a classifier that fails to run is `full`.
 
 - `full`: the whole harness, the install step included.
@@ -849,6 +854,8 @@ With `gate.skip_tested_tree` the save's condition ends in
 job runs (a skipped job saves nothing, and in shadow the nightly skips it). Both
 execute `main`'s code, so the trust boundary is unchanged.
 
+With `release_tags` (`docs/release-tags.md`) the save's condition ends in `github.event_name == 'push' && github.ref_type == 'branch'`: a tag's run restores like any other and never saves, since an entry saved there would sit in that tag's own scope, which no pull request and no other tag restores from. Under `release_tags.skip_default_branch_push` `gate.yml` takes no push of a branch, so it saves nothing: a restore finds only what another workflow of the project saved on the default branch under the same prefix and paths, and otherwise runs cold (`docs/release-tags.md` § The cache on a tag, and warming it).
+
 **The key is computed once, by the restore.** The save takes it from the
 restore's `cache-primary-key` output, through the restore's `id`
 (`restore-<name>`), and never evaluates `hashFiles` again: `make all` can
@@ -910,7 +917,7 @@ across every entry.
   the decision's: an unfilled or skipped gate restores nothing.
 - The saves are the job's last steps, after `make all` (`make gate-shard`),
   under that condition and `github.event_name == 'push'`, or, with
-  `gate.skip_tested_tree`, `github.event_name != 'pull_request'`. An `if` naming
+  `gate.skip_tested_tree`, `github.event_name != 'pull_request'`, and with `release_tags` also `github.ref_type == 'branch'`. An `if` naming
   no status function is `success() &&` it, so a job whose own run failed or was
   cancelled saves nothing; `gate.yml` takes a push on `main` and, with
   `skip_tested_tree`, the nightly run of the default branch, and the
@@ -943,7 +950,7 @@ across every entry.
   `refs/pull/<n>/merge`, which only that pull request's own later runs
   restore, never `main` nor a sibling branch.
 - **What a run restores from.** A push or nightly run restores from its own
-  branch, here `main`. A `pull_request` run restores from its own merge ref, from its base
+  branch, here `main`; a tag's run (`release_tags`) from its tag's scope, which nothing here writes, and from the default branch. A `pull_request` run restores from its own merge ref, from its base
   branch and from the default branch; `gate.yml` takes pull requests into any base, but saves on
   a run of `main` alone, so a base branch other than `main` holds nothing
   this workflow wrote: its scope is empty here, unless another workflow saves
@@ -1830,7 +1837,7 @@ case-folded (ASCII), so `a/X` and `a/x` are one path.
   (`CACHE_ON_BY_DEFAULT` in `.skeleton/render_cache.py`) is the defaults the renderer
   knows, a bound and not proof that no other action caches. The one exception
   is the renderer's own: `gate.cache` restores on every run and saves on a run of
-  `main` alone (a push to `main`, and with `gate.skip_tested_tree` its nightly run), after that job's (with shards, that leg's) run passed
+  `main` alone (a push to `main`, and with `gate.skip_tested_tree` its nightly run; never a tag's run under `release_tags`), after that job's (with shards, that leg's) run passed
   (§ Restoring a toolchain cache in the gate).
 - **The `Makefile` and the seeded data stay the project's**, so a skeleton
   change to one arrives as a hand diff: the `PARALLEL` naming `harness-linux`
