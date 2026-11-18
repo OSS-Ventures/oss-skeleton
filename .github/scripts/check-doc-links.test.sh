@@ -125,7 +125,7 @@ run_case 'a wrong-case target fails'           1 '[real](../REAL.md)' '' "$WANT_
 run_case 'an out-of-repo target fails'         1 '[sibling](../../other-repo/x.md)' '' 'outside the repository'
 
 # The index is not the tree. `git ls-files` alone would miss a doc written but
-# not yet staged — which is every doc, at the moment `make all` gates the commit
+# not yet staged — which is any doc a `make all` runs over before it is staged
 # — and would crash on one deleted but not yet `git rm`'d.
 index_case() {
   local label="$1" want="$2" want_out="$3" mutate="$4"

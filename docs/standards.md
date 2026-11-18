@@ -19,8 +19,8 @@ other clause holds with or without it.
 **The ordinary cycle**, for a change that was not built in lots (for every
 change, in a project with lots off): implement, spawn `oss-reviewer` on the
 complete diff, challenge its findings against the real code, fix what survives,
-repeat while a finished cycle still finds something, freeze, docs, then the gate
-on the way to the commit (pipeline step 7, once — `AGENTS.md` § Gate). It is
+repeat while a finished cycle still finds something, freeze, docs, commit; the gate
+runs once, just before the pull request is marked ready (`AGENTS.md` § Gate). It is
 driven directly, not through a slash command.
 
 **Docs are not in that loop**: they come after the source freezes, at pipeline

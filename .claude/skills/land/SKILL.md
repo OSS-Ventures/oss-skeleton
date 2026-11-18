@@ -1,6 +1,6 @@
 ---
 name: land
-description: The procedure from a finished, gated change to a merged one — the commit, the push, the pull request body with its plain French recap, and after the human merges, the issue's state, checklist and comment, then the cleanup. Use when about to commit, push, open or edit a pull request or an issue body, or when the human has merged one. It never merges a pull request itself. In an unattended run it never merges and follows the issue's brief for publishing.
+description: The procedure from a finished change to a merged one — the commit, the push, the pull request body with its plain French recap, and after the human merges, the issue's state, checklist and comment, then the cleanup. Use when about to commit, push, open or edit a pull request or an issue body, or when the human has merged one. It never merges a pull request itself. In an unattended run it never merges and follows the issue's brief for publishing.
 ---
 
 # Land
@@ -13,7 +13,7 @@ Before step 7 the source is frozen and the docs are written (`AGENTS.md` § 5. F
 
 ## 7. Commit
 
-1. **Run `make all` on the tree you are about to commit** — the run of record (`AGENTS.md` § Gate). Report what it printed, the coverage number included. Where it cannot run, do not commit: tell the human. `make harness` is never run in its place, on this skeleton either, where `make all` is red on its unfilled placeholders.
+1. **A commit runs no `make all`**: the gate runs once, just before the pull request is marked ready, and only when `bash .github/scripts/local-gate check` says run (§ Ready for review below; `AGENTS.md` § Gate). `make harness` is never run in its place.
 2. Be on the feature branch, **never on `main`** (`AGENTS.md` § Hooks: the Git hooks refuse it).
 3. **Stage explicit paths, never `git add -A`**: `git add <path> <path>`, then read `git status` and `git diff --cached --stat` against what you meant to land.
 4. **Never `--no-verify`**: the hooks are the point. A hook that fails is fixed or reported, never skipped.
@@ -26,7 +26,7 @@ Before step 7 the source is frozen and the docs are written (`AGENTS.md` § 5. F
 
 ## 9. The PR
 
-`gh pr create --draft --body-file <file>`, never an inline `--body` for anything multi-line. **The PR opens as a draft and is marked ready once** (§ Ready for review): a review cycle, a gate and any fixes all push to the draft. The title is meaningful and in English. The body is a plain French recap, then the detail in English only. The recap is for a human who reads no code: it is what they decide on.
+`gh pr create --draft --body-file <file>`, never an inline `--body` for anything multi-line. **The PR opens as a draft and is marked ready once** (§ Ready for review): a review cycle and any fixes all push to the draft. The title is meaningful and in English. The body is a plain French recap, then the detail in English only. The recap is for a human who reads no code: it is what they decide on.
 
 ### The recap
 
@@ -78,9 +78,11 @@ One line, **never a copy of the checklist**: the issue holds the list, the PR sa
 
 ### Ready for review
 
-Run once, when no review cycle is owed. The order is: push to the draft, `make all`, commit, push, `gate-attest post`, then mark it ready. Update from the default branch and leave no untracked scratch file before the final `make all`, or its verdict cannot hold for the tree you push.
+Run once, when no review cycle is owed. The order is: commit and push the final draft, ask `local-gate` and run it on that head when it says so, wait for the head's draft-era runs, check it is still the pull request's head, post the attestation only if this run recorded one, then mark it ready. Update from the default branch before that last push; a default branch that moves after the run is left to CI, never chased with a second run.
 
-1. **Wait for the draft-era run of the last push, of every workflow that will run for this head.** Never mark ready before each has appeared: a workflow that mirrors drafts masks its ready run the same way `.github/workflows/gate.yml` does. List them with `python3 -I .github/scripts/pr-workflows "$(gh pr view --json baseRefName --jq .baseRefName)"` (one file name per line: the workflows that trigger on `pull_request` or `pull_request_target` and start for every push to that base branch); always add `.github/workflows/gate.yml` even when the list omits it. For each file, poll until this prints 1 or more, for a few minutes at most:
+1. **Push the final draft, and name its head.** Commit and push everything, so `git status --short` prints nothing: an untracked scratch file is part of the tree the gate records. Note the head: `HEAD_SHA=$(git rev-parse HEAD)`.
+2. **Ask whether a local gate is worth it, and run it at most once**: `bash .github/scripts/local-gate check` prints one line. On `run:` (exit 0), run `bash .github/scripts/local-gate run` and report what it printed, the coverage number included (`docs/sync.md` § Running the gate locally before ready). Exit 0: `make all` passed and recorded this tree; post it at step 5. Exit 3: `make all` failed; a red target is fixed, committed and pushed, and this section starts again, while a `harness-linux` refusal for want of Docker is no fault of the change: quote it and go on as below. Any other exit, or `skip:` or `cannot tell:` from `check`: no local gate counts. Quote the line, post nothing, and go on: CI runs everything when it is marked ready.
+3. **Wait for the draft-era run of the last push, of every workflow that will run for this head.** Never mark ready before each has appeared: a workflow that mirrors drafts masks its ready run the same way `.github/workflows/gate.yml` does. List them with `python3 -I .github/scripts/pr-workflows "$(gh pr view --json baseRefName --jq .baseRefName)"` (one file name per line: the workflows that trigger on `pull_request` or `pull_request_target` and start for every push to that base branch); always add `.github/workflows/gate.yml` even when the list omits it. For each file, poll until this prints 1 or more, for a few minutes at most:
 
    ```bash
    gh run list --workflow <file> --commit "$(git rev-parse HEAD)" --json databaseId --jq length
@@ -88,8 +90,9 @@ Run once, when no review cycle is owed. The order is: push to the draft, `make a
 
    If the helper exits 2 it could not decide (it names why on stderr): say so and wait for `.github/workflows/gate.yml` alone. If any listed file shows no run after the wait, stop and report which file has none (the draft-era run is what keeps the ready run's checks from being masked), never mark ready past it. **Not covered by this wait**, said so rather than hidden: a workflow with a `paths` or `paths-ignore` filter, or whose `types` list lacks `synchronize`, may start for this head yet is not listed, so its draft-era run can still mask its ready run; and a `pull_request_target` workflow is judged from this branch's copy while GitHub runs the base branch's, so a pull request that adds, edits or deletes one is decided from the wrong file (a new one makes the wait stop, a weakened one is missed).
 
-2. **Post the local gate's verdict** for that pushed commit: `bash .github/scripts/gate-attest post`. Exit 0 posted it. Exit 1 means there is nothing to attest, so CI runs everything: that is not an error, go on. `make all` recorded the verdict itself (`gate-attest begin` and `record`, which need `--run <id>`, are driven by `skeleton.mk`), and you never call them.
-3. **Mark it ready**: `gh pr ready <n>`. It is never undone, and nothing else marks it: `full-review` pushes its fixes to the draft.
+4. **Check it is still the pull request's head**: `gh pr view --json headRefOid --jq .headRefOid` and `git rev-parse HEAD` both print `$HEAD_SHA`. If either does not, post nothing: CI runs everything.
+5. **Post the local gate's verdict, only after step 2's run exited 0 on `$HEAD_SHA`**: `bash .github/scripts/gate-attest post "$HEAD_SHA"`. Exit 0 posted it. Exit 1 means there is nothing to attest, so CI runs everything: that is not an error, go on. Never post after a skip, a held lock, a `cannot tell` or a run that recorded nothing: `post` publishes any record it finds for the tree, whichever run wrote it. `make all` recorded the verdict itself (`gate-attest begin` and `record`, which need `--run <id>`, are driven by `skeleton.mk`), and you never call them.
+6. **Mark it ready**: `gh pr ready <n>`. It is never undone, and nothing else marks it: `full-review` pushes its fixes to the draft.
 
 A config-only or docs-only chore (a `.maestro.yml` tweak, a typo) rides with the next pull request, or with one batch pull request a day, never a pull request of its own.
 

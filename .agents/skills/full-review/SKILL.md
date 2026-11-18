@@ -1,6 +1,6 @@
 ---
 name: full-review
-description: A second, adversarial review of one diff for a Codex agent, using only the repo's launcher. Run the Codex built-in reviewer with `codex-run review`, read the diff yourself as the second reviewer, have `codex-run ask` refute each side's findings, verify the survivors against the real code, fix them, run the gate and land them on the PR. Use when the user asked for a full, double or adversarial review, when the diff is on a run row of the threshold in `.claude/skills/full-review/SKILL.md`, or when your own judgement says the change warrants it. Name which door in the report. Attended sessions only unless explicitly asked — an unattended run under Maestro never starts it; its own review stands in until the human-driven pass.
+description: A second, adversarial review of one diff for a Codex agent, using only the repo's launcher. Run the Codex built-in reviewer with `codex-run review`, read the diff yourself as the second reviewer, have `codex-run ask` refute each side's findings, verify the survivors against the real code, fix them and land them on the PR. Use when the user asked for a full, double or adversarial review, when the diff is on a run row of the threshold in `.claude/skills/full-review/SKILL.md`, or when your own judgement says the change warrants it. Name which door in the report. Attended sessions only unless explicitly asked — an unattended run under Maestro never starts it; its own review stands in until the human-driven pass.
 ---
 
 # Full review (Codex adapter)
@@ -57,8 +57,8 @@ Every finding is a claim to verify, not an instruction to execute. Read the cite
 
 Fix what is confirmed, each with a test that fails before the fix and passes after, plus one input that must stay allowed. A second cycle is owed only when the fix touched production source or a line of an existing test, read off `git diff --name-only`, never off your own account of the fix. Docs come after the last cycle.
 
-## 6. Gate and land
+## 6. Land
 
-**A lot review exits here**: on a lot only the lot's own tests run, never the repository gate (`docs/lots.md` § The lot brief), and the integrator lands the lot. Otherwise run the gate once on the tree you are about to commit and report what it printed. Commit the surviving fixes on the branch under review, staging explicit paths and never with `--no-verify`, push that branch, and update the PR body, `## Récap en français` included (`AGENTS.md` § Pipeline, step 9). A lot has no PR: the integrator merges it. The PR stays a draft: push to it and never run `gh pr ready`, since `land` marks it ready once; if the branch has no PR yet, open one as a draft. Never merge or close the PR.
+**A lot review exits here**: on a lot only the lot's own tests run, never the repository gate (`docs/lots.md` § The lot brief), and the integrator lands the lot. Otherwise run no gate here: `land` runs it once, just before the pull request is marked ready, and only when `local-gate check` says run (`AGENTS.md` § Gate). Commit the surviving fixes on the branch under review, staging explicit paths and never with `--no-verify`, push that branch, and update the PR body, `## Récap en français` included (`AGENTS.md` § Pipeline, step 9). A lot has no PR: the integrator merges it. The PR stays a draft: push to it and never run `gh pr ready`, since `land` marks it ready once; if the branch has no PR yet, open one as a draft. Never merge or close the PR.
 
-Report: the door; that both reviewers were one model family and the different-model second opinion is absent; a table of finding, raised by, challenged by, verdict, action; what was dropped and why; what needs a human decision; the gate output; the commit SHA and the PR.
+Report: the door; that both reviewers were one model family and the different-model second opinion is absent; a table of finding, raised by, challenged by, verdict, action; what was dropped and why; what needs a human decision; the commit SHA and the PR.
