@@ -104,6 +104,7 @@ makefile() {
         printf '\t  pass) ;; \\\n'
         printf '\t  fail) exit 1 ;; \\\n'
         printf '\t  edit) echo x >> tracked.txt ;; \\\n'
+        printf '\t  commit) git -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q --allow-empty -m moved ;; \\\n'
         printf '\t  block) echo > "$$LG_READY"; read x < "$$LG_GO" ;; \\\n'
         printf '\t  child) ( exec bash "$$LG_CHILD" ) </dev/null >/dev/null 2>&1 & echo > "$$LG_READY" ;; \\\n'
         printf '\tesac\n'
@@ -172,6 +173,20 @@ check "switch true: exit 0 (must remain allowed)" '[ "$rc" = 0 ]'
 fixture sw4 '{"gate": {"skip_make_all_job": true}}'
 lg "$TMP/sw4" check
 check "skip_make_all_job true with the switch off: run, CI has no make all job" '[ "$rc" = 0 ] && grep -q "^run: " <<<"$out"'
+fixture sw6 '{"gate": {"skip_draft_gate": true, "skip_when_attested": true, "skip_make_all_job": true}}'
+makefile "$TMP/sw6" 'PARALLEL = ok'; save "$TMP/sw6" noharness
+lg "$TMP/sw6" check
+check "attested, skip_make_all_job true, no harness in PARALLEL: exit 2, make all would run nowhere" \
+    '[ "$rc" = 2 ] && grep -q "^cannot tell: CI has no make all job here and the gate runs no guard suite" <<<"$out"'
+LG_FIXTURE=pass lg "$TMP/sw6" run
+check "the same project: run stops at exit 2 and runs nothing" '[ "$rc" = 2 ] && [ ! -s "$LG_LOG" ]'
+fixture sw7 '{"gate": {"skip_make_all_job": true}}'
+makefile "$TMP/sw7" 'PARALLEL = ok'; save "$TMP/sw7" noharness
+lg "$TMP/sw7" check
+check "skip_make_all_job true, not attested, no harness: run (must remain allowed)" '[ "$rc" = 0 ] && grep -q "^run: " <<<"$out"'
+fixture sw8 '{"gate": {"skip_draft_gate": true, "skip_when_attested": true, "skip_make_all_job": true}}'
+lg "$TMP/sw8" check
+check "attested, skip_make_all_job true, harness-linux in PARALLEL: run (must remain allowed)" '[ "$rc" = 0 ] && grep -q "^run: " <<<"$out"'
 fixture sw5 '{"gate": "yes"}'
 lg "$TMP/sw5" check
 check "gate present and not an object: exit 2" '[ "$rc" = 2 ] && grep -q "^cannot tell: .skeleton/project.json" <<<"$out"'
@@ -275,6 +290,10 @@ fixture e || exit 1; E=$TMP/e
 LG_FIXTURE=edit lg "$E" run
 check "edit: exit 4 and no record" '[ "$rc" = 4 ] && [ -z "$(ls "$(common_dir "$E")/skeleton-gate-attest" 2>/dev/null)" ] && grep -q "recorded nothing" <<<"$out"'
 save "$E" edited
+fixture hm || exit 1; HM=$TMP/hm
+LG_FIXTURE=commit lg "$HM" run
+check "make all moves HEAD without changing the tree: exit 4 although the tree is recorded" \
+    '[ "$rc" = 4 ] && [ -n "$(ls "$(common_dir "$HM")/skeleton-gate-attest" 2>/dev/null)" ] && grep -q "recorded nothing" <<<"$out"'
 LG_FIXTURE=pass lg "$E" run
 check "pass on the edited tree: exit 0 (must remain allowed)" '[ "$rc" = 0 ]'
 

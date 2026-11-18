@@ -752,7 +752,14 @@ runs it once, just before a pull request is marked ready
   verdict: a head behind its base, a harness input among the changes, more files
   than the compare lists, or a base that moves before ready makes CI run
   everything anyway, and the local run is then spent.
-- **With the switch off, it always says skip.** That is the default and this
+- **Attested, no `make all` job and no guard suite: cannot tell.** With
+  `skip_when_attested` and `skip_make_all_job` both `true` and `PARALLEL` naming
+  neither `harness` nor `harness-linux`, CI has no `make all` job and the gate
+  runs no guard suite, so an attestation would stand for nothing and `make all`
+  would run nowhere. `check` exits 2 and `run` stops there; add `harness-linux`
+  to `PARALLEL`, or run `make all` by hand and post nothing.
+- **With the switch off, it says skip** unless `gate.skip_make_all_job` is
+  `true` (it then says run, above). That is the default and this
   skeleton's own setting: CI reads no attestation, so a local run would save
   nothing, and the first full feedback on a pull request is CI's run when it is
   marked ready. That is intended. A project turns `skip_when_attested` on, with

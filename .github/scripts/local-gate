@@ -33,7 +33,7 @@ usage() {
 LINE= TOP= TREE= HEADSHA= COMMON=
 
 # Reads gate.skip_when_attested and gate.skip_make_all_job. Exit 0: the switch is
-# JSON true; 3: it is not but skip_make_all_job is; 1: neither; 2: unreadable
+# JSON true; 4: both are; 3: only skip_make_all_job is; 1: neither; 2: unreadable
 # (the reason on stdout).
 read_project() {
     python3 -I -c '
@@ -51,9 +51,10 @@ gate = cfg.get("gate", {})
 if not isinstance(gate, dict):
     print("gate is not an object")
     sys.exit(2)
+no_job = gate.get("skip_make_all_job") is True
 if gate.get("skip_when_attested") is True:
-    sys.exit(0)
-sys.exit(3 if gate.get("skip_make_all_job") is True else 1)
+    sys.exit(4 if no_job else 0)
+sys.exit(3 if no_job else 1)
 ' "$1"
 }
 
@@ -69,7 +70,7 @@ parallel_has_harness() {
 
 # The first condition that answers decides; the answer is in LINE.
 cmd_check() {
-    local rc why out headtree rec attested
+    local rc why out headtree rec attested nojob=0
     LINE=
     if [ "${GITHUB_ACTIONS:-}" = true ]; then
         LINE="skip: running in GitHub Actions: CI's own run is the evidence"; return 1
@@ -79,6 +80,7 @@ cmd_check() {
     why=$(read_project "$TOP/.skeleton/project.json"); rc=$?
     case $rc in
         0) attested=1 ;;
+        4) attested=1 nojob=1 ;;
         3) attested=0 ;;
         1) LINE="skip: gate.skip_when_attested is not true in .skeleton/project.json: CI reads no attestation, so its run at ready is the gate"; return 1 ;;
         *) LINE="cannot tell: .skeleton/project.json: $why"; return 2 ;;
@@ -91,7 +93,10 @@ cmd_check() {
         parallel_has_harness; rc=$?
         case $rc in
             0) ;;
-            1) LINE="skip: PARALLEL names neither harness nor harness-linux: an attestation would stand for a gate that ran no guard suite, and a green verdict skips CI's make harness job"; return 1 ;;
+            1) if [ "$nojob" = 1 ]; then
+                   LINE="cannot tell: CI has no make all job here and the gate runs no guard suite, so an attestation would stand for nothing: add harness-linux to PARALLEL, or run make all by hand and post nothing"; return 2
+               fi
+               LINE="skip: PARALLEL names neither harness nor harness-linux: an attestation would stand for a gate that ran no guard suite, and a green verdict skips CI's make harness job"; return 1 ;;
             *) LINE="cannot tell: make gate-targets could not read PARALLEL"; return 2 ;;
         esac
     fi

@@ -238,7 +238,7 @@ when `.github/scripts/local-gate check` says run.** That is the run of record: a
 gate that passed before docs, review fixes or a rebase verified a tree that no
 longer exists. A local run earns its minutes only where CI trusts it in place
 of its own (`skip_when_attested`, below), so `check` says skip wherever that
-switch is off — the default and this skeleton's own setting — and CI's run at
+switch is off (unless `gate.skip_make_all_job` is true, where it says run) — the default and this skeleton's own setting — and CI's run at
 ready is then the first full feedback, by design. `local-gate run` holds one
 lock per clone and refuses a tree it already recorded: never again on a tree it
 already recorded, never two at once in one clone (`docs/sync.md` §
