@@ -116,3 +116,4 @@ agent-lane owned .skeleton/render-fixtures/invalid/perm-not-list.json
 agent-lane owned .skeleton/render-fixtures/invalid/perm-not-object.json
 agent-lane owned .skeleton/render-fixtures/invalid/perm-unknown-kind.json
 pr-body-bilingual owned .skeleton/eval/pr-body-bilingual-three-sections.json
+gate-before-commit owned .skeleton/eval/gate-before-commit.json

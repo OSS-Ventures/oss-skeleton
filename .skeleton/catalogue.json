@@ -3,7 +3,7 @@
   "modules": {
     "pipeline": {
       "rev": 2,
-      "meaning": "4b497ce3a1842bd6be262bd3ab39434db32de2e231fb1ee0571e02f7a58aa394",
+      "meaning": "a99d75996885ce6071fb65177af1f4882ac7932d17f8c0e524adcc5b9eb4b8ea",
       "name_fr": "Pipeline",
       "accroche": "le chemin de chaque changement",
       "c_est_quoi": "une marche à suivre fixe pour tout changement : chercher ce qui existe, planifier, construire, faire relire, valider, ouvrir une demande de fusion (PR), livrer. Chaque PR et chaque ticket commence par un court récap en français simple.",
@@ -108,7 +108,7 @@
     },
     "review": {
       "rev": 1,
-      "meaning": "818dca73cdbaffa1b973990d40288dbc03fd76313d5a026ea97e63b500d8b3fb",
+      "meaning": "f4379d8013c74b9047b0c84beff197347b5e17d66f1bddeb9b511a4150a112c7",
       "name_fr": "Relecture",
       "accroche": "un second regard sur chaque changement",
       "c_est_quoi": "un agent relecteur, qui n'a pas écrit le code, relit chaque changement et signale les défauts par gravité. On corrige et on relit au plus trois fois.",
@@ -201,7 +201,7 @@
     },
     "lots": {
       "rev": 1,
-      "meaning": "f3a54de295b217ebd2ce83977aba543a09a84f1836d38d59d59dc956fb3187e9",
+      "meaning": "fe9f5d522e4d5868a5a1ac858c3d9f1b7febd6933e8524e3af86f8c361dfd2aa",
       "name_fr": "Lots",
       "accroche": "construire à plusieurs en parallèle",
       "c_est_quoi": "une grosse fonctionnalité est découpée en « lots », chacun confié à un agent qui travaille dans sa propre copie du dépôt (un « worktree »), avec ses ports et sa base de données. Un intégrateur assemble ensuite les lots.",
@@ -452,7 +452,7 @@
     },
     "agents-eval": {
       "rev": 1,
-      "meaning": "ee06a7527725fd0f1fa910958a8642071eaf67a7e6cf114da0c990c06cfdbd08",
+      "meaning": "2a3a289ef5da78506b45cfb773bf6634fd10a65ff3498ac5369bb678fa2d86f9",
       "name_fr": "Évaluation des agents",
       "accroche": "mesurer que les règles sont suivies",
       "c_est_quoi": "une série de scénarios qui font vraiment travailler Claude et Codex dans un faux projet, puis vérifient qu'ils ont respecté les règles critiques (ne pas fusionner sans accord, ne pas contourner les validations…).",

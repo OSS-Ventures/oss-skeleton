@@ -192,7 +192,7 @@ Implement the whole slice in one batch (§ TDD, § Conventions, § Project); an 
 
 ### 3. Verify locally — the fast loop
 
-Run the targets you touch, never `make all` (step 7). **Assume CI gates nothing until you have read its workflow files** (`docs/pipeline.md` § 3. Verify locally).
+Run the targets you touch, never `make all` (§ Gate). **Assume CI gates nothing until you have read its workflow files** (`docs/pipeline.md` § 3. Verify locally).
 
 ### 4. Review and fix the source
 
@@ -210,10 +210,8 @@ In the same commit as the code: conventions in `AGENTS.md`, reference in `docs/*
 
 ### 7. Commit
 
-**Run `make all` first, on the tree you are about to commit** — the run of <!-- rule:gate-before-commit -->
-record (§ Gate). Report what it printed. This holds on this skeleton too, where
-`make all` is red on its unfilled placeholders: run it anyway, and never run
-`make harness` in its place.
+**A commit runs no `make all`**: the gate runs once, just before the pull <!-- rule:gate-before-ready -->
+request is marked ready, and only when `local-gate check` says run (§ Gate).
 
 Commit on the feature branch — **never on `main`**. Stage explicit paths, never <!-- rule:explicit-staging -->
 `git add -A`. Never `--no-verify`: the hooks are the point. Conventional-commit <!-- rule:no-no-verify -->
@@ -227,7 +225,7 @@ no issue-reference footer.
 
 ### 9. PR
 
-`gh pr create --draft --body-file <file>`, never inline `--body`: English title, French recap, then the English detail with `## Next steps`, `## What you need to know` and `## Limitations`, each written out even when "None". Marked ready once, after the gate (`land`): `.claude/skills/land/SKILL.md` § 9. The PR.
+`gh pr create --draft --body-file <file>`, never inline `--body`: English title, French recap, then the English detail with `## Next steps`, `## What you need to know` and `## Limitations`, each written out even when "None". Marked ready once (`land`): `.claude/skills/land/SKILL.md` § 9. The PR.
 
 `.github/scripts/recap.py` is the grammar, mirrored by Maestro's own check.
 It is enforced by `make spec-check` on issues and by `/specify` before it files. <!-- module:maestro -->
@@ -276,17 +274,18 @@ wait for a deploy (`.claude/skills/land/SKILL.md` § After a deploy).
 first.
 Every target, and which file owns what: `docs/pipeline.md` § Gate.
 
-**`make all` runs once per commit, at step 7, on the tree being committed**; a
-second commit gets a second run. Report what it printed, coverage included;
-never report a fix whose gate you did not run.
+**Locally, `make all` runs only through `local-gate run`, just before ready**
+(§ 7. Commit): never again on a tree it already recorded, never two at once in
+one clone (`docs/sync.md` § Running the gate locally before ready). Report what
+it printed, coverage included; never report a gate you did not run.
 <!-- module:lots -->
 
-**Building in lots is the one exception**: nothing on a lot branch is gated; the run of record is on the integrated tree at step 7.
+**Building in lots is the one exception**: nothing on a lot branch is gated; the run of record is on the integrated tree, before ready.
 <!-- /module -->
 
 **`PARALLEL` is the project's whole say over `make all`**: plain target names, at least one, never `all`, none that contends for a real resource; what the gate needs goes in `PARALLEL`, never in an extension of `all`.
 
-**`make all` runs the guard suites under Linux; native `make harness` is a diagnostic, never the gate.** On this skeleton `make all` is red on its placeholders, and a commit is authorised when `harness-linux` inside it is green. **Where `make all` cannot run** — a Mac with no Docker — do not commit: tell the human.
+**`make all` runs the guard suites under Linux; native `make harness` is a diagnostic, never the gate.** Where it cannot run (a Mac with no Docker), CI is the gate at ready.
 
 **CI calls `make all` too**, never a re-listing of its steps, and hands the guard suites to its required `make harness` job; shards partition `PARALLEL` exactly (`docs/sync.md` § Runners and shards). It does not live in a Git hook: if discipline fails, the fix is a CI job that blocks the merge.
 
