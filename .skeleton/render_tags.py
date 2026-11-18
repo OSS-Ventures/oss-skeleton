@@ -64,6 +64,9 @@ BLOCK_KEYS = ("workflow", "kinds", "required_jobs", "skip_default_branch_push")
 REQUIRED_KEYS = ("workflow", "kinds", "required_jobs")
 GATE_WORKFLOW = ".github/workflows/gate.yml"
 VERDICT_JOB = "tag verdict"
+TAG_VERDICT_JOB = "tag-verdict"
+CI_TAG_SCRIPT = ".github/scripts/ci-tag"
+TAG_VERDICT_TIMEOUT_MINUTES = 10
 MAX_REQUIRED_JOBS = 64
 MAX_JOB_NAME_LENGTH = 100
 WORKFLOW_RE = re.compile(r"\.github/workflows/[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.ya?ml")
@@ -155,6 +158,50 @@ def validate_release_tags(block, path, switches):
     _refuse_beside_switches(switches, path)
     return types.MappingProxyType({"workflow": workflow, "kinds": kinds, "required_jobs": jobs,
                                    "skip_default_branch_push": skip_push})
+
+
+def push_trigger_lines(config):
+    """The `push` trigger under `on:`: main alone without the block, so today's bytes; with it, the declared
+    kinds' tag filters too, and under skip_default_branch_push no push of main."""
+    declaration = config[BLOCK]
+    if declaration is None:
+        return ("push:", "  branches: [main]")
+    lines = ["# release_tags (.skeleton/project.json, docs/release-tags.md): a tag of an accepted kind, pushed by",
+             "# hand on a commit of main, runs every job of this workflow once more; `tag verdict` is its verdict.",
+             "push:"]
+    lines.append("  # release_tags.skip_default_branch_push: no run on a push of main."
+                 if declaration["skip_default_branch_push"] else "  branches: [main]")
+    lines.append("  tags:")
+    lines.extend("    - '%s'" % KINDS[kind].push_filter for kind in declaration["kinds"])
+    return tuple(lines)
+
+
+def tag_verdict_job_lines(config):
+    """The verdict of a tag's run, last in `jobs`; nothing without the block. With shards `gate` is the
+    aggregator, so the text is the same."""
+    if config[BLOCK] is None:
+        return ()
+    return ("",
+            "# release_tags (.skeleton/project.json, docs/release-tags.md): the verdict of a tag's run. On a tag",
+            "# only, once the three jobs it needs have finished whatever they concluded, `ci-tag verdict` checks",
+            "# the tag (a new tag of an accepted kind, on a commit of main) and that each of the three succeeded.",
+            "# Never a required check: every pull request and every push of main skips it.",
+            TAG_VERDICT_JOB + ":",
+            "  name: " + VERDICT_JOB,
+            "  needs: [harness, gate, action-pins]",
+            "  if: ${{ always() && github.ref_type == 'tag' }}",
+            "  " + GATE.runs_on_lines(config)[0],
+            "  timeout-minutes: %d" % TAG_VERDICT_TIMEOUT_MINUTES,
+            "  steps:",
+            "    - uses: " + GATE.CHECKOUT,
+            "      with:",
+            "        fetch-depth: 0",
+            "        persist-credentials: false",
+            "    - run: bash %s verdict" % CI_TAG_SCRIPT,
+            "      env:",
+            "        TAG_HARNESS: ${{ needs.harness.result }}",
+            "        TAG_MAKE_ALL: ${{ needs.gate.result }}",
+            "        TAG_PINS: ${{ needs.action-pins.result }}")
 
 
 def _checks(declaration):

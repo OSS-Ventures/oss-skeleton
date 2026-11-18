@@ -319,6 +319,13 @@ SKIP_PINS_OUTPUT; nothing otherwise.
 after it, its toolchain the `toolchain-flake` slot's and its readiness the
 `flake-packages-skip` slot's, under FLAKE_IF (FLAKE_DRAFT_IF with
 `skip_draft_gate`); nothing at all with `skip_flake_check_job`.
+`push-trigger`: under `on:`, after the pull request's, the `push` trigger: `branches: [main]` alone without a
+`release_tags` block; with one, its comment, the tags of the declared kinds (`tags`, one KINDS push_filter
+each, in KINDS order) and, with `skip_default_branch_push`, a comment in place of `branches`.
+`tag-verdict-job`: last in `jobs`, after `tested-tree-job`, with a `release_tags` block the `tag verdict` job
+(`tag-verdict`): on a tag only, `needs` the harness, `gate` and action pins whatever they concluded, no
+permission, token or cache, its checkout of depth 0 and `ci-tag verdict` fed the three results through `env`;
+nothing otherwise.
 `schedule-trigger`: under `on:`, with `skip_tested_tree` the nightly
 `schedule` (NIGHTLY_CRON); nothing otherwise.
 `decide-job`: first in `jobs`, the `decide` job — its `if` (the events its
@@ -389,8 +396,10 @@ the prefix and `-`; nothing otherwise.
 step per entry, same paths, `key` its restore's `cache-primary-key` output
 (the key computed once, before make all could change a hashed file), under
 that job's condition and SAVE_CONDITION (a push), or with `skip_tested_tree`
-NIGHTLY_SAVE_CONDITION (any run but a pull request's, the nightly included);
-nothing otherwise.
+NIGHTLY_SAVE_CONDITION (any run but a pull request's, the nightly included),
+then with a `release_tags` block BRANCH_SAVE_CONDITION (a tag's run saves none)
+and a comment saying so; nothing otherwise, and nothing at all with
+`release_tags.skip_default_branch_push`, where the restore's comment says so.
 `gate-aggregate`: nothing without shards; with them the `gate` job, still
 named `make all`, which fails unless every leg succeeded — the one check a
 branch protection names. With `skip_draft_gate` it also passes when the legs
@@ -877,17 +886,23 @@ def gate_toolchain_lines(config):
     return lines
 
 
+def _pushless(config):
+    """release_tags.skip_default_branch_push: no push of main runs gate.yml, so it saves no cache."""
+    return config["release_tags"] is not None and config["release_tags"]["skip_default_branch_push"]
+
+
 def gate_cache_restore_lines(config):
     """gate.cache's restores, under the make all job's condition (render_cache.py)."""
     return CACHE.cache_restore_lines(config["gate"][GATE.GATE_CACHE], GATE.gate_step_if(config),
-                                     nightly=config["gate"][GATE.SKIP_TESTED_TREE])
+                                     nightly=config["gate"][GATE.SKIP_TESTED_TREE], pushless=_pushless(config))
 
 
 def gate_cache_save_lines(config):
     """gate.cache's saves, under the make all job's condition and a push's, or with skip_tested_tree any run but a
     pull request's (render_cache.py)."""
     return CACHE.cache_save_lines(config["gate"][GATE.GATE_CACHE], GATE.gate_step_if(config),
-                                  nightly=config["gate"][GATE.SKIP_TESTED_TREE])
+                                  nightly=config["gate"][GATE.SKIP_TESTED_TREE],
+                                  branch_only=config["release_tags"] is not None, pushless=_pushless(config))
 
 
 def flake_check_job_lines(config):
@@ -911,6 +926,8 @@ def _build_slots():
                   "harness-head": GATE.harness_head_lines, "draft-skip-note": GATE.draft_skip_note_lines,
                   "pins-head": GATE.pins_head_lines, "flake-check-job": flake_check_job_lines,
                   "gate-cache-restore": gate_cache_restore_lines, "gate-cache-save": gate_cache_save_lines})
+    # The release_tags block's shapes (render_tags.py): the push trigger and the verdict of a tag's run.
+    slots.update({"push-trigger": TAGS.push_trigger_lines, "tag-verdict-job": TAGS.tag_verdict_job_lines})
     # The proof switches' shapes (render_proof.py).
     slots.update({"schedule-trigger": PROOF.schedule_trigger_lines, "decide-job": PROOF.decide_job_lines,
                   "tested-tree-job": PROOF.tested_tree_job_lines, "gate-ran": PROOF.gate_ran_lines,

@@ -34,8 +34,7 @@ permissions:
 on:
   pull_request:
     # oss-skeleton:insert pull-request-types
-  push:
-    branches: [main]
+  # oss-skeleton:insert push-trigger
   # oss-skeleton:insert schedule-trigger
 
 # No `concurrency:` unless the project sets `cancel_superseded_pr_runs`. A
@@ -155,3 +154,4 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   # oss-skeleton:insert tested-tree-job
+  # oss-skeleton:insert tag-verdict-job

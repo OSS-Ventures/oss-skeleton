@@ -4,8 +4,7 @@ name: render fixture gate proof
 on:
   pull_request:
     # oss-skeleton:insert pull-request-types
-  push:
-    branches: [main]
+  # oss-skeleton:insert push-trigger
   # oss-skeleton:insert schedule-trigger
 # oss-skeleton:insert gate-concurrency
 jobs:
@@ -55,3 +54,4 @@ jobs:
     steps:
       - run: echo pins
   # oss-skeleton:insert tested-tree-job
+  # oss-skeleton:insert tag-verdict-job

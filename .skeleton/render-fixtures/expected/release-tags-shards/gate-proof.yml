@@ -1,0 +1,263 @@
+# Render fixture: the proof switches' slots, in gate.yml's job layout.
+# required check reads as green. This project turns it on, so the harness,
+# action pins and flake check jobs skip on a draft too, under the same
+# condition, and all four run again when the draft is marked ready.
+# `cancel_superseded_pr_runs` is the `concurrency` below.
+name: render fixture gate proof
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  # release_tags (.skeleton/project.json, docs/release-tags.md): a tag of an accepted kind, pushed by
+  # hand on a commit of main, runs every job of this workflow once more; `tag verdict` is its verdict.
+  push:
+    branches: [main]
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+-rc[1-9]*'
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+jobs:
+  # gate.skip_tested_tree, gate.skip_when_checked_by, gate.skip_when_attested (.skeleton/project.json,
+  # docs/sync.md § Cheaper pull request runs): may this run skip work a proof already covers? It
+  # reads the change, never runs it. Never a required check, and only an output of exactly `true`
+  # skips: a decision that failed, was skipped or was cancelled leaves its outputs empty, and every
+  # job reading them runs (each opens its condition with always()).
+  decide:
+    name: gate decision
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # A job's permissions replace the workflow's: each read below only with the switch that needs it.
+    permissions:
+      contents: read
+      statuses: read
+    outputs:
+      skip_harness: ${{ steps.verdict.outputs.gated }}
+      skip_make_all: ${{ steps.verdict.outputs.gated }}
+    steps:
+      # A pull request: is its head already gated (.github/scripts/gate-verdict)? The script and
+      # what it classifies by come from the event's base commit, never from the pull request.
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: |
+            .github/scripts/gate-verdict
+            .github/scripts/harness-inputs
+            .skeleton/manifest
+            .skeleton/project.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - id: verdict
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: bash .github/scripts/gate-verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERDICT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          VERDICT_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          VERDICT_BASE_REF: ${{ github.base_ref }}
+          VERDICT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          VERDICT_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          VERDICT_ATTEST: "true"
+
+  harness:
+    name: make harness
+    needs: decide
+    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true) && needs.decide.outputs.skip_harness != 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Depth 2: the commit this run checks out and its first parent, which the router
+          # below reads its scripts from.
+          fetch-depth: 2
+      # gate.route_harness (.skeleton/project.json, docs/sync.md § Cheaper pull request runs): a change that
+      # touches no harness input runs the doc checks when it changes a doc, and nothing otherwise; any
+      # other change, or any doubt, runs the whole harness.
+      - id: route
+        name: "Does this change touch a harness input?"
+        env:
+          SKELETON_EVENT_NAME: ${{ github.event_name }}
+          SKELETON_BASE_REF: ${{ github.base_ref }}
+          SKELETON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SKELETON_BEFORE: ${{ github.event.before }}
+        run: |
+          # gate.route_harness: the router, the classifier, the manifest and project.json are read
+          # from HEAD^1 (the base tip, or the pushed commit's parent), never from the change itself.
+          set -u
+          scope=full
+          dir=$RUNNER_TEMP/skeleton-route
+          for f in .github/scripts/harness-route .github/scripts/harness-inputs .skeleton/manifest .skeleton/project.json; do
+            mkdir -p "$dir/$(dirname "$f")" && git show "HEAD^1:$f" >"$dir/$f" 2>/dev/null || { dir=; break; }
+          done
+          if [ -n "$dir" ]; then
+            scope=$(python3 -I "$dir/.github/scripts/harness-route" 2>"$RUNNER_TEMP/skeleton-route.log") || scope=full
+          fi
+          case $scope in full | docs | none) ;; *) scope=full ;; esac
+          echo "scope=$scope" >>"$GITHUB_OUTPUT"
+          echo "harness scope: $scope ($(tail -n 1 "$RUNNER_TEMP/skeleton-route.log" 2>/dev/null))" >>"$GITHUB_STEP_SUMMARY"
+      - run: echo install
+        if: steps.route.outputs.scope != 'none'
+      - run: make harness
+        if: steps.route.outputs.scope != 'docs' && steps.route.outputs.scope != 'none'
+      - if: steps.route.outputs.scope == 'docs'
+        name: The doc checks alone
+        run: make harness-docs
+
+  # One leg per shard, each running only its own targets (`make gate-shard`).
+  gate-shard:
+    name: "gate-shard (${{ matrix.shard }})"
+    needs: decide
+    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true) && needs.decide.outputs.skip_make_all != 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: "web"
+            targets: "lint types"
+          - shard: "api"
+            targets: "coverage"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: targets
+        run: echo "filled=true" >> "$GITHUB_OUTPUT"
+      # gate.cache (.skeleton/project.json, docs/sync.md § Restoring a toolchain cache in the gate):
+      # each cache is restored here, on every run, from the newest entry main saved;
+      # only a push to main saves one, after this job's own run passed (the steps at the end).
+      - name: "Restore the go cache"
+        id: restore-go
+        if: "steps.targets.outputs.filled == 'true'"
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          key: "go-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('**/go.sum') }}-${{ github.run_id }}"
+          path: |
+            ~/go/pkg/mod
+          restore-keys: "go-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('**/go.sum') }}-"
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true'"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          npm ci
+      - if: steps.targets.outputs.filled == 'true'
+        run: make gate-shard
+        env:
+          SKELETON_GATE_TARGETS: ${{ matrix.targets }}
+      # gate.cache: saved by a push to main alone, after this job's own run passed (with
+      # shards, this leg's alone: another leg may still fail), under the key its restore
+      # computed; a pull request's run reaches no save step.
+      # With release_tags a tag's run never saves: an entry saved there would sit in that tag's own scope.
+      - name: "Save the go cache"
+        if: "steps.targets.outputs.filled == 'true' && github.event_name == 'push' && github.ref_type == 'branch'"
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          key: "${{ steps.restore-go.outputs.cache-primary-key }}"
+          path: |
+            ~/go/pkg/mod
+
+  # The one required check: it keeps the name `make all`, and succeeds only when every
+  # leg did, which an unfilled gate's legs do, having skipped their steps.
+  # On a draft pull request the legs are skipped, and that skip alone passes too.
+  # A run the gate decision proved would only repeat a passing one skips the legs, and that
+  # skip passes too.
+  gate:
+    name: make all
+    needs: [gate-shard, decide]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every shard passed
+        env:
+          SHARDS_RESULT: ${{ needs.gate-shard.result }}
+          DRAFT_PULL_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == true }}
+          DECIDED_SKIP: ${{ needs.decide.outputs.skip_make_all == 'true' }}
+        run: |
+          if [ "$SHARDS_RESULT" = skipped ] && [ "$DRAFT_PULL_REQUEST" = true ]; then
+            echo "gate-shard skipped on a draft pull request: it runs once the pull request is ready for review"
+            exit 0
+          fi
+          if [ "$SHARDS_RESULT" = skipped ] && [ "$DECIDED_SKIP" = true ]; then
+            echo "gate-shard skipped: the gate decision found this run would only repeat one that passed"
+            exit 0
+          fi
+          if [ "$SHARDS_RESULT" != success ]; then
+            echo "gate-shard finished as $SHARDS_RESULT" >&2
+            exit 1
+          fi
+
+  # The tests a pull request adds or changes, re-run SKELETON_FLAKE_RUNS times (`make
+  # flake-check`, docs/pipeline.md § Gate): a test that fails once in a few runs
+  # is caught before it reaches main. Pull requests only, and never a required
+  # check. One job whatever the gate's shards: it runs only the changed tests.
+  # fetch-depth 2 holds the merge commit GitHub tests and its first parent, the
+  # base branch's tip, so HEAD^1 is the pull request's base. No token: it is no
+  # verdict job, so a project installing private packages skips it.
+  flake-check:
+    name: flake check
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: targets
+        name: Is the flake check filled in?
+        run: |
+          # `make flake-ready` says whether the project's `test-changed` is filled
+          # in; a project synced before it existed has none, and skips here. A
+          # project installing private packages skips too: this job never holds
+          # the token, so its install could only fail.
+          not_ready=
+          if [ -z "$not_ready" ] && not_ready=$(make -s flake-ready 2>&1); then
+            echo "filled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "filled=false" >> "$GITHUB_OUTPUT"
+            echo "⏭️ Skipped — $not_ready" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true'"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          npm ci
+      - if: steps.targets.outputs.filled == 'true'
+        run: make flake-check SKELETON_FLAKE_BASE="$(git rev-parse HEAD^1)"
+
+  action-pins:
+    name: action pins
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo pins
+
+  # release_tags (.skeleton/project.json, docs/release-tags.md): the verdict of a tag's run. On a tag
+  # only, once the three jobs it needs have finished whatever they concluded, `ci-tag verdict` checks
+  # the tag (a new tag of an accepted kind, on a commit of main) and that each of the three succeeded.
+  # Never a required check: every pull request and every push of main skips it.
+  tag-verdict:
+    name: tag verdict
+    needs: [harness, gate, action-pins]
+    if: ${{ always() && github.ref_type == 'tag' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash .github/scripts/ci-tag verdict
+        env:
+          TAG_HARNESS: ${{ needs.harness.result }}
+          TAG_MAKE_ALL: ${{ needs.gate.result }}
+          TAG_PINS: ${{ needs.action-pins.result }}

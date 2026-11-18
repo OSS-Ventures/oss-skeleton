@@ -62,7 +62,8 @@ done
 PROOF_CONFIGS="gate-proofs-off gate-noop-jobs gate-draft-all gate-tested-tree gate-tested-tree-shards gate-tested-noop gate-verdict-app
                gate-verdict-attest gate-route gate-proofs-all gate-proofs-all-shards gate-proofs-noop
                gate-route-tested gate-route-tested-shards gate-route-tested-noop
-               gate-small-runs-on gate-small-runs-on-shards gate-timeouts gate-timeouts-shards"
+               gate-small-runs-on gate-small-runs-on-shards gate-timeouts gate-timeouts-shards
+               release-tags release-tags-push-off release-tags-shards"
 for name in $PROOF_CONFIGS; do
     TEMPLATES=$FX/templates-proof render_to "$FX/configs/$name.json" "$TMP/golden-$name"
     check "renders the $name config through the proof fixture" '[ "$rc" -eq 0 ]'
@@ -1396,6 +1397,78 @@ PY
     done < "$TMP/proof.out"
 else
     nok "the proof shape check needs PyYAML, as make harness does (python3 -m pip install pyyaml)"
+fi
+
+# --- release_tags shapes: the trigger, the verdict job and the saves, read off the three goldens -------------------
+if python3 -c 'import yaml' 2>/dev/null; then
+    python3 - "$TMP" <<'PY' > "$TMP/release-tags.out" 2>&1
+import re, sys, yaml
+tmp = sys.argv[1]
+def expect(cond, what):
+    print(("ok   " if cond else "FAIL ") + what)
+def read(name):
+    with open("%s/golden-%s/gate-proof.yml" % (tmp, name), encoding="utf-8") as f:
+        return f.read()
+def doc(name):
+    return yaml.safe_load(read(name))
+def on(d):
+    return d.get("on", d.get(True))
+STAGING = "staging-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[1-9]*"
+PREPROD = "v[0-9]+.[0-9]+.[0-9]+-rc[1-9]*"
+PRODUCTION = "v[0-9]+.[0-9]+.[0-9]+"
+CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+def verdict(runs_on, gate):
+    return {"name": "tag verdict", "needs": ["harness", gate, "action-pins"],
+            "if": "${{ always() && github.ref_type == 'tag' }}", "runs-on": runs_on, "timeout-minutes": 10,
+            "steps": [{"uses": CHECKOUT, "with": {"fetch-depth": 0, "persist-credentials": False}},
+                      {"run": "bash .github/scripts/ci-tag verdict",
+                       "env": {"TAG_HARNESS": "${{ needs.harness.result }}", "TAG_MAKE_ALL": "${{ needs.%s.result }}" % gate,
+                               "TAG_PINS": "${{ needs.action-pins.result }}"}}]}
+CASES = (("release-tags", "ubuntu-latest", {"branches": ["main"], "tags": [STAGING, PREPROD, PRODUCTION]}),
+         ("release-tags-shards", "ubuntu-24.04", {"branches": ["main"], "tags": [PREPROD, PRODUCTION]}),
+         ("release-tags-push-off", "ubuntu-latest", {"tags": [STAGING]}))
+for name, runner, push in CASES:
+    d, text = doc(name), read(name)
+    expect(on(d)["push"] == push, "%s: on.push is %r" % (name, push))
+    expect("schedule" not in on(d), "%s: no schedule trigger" % name)
+    last = list(d["jobs"])[-1]
+    expect(last == "tag-verdict", "%s: tag-verdict is the last job" % name)
+    expect(d["jobs"].get("tag-verdict") == verdict(runner, "gate"), "%s: the tag-verdict job equals the spec" % name)
+    expect(d["jobs"]["tag-verdict"]["runs-on"] == d["jobs"]["harness"]["runs-on"], "%s: tag-verdict runs on the harness label" % name)
+    expect("permissions" not in d["jobs"]["tag-verdict"] and not any("secrets." in str(s) or "github.token" in str(s) for s in d["jobs"]["tag-verdict"]["steps"]),
+           "%s: tag-verdict holds no permissions, secret or token" % name)
+    expect("tag verdict" in text and "# release_tags (.skeleton/project.json, docs/release-tags.md)" in text, "%s: the comments are rendered" % name)
+def steps_of(d):
+    return [s for job in d["jobs"].values() for s in job.get("steps", []) if isinstance(s, dict)]
+shards = doc("release-tags-shards")
+expect(shards["jobs"]["gate"]["name"] == "make all" and "gate-shard" in shards["jobs"], "release-tags-shards: gate is the aggregator")
+for name in ("release-tags", "release-tags-shards"):
+    d = doc(name)
+    saves = [s for s in steps_of(d) if str(s.get("uses", "")).startswith("actions/cache/save@")]
+    restores = [s for s in steps_of(d) if str(s.get("uses", "")).startswith("actions/cache/restore@")]
+    expect(len(saves) == 1 and saves[0]["if"].endswith("github.event_name == 'push' && github.ref_type == 'branch'"),
+           "%s: the save ends with the push term and the branch term" % name)
+    expect(len(restores) == 1 and "ref_type" not in restores[0]["if"], "%s: the restore has no branch term" % name)
+    expect("# With release_tags a tag's run never saves: an entry saved there would sit in that tag's own scope." in read(name),
+           "%s: the save comment is rendered" % name)
+    expect("only a push to main saves one" in read(name), "%s: the restore keeps its sentence (the push is kept)" % name)
+off = doc("release-tags-push-off")
+off_text = read("release-tags-push-off")
+expect(len([s for s in steps_of(off) if str(s.get("uses", "")).startswith("actions/cache/restore@")]) == 1
+       and not [s for s in steps_of(off) if str(s.get("uses", "")).startswith("actions/cache/save@")],
+       "release-tags-push-off: one restore and no save")
+expect("this workflow saves none" in off_text and "only a push to main saves one" not in off_text,
+       "release-tags-push-off: the restore comment says this workflow saves none")
+expect("# release_tags.skip_default_branch_push: no run on a push of main." in off_text, "release-tags-push-off: the skip comment is rendered")
+plain = doc("gate-proofs-off")
+expect(on(plain)["push"] == {"branches": ["main"]}, "gate-proofs-off: on.push is still the branches of main (must remain allowed)")
+expect("tag-verdict" not in plain["jobs"], "gate-proofs-off: no tag-verdict job (must remain allowed)")
+PY
+    while IFS= read -r line; do
+        case "$line" in "ok   "*) ok "${line#ok   }" ;; "FAIL "*) nok "${line#FAIL }" ;; *) nok "release_tags shapes: $line" ;; esac
+    done < "$TMP/release-tags.out"
+else
+    nok "the release_tags shape check needs PyYAML, as make harness does (python3 -m pip install pyyaml)"
 fi
 
 # --- every slot is exercised and documented ------------------------------------
