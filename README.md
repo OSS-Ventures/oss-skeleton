@@ -153,7 +153,7 @@ agents [agents.md](https://agents.md) lists. The guards are not portable:
 | `.github/agent-*` | The write boundary, the brief parser, the migration checks Maestro runs, the issue closer, their suites, and the migration config a project fills in |
 | `.maestro.yml` | The Maestro config, an unfilled template until a project adopts Maestro; the one source of the write boundary's lists |
 | `.github/scripts/` | The repository checks, the parallel runner `make harness` uses, the Linux harness and its Dockerfile, the ruff check, and the helpers the sync runs |
-| `.githooks/` | Protected-branch guard, enforced by Git for every client |
+| `.githooks/` | Protected-branch guard and the variable-file secret check, enforced by Git for every client |
 | `.claude/hooks/` | Agent guards: destructive commands, commands that would print a credential file, and the plan challenge |
 | `.claude/bin/` | Launchers: `codex-run`, `tf-apply`, `gcloud-read`, `lot`, and the `docs-check` and `allowlist-reach` checks |
 | `.claude/agents/`, `.claude/skills/` | The `oss-reviewer` and `oss-audit` agents, and the `full-review`, `specify`, `artifact-port` and `oss-audit` skills |
