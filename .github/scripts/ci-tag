@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# The one tag rule of the release-tags module: what a tag name is, and whether a tag push may be trusted.
+# The declaration is the `release_tags` block of .skeleton/project.json, read through .skeleton/render_tags.py.
+#
+#   ci-tag kind <name>   print production|preprod|staging and exit 0; a name of no kind exits 1 with nothing
+#                        on stdout. Needs no repository, no config and no network.
+#   ci-tag verify        a tag job's first step: the push event created this exact tag, the name is an accepted
+#                        kind, its peeled commit is GITHUB_SHA, the checkout's HEAD, and on the first-parent
+#                        chain of refs/remotes/origin/main. Appends kind=<kind> to $GITHUB_OUTPUT; stdout stays empty.
+#   ci-tag verdict       what gate.yml's `tag verdict` job runs: the same checks, then TAG_HARNESS, TAG_MAKE_ALL
+#                        and TAG_PINS must each be exactly `success`, then `make -s gate-ready` must exit 0.
+#                        One line goes to $GITHUB_STEP_SUMMARY when it is set. stdout stays empty.
+#
+# Inputs, from the environment only: GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_REF, GITHUB_REF_NAME,
+# GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_RUN_ID, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY; for verdict alone
+# TAG_HARNESS, TAG_MAKE_ALL, TAG_PINS. No other variable is read, and none of them is fetched over a network:
+# the job's own checkout (fetch-depth: 0) is the fetch of main this reads.
+# Exit: 0 means yes; 1 means everything else, a usage error included. Each cause goes to stderr as
+# `::error::<cause>`, or as `  note: <cause>` while QUIET is non-empty. A pushed name appears in a message only
+# after it is classified. Any doubt is a no. Needs bash, git, jq and python3, plus make for verdict.
+set -uo pipefail
+export LC_ALL=C
+unset GH_HOST GH_REPO GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_NAMESPACE \
+  GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM \
+  GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_REPLACE_REF_BASE GIT_GRAFT_FILE
+export GIT_NO_REPLACE_OBJECTS=1
+QUIET=""
+DECL=""
+CHAIN=""
+KIND=""
+REPO=""
+TAGNAME=""
+LAST_CAUSE=""
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+READER=$ROOT/.skeleton/render_tags.py
+HEX40='^([0-9a-f]{40}|[0-9a-f]{64})$'
+SAFE_RE='^[A-Za-z0-9 ._/()-]{1,64}$'
+MAIN_REF=refs/remotes/origin/main
+USAGE="usage: ci-tag kind <name> | verify | verdict"
+
+# why prints a cause; under QUIET it is a plain note, not an annotation.
+why() {
+  LAST_CAUSE=$*
+  if [[ -n $QUIET ]]; then echo "  note: $*" >&2; else echo "::error::$*" >&2; fi
+}
+
+# safe prints outside text only when it is plain, else (unreadable).
+safe() { if [[ $1 =~ $SAFE_RE ]]; then echo "$1"; else echo '(unreadable)'; fi; }
+
+# kind_of <name>: prints the kind; any exit but 0 means no kind. The name is one argument, never an option.
+kind_of() {
+  local k
+  k=$(python3 -I "$READER" --kind="$1" 2> /dev/null) || return 1
+  case $k in staging | preprod | production) echo "$k" ;; *) return 1 ;; esac
+}
+
+# load_declaration work: sets DECL from the work tree's project.json.
+load_declaration() {
+  local top errf rc line
+  top=$(git rev-parse --show-toplevel 2> /dev/null) || { why "not in a git work tree"; return 1; }
+  errf=$(mktemp) || { why "cannot make a temporary file"; return 1; }
+  DECL=$(python3 -I "$READER" --declaration "$top/.skeleton/project.json" 2> "$errf")
+  rc=$?
+  line=$(sed -n 1p "$errf")
+  rm -f "$errf"
+  case $rc in
+    0) return 0 ;;
+    1) why "no release_tags block is declared"; return 1 ;;
+    *) why "the release_tags declaration is invalid: $(safe "$line")"; return 1 ;;
+  esac
+}
+
+kind_accepted() { jq -e --arg k "$1" '.kinds | index($k) != null' <<< "$DECL" > /dev/null 2>&1; }
+
+# main_chain sets CHAIN once: main's first-parent chain, from the checkout's own refs/remotes/origin/main.
+main_chain() {
+  local shallow
+  [[ -z $CHAIN ]] || return 0
+  git rev-parse --verify -q "$MAIN_REF^{commit}" > /dev/null 2>&1 \
+    || { why "refs/remotes/origin/main is missing: fetch it"; return 1; }
+  shallow=$(git rev-parse --is-shallow-repository 2> /dev/null)
+  [[ $shallow == false ]] || { why "the history is shallow: fetch it in full (fetch-depth: 0)"; return 1; }
+  CHAIN=$(git rev-list --first-parent "$MAIN_REF" -- 2> /dev/null) || { CHAIN=""; why "cannot walk refs/remotes/origin/main"; return 1; }
+}
+
+# on_main <sha>: the commit is on main's first-parent chain.
+on_main() {
+  main_chain || return 1
+  grep -Fxq -- "$1" <<< "$CHAIN" || { why "the commit is not on the first-parent chain of refs/remotes/origin/main"; return 1; }
+}
+
+# event_holds: the push event created this tag, and nothing else.
+event_holds() {
+  jq -e --arg r "$GITHUB_REF" 'type == "object" and .ref == $r' "$GITHUB_EVENT_PATH" > /dev/null 2>&1 \
+    || { why "the event payload is unreadable or names another ref"; return 1; }
+  jq -e '.created == true' "$GITHUB_EVENT_PATH" > /dev/null 2>&1 || { why "the push did not create the tag"; return 1; }
+  jq -e '.deleted == false and .forced == false' "$GITHUB_EVENT_PATH" > /dev/null 2>&1 \
+    || { why "the push deleted or forced the tag"; return 1; }
+}
+
+# tag_holds: the checks verify and verdict share; the first that fails is the cause.
+tag_holds() {
+  local v peeled head
+  for v in GITHUB_EVENT_NAME GITHUB_EVENT_PATH GITHUB_SHA GITHUB_REF GITHUB_REF_NAME; do
+    [[ -n ${!v:-} ]] || { why "$v is required"; return 1; }
+  done
+  [[ $GITHUB_EVENT_NAME == push ]] || { why "the event is not a push"; return 1; }
+  [[ $GITHUB_REF == "refs/tags/$GITHUB_REF_NAME" ]] || { why "GITHUB_REF is not refs/tags/ plus GITHUB_REF_NAME"; return 1; }
+  KIND=$(kind_of "$GITHUB_REF_NAME") || { why "the pushed name is not a release tag name"; return 1; }
+  TAGNAME=$GITHUB_REF_NAME
+  event_holds || return 1
+  [[ $GITHUB_SHA =~ $HEX40 ]] || { why "GITHUB_SHA is not a full commit id"; return 1; }
+  on_main "$GITHUB_SHA" || return 1
+  load_declaration || return 1
+  kind_accepted "$KIND" || { why "$KIND tags are not accepted by the declaration"; return 1; }
+  peeled=$(git rev-parse --verify -q "refs/tags/$TAGNAME^{commit}" 2> /dev/null) || { why "cannot read the tag in the checkout"; return 1; }
+  head=$(git rev-parse --verify -q 'HEAD^{commit}' 2> /dev/null) || { why "cannot read HEAD"; return 1; }
+  [[ $peeled == "$GITHUB_SHA" ]] || { why "the tag does not peel to GITHUB_SHA"; return 1; }
+  [[ $head == "$GITHUB_SHA" ]] || { why "the checkout is not the tagged commit"; return 1; }
+}
+
+cmd_kind() {
+  [[ $# -eq 1 ]] || { why "$USAGE"; return 1; }
+  kind_of "$1" || { why "not a release tag name"; return 1; }
+}
+
+cmd_verify() {
+  [[ $# -eq 0 ]] || { why "$USAGE"; return 1; }
+  [[ -n ${GITHUB_OUTPUT:-} ]] || { why "GITHUB_OUTPUT is required"; return 1; }
+  tag_holds || return 1
+  echo "kind=$KIND" >> "$GITHUB_OUTPUT" || { why "cannot write GITHUB_OUTPUT"; return 1; }
+}
+
+# summarize <line>: one line to the step summary; a failed write is a warning only.
+summarize() {
+  [[ -n ${GITHUB_STEP_SUMMARY:-} ]] || return 0
+  { printf '%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"; } 2> /dev/null || echo "::warning::cannot write GITHUB_STEP_SUMMARY" >&2
+}
+
+verdict_holds() {
+  local v val top
+  tag_holds || return 1
+  for v in TAG_HARNESS TAG_MAKE_ALL TAG_PINS; do
+    val=${!v:-}
+    [[ $val == success ]] && continue
+    if [[ -z $val ]]; then why "$v is unset"; else why "$v is $(safe "$val"), not success"; fi
+    return 1
+  done
+  top=$(git rev-parse --show-toplevel 2> /dev/null) || { why "not in a git work tree"; return 1; }
+  (cd "$top" && make -s gate-ready > /dev/null 2>&1) || { why "make gate-ready failed: the gate has an unfilled target"; return 1; }
+}
+
+cmd_verdict() {
+  [[ $# -eq 0 ]] || { why "$USAGE"; return 1; }
+  if verdict_holds; then
+    summarize "tag verdict $TAGNAME: green"
+    return 0
+  fi
+  if [[ -n $TAGNAME ]]; then summarize "tag verdict $TAGNAME: red: $LAST_CAUSE"; else summarize "tag verdict: red: $LAST_CAUSE"; fi
+  return 1
+}
+
+main() {
+  local sub=${1:-}
+  [[ $# -eq 0 ]] || shift
+  case $sub in
+    kind) cmd_kind "$@" ;;
+    verify) cmd_verify "$@" ;;
+    verdict) cmd_verdict "$@" ;;
+    *) why "$USAGE"; return 1 ;;
+  esac
+}
+
+main "$@"
+exit $?
