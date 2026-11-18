@@ -67,6 +67,7 @@ no key anywhere that this header does not list:
       "docs_check": {...}                      optional
       "delivery": {...}                        optional
       "features": {...}                        optional
+      "release_tags": {...}                    optional
     }
 
 `runs_on` is the runner label of every job of gate.yml but the few small ones `gate.small_runs_on` may
@@ -185,6 +186,15 @@ a module it does not name is unanswered (the sync asks it), absent meaning every
 module on. Its rules live in
 render_features.py, loaded the same way; `.skeleton/features` is its CLI.
 
+`release_tags` is validated and never rendered here: which kinds of release tag the project accepts, the
+workflow and jobs that make a tag's verdict, and whether a push to the default branch is suppressed —
+
+    "release_tags": {"workflow": ".github/workflows/<file>.yml", "kinds": ["staging", ...],
+                     "required_jobs": ["<job>", ...], "skip_default_branch_push": <bool>}
+
+Its table of kinds, its rules and its reader (`render_tags.py --declaration`, `--kind`, `--select`) live in
+render_tags.py, loaded the same way.
+
 ROLES names the roles a template can place, ROLE_PROFILES the profiles each
 renders, in order: the one role, `gate`, renders `base` followed by `gate` —
 exactly what gate.yml's gate job runs. `gate` adds to `base` and replaces
@@ -247,7 +257,7 @@ line per dropped key on stderr, exit 0. It is an envelope migration: from v1
 the top-level `command_permissions` and the profiles `implementer`, `opencode`
 and `referee` are dropped whatever they hold, `version` becomes 3, and the
 remainder must then validate as v3 — so a malformed `base` or `gate`, an
-unknown key, a cache in `base` or `gate`, `runs_on`, `shards`, `gate`, `preview`, `action_pins` or `features` in a file that
+unknown key, a cache in `base` or `gate`, `runs_on`, `shards`, `gate`, `preview`, `action_pins`, `features` or `release_tags` in a file that
 predates them, NaN, a duplicate key or any other version exits 2 naming the
 JSON path and the rule, with nothing on stdout. A v3 file that validates comes
 back byte for byte with an empty stderr; one that does not exits 2.
@@ -309,6 +319,13 @@ SKIP_PINS_OUTPUT; nothing otherwise.
 after it, its toolchain the `toolchain-flake` slot's and its readiness the
 `flake-packages-skip` slot's, under FLAKE_IF (FLAKE_DRAFT_IF with
 `skip_draft_gate`); nothing at all with `skip_flake_check_job`.
+`push-trigger`: under `on:`, after the pull request's, the `push` trigger: `branches: [main]` alone without a
+`release_tags` block; with one, its comment, the tags of the declared kinds (`tags`, one KINDS push_filter
+each, in KINDS order) and, with `skip_default_branch_push`, a comment in place of `branches`.
+`tag-verdict-job`: last in `jobs`, after `tested-tree-job`, with a `release_tags` block the `tag verdict` job
+(`tag-verdict`): on a tag only, `needs` the harness, `gate` and action pins whatever they concluded, no
+permission, token or cache, its checkout of depth 0 and `ci-tag verdict` fed the three results through `env`;
+nothing otherwise.
 `schedule-trigger`: under `on:`, with `skip_tested_tree` the nightly
 `schedule` (NIGHTLY_CRON); nothing otherwise.
 `decide-job`: first in `jobs`, the `decide` job — its `if` (the events its
@@ -364,6 +381,9 @@ step, id `skip`, reading `github.event_name`, `github.base_ref`, the
 repository's default branch and the space-joined globs through its `env`, and
 writing `skip=true` only on a pull request into the default branch whose every
 changed file is printable ASCII and matches one; nothing otherwise.
+`gate-ready-tag`: right after the make all job's readiness step, before `gate-cache-restore`, with a `release_tags`
+block the step that fails the job (each leg) on a tag whose gate is not filled in (`filled` is not `true`),
+`A release tag runs the whole gate`, with no `env`; nothing otherwise.
 `gate-run`: the job's last step, `make all` under the readiness condition (and
 SKIP_CONDITION with `skip_paths`) —
 with shards `make gate-shard`, the leg's targets handed over in the step's
@@ -379,8 +399,10 @@ the prefix and `-`; nothing otherwise.
 step per entry, same paths, `key` its restore's `cache-primary-key` output
 (the key computed once, before make all could change a hashed file), under
 that job's condition and SAVE_CONDITION (a push), or with `skip_tested_tree`
-NIGHTLY_SAVE_CONDITION (any run but a pull request's, the nightly included);
-nothing otherwise.
+NIGHTLY_SAVE_CONDITION (any run but a pull request's, the nightly included),
+then with a `release_tags` block BRANCH_SAVE_CONDITION (a tag's run saves none)
+and a comment saying so; nothing otherwise, and nothing at all with
+`release_tags.skip_default_branch_push`, where the restore's comment says so.
 `gate-aggregate`: nothing without shards; with them the `gate` job, still
 named `make all`, which fails unless every leg succeeded — the one check a
 branch protection names. With `skip_draft_gate` it also passes when the legs
@@ -427,7 +449,7 @@ ROLE_IF = types.MappingProxyType({
     "gate": "steps.targets.outputs.filled == 'true'",
 })
 
-TOP_KEYS = ("version", "toolchain", "runs_on", "shards", "gate", "preview", "action_pins", "docs_check", "delivery", "features")
+TOP_KEYS = ("version", "toolchain", "runs_on", "shards", "gate", "preview", "action_pins", "docs_check", "delivery", "features", "release_tags")
 RUN_STEP_KEYS = ("run", "cwd", "name", "packages_token")
 USES_STEP_KEYS = ("uses", "sha", "tag", "with", "name")
 FORBIDDEN_STEP_KEYS = ("env", "if", "permissions", "continue-on-error", "shell", "working-directory")
@@ -703,8 +725,8 @@ def _check_version(data, path):
 def validate_config(data, path):
     """Schema v3, as the header states it; returns the read-only profiles, runner, shards and gate switches.
 
-    The optional `preview`, `action_pins`, `docs_check`, `delivery` and `features` blocks are validated by
-    render_preview.py, render_pins.py, render_docs.py, render_delivery.py and render_features.py and never rendered."""
+    The optional `preview`, `action_pins`, `docs_check`, `delivery`, `features` and `release_tags` blocks are validated by
+    render_preview.py, render_pins.py, render_docs.py, render_delivery.py, render_features.py and render_tags.py and never rendered."""
     if not isinstance(data, dict):
         _fail(path, "(top level)", "must be an object")
     _check_version(data, path)
@@ -735,11 +757,13 @@ def validate_config(data, path):
         DELIVERY.validate_delivery(data[DELIVERY.BLOCK], path)
     if FEATURES.BLOCK in data:
         FEATURES.validate_features(data[FEATURES.BLOCK], path)
+    release_tags = (TAGS.validate_release_tags(data[TAGS.BLOCK], path, switches) if TAGS.BLOCK in data else None)
     packages_token = any(step.get("packages_token") for steps in profiles.values() for step in steps)
     return types.MappingProxyType({"profiles": profiles, "runs_on": runs_on,
                                    "shards": tuple((name, targets) for name, targets, _ in shards),
                                    "shard_profiles": shard_profiles,
-                                   "gate": types.MappingProxyType(dict(switches)), "packages_token": packages_token})
+                                   "gate": types.MappingProxyType(dict(switches)), "packages_token": packages_token,
+                                   "release_tags": release_tags})
 
 
 def _refuse_unnamed_profiles(profiles, shard_profiles, path):
@@ -793,8 +817,9 @@ PINS = _load_sibling("render_pins")
 DOCS = _load_sibling("render_docs")
 DELIVERY = _load_sibling("render_delivery")
 FEATURES = _load_sibling("render_features")
+TAGS = _load_sibling("render_tags")
 # The top-level keys a v1 or v2 file predates: refused there, so a migration never invents them.
-V3_TOP_KEYS = GATE.V3_TOP_KEYS + ("preview", PINS.BLOCK, DOCS.BLOCK, DELIVERY.BLOCK, FEATURES.BLOCK)
+V3_TOP_KEYS = GATE.V3_TOP_KEYS + ("preview", PINS.BLOCK, DOCS.BLOCK, DELIVERY.BLOCK, FEATURES.BLOCK, TAGS.BLOCK)
 
 
 def role_steps(config, role):
@@ -864,17 +889,23 @@ def gate_toolchain_lines(config):
     return lines
 
 
+def _pushless(config):
+    """release_tags.skip_default_branch_push: no push of main runs gate.yml, so it saves no cache."""
+    return config["release_tags"] is not None and config["release_tags"]["skip_default_branch_push"]
+
+
 def gate_cache_restore_lines(config):
     """gate.cache's restores, under the make all job's condition (render_cache.py)."""
     return CACHE.cache_restore_lines(config["gate"][GATE.GATE_CACHE], GATE.gate_step_if(config),
-                                     nightly=config["gate"][GATE.SKIP_TESTED_TREE])
+                                     nightly=config["gate"][GATE.SKIP_TESTED_TREE], pushless=_pushless(config))
 
 
 def gate_cache_save_lines(config):
     """gate.cache's saves, under the make all job's condition and a push's, or with skip_tested_tree any run but a
     pull request's (render_cache.py)."""
     return CACHE.cache_save_lines(config["gate"][GATE.GATE_CACHE], GATE.gate_step_if(config),
-                                  nightly=config["gate"][GATE.SKIP_TESTED_TREE])
+                                  nightly=config["gate"][GATE.SKIP_TESTED_TREE],
+                                  branch_only=config["release_tags"] is not None, pushless=_pushless(config))
 
 
 def flake_check_job_lines(config):
@@ -895,9 +926,12 @@ def _build_slots():
                   "flake-packages-skip": GATE.flake_packages_skip_lines,
                   "gate-concurrency": GATE.gate_concurrency_lines, "pull-request-types": GATE.pull_request_types_lines,
                   "gate-fetch-depth": GATE.gate_fetch_depth_lines, "gate-skip-paths": GATE.gate_skip_paths_lines,
+                  "gate-ready-tag": GATE.gate_ready_tag_lines,
                   "harness-head": GATE.harness_head_lines, "draft-skip-note": GATE.draft_skip_note_lines,
                   "pins-head": GATE.pins_head_lines, "flake-check-job": flake_check_job_lines,
                   "gate-cache-restore": gate_cache_restore_lines, "gate-cache-save": gate_cache_save_lines})
+    # The release_tags block's shapes (render_tags.py): the push trigger and the verdict of a tag's run.
+    slots.update({"push-trigger": TAGS.push_trigger_lines, "tag-verdict-job": TAGS.tag_verdict_job_lines})
     # The proof switches' shapes (render_proof.py).
     slots.update({"schedule-trigger": PROOF.schedule_trigger_lines, "decide-job": PROOF.decide_job_lines,
                   "tested-tree-job": PROOF.tested_tree_job_lines, "gate-ran": PROOF.gate_ran_lines,

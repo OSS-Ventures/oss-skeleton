@@ -14,6 +14,9 @@ cp "$HERE/harness-route" "$HERE/harness-inputs" "$TMP/real/.github/scripts/"
 cp "$HERE/../../.skeleton/manifest" "$TMP/real/.skeleton/manifest"; echo '{"version": 3}' > "$TMP/real/.skeleton/project.json"
 # The temp repositories read no user or system git configuration (hooks, signing, aliases).
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1
+# A tag run of gate.yml runs this suite through `make harness` with the runner's own ref variables set, and the
+# router reads them: every case sets its own, so none inherits a tag's.
+unset GITHUB_REF GITHUB_REF_TYPE
 passed=0; failed=0
 check() {
     if eval "$2"; then echo "  ok   $1"; passed=$((passed + 1)); else echo "  FAIL $1"; failed=$((failed + 1)); fi
@@ -37,9 +40,10 @@ pr() {
     g checkout -q main
     g merge -q --no-ff -m merge feature
 }
-# route <event> [before] [base]: the word and the exit code, in the repo `pr` or `repo` just made.
+# route <event> [before] [base] [ref] [ref_type]: the word and the exit code, in the repo `pr` or `repo` just made.
 route() {
     out=$(cd "$R" && SKELETON_EVENT_NAME=$1 SKELETON_BEFORE=${2:-} SKELETON_BASE_REF=${3-main} SKELETON_DEFAULT_BRANCH=main \
+        GITHUB_REF=${4:-refs/heads/main} GITHUB_REF_TYPE=${5:-branch} \
         python3 -I "${ROUTE_BIN:-$ROUTE}" 2>"$TMP/err"); rc=$?
 }
 word() { [ "$rc" = 0 ] && [ "$out" = "$1" ]; }
@@ -114,6 +118,18 @@ check "a push whose before is not HEAD^1 routes full" "route push \"\$(git -C \"
 check "a push with a short, empty or non-hex before routes full" \
     "route push abc123; word full && route push ''; word full && route push \"\$(repeat z 40)\"; word full"
 check "a push with the all-zero before routes full" "route push \"\$(repeat 0 40)\"; word full"
+# A tag run: its `before` equals its parent like an ordinary push, and only the runner's ref says otherwise.
+echo b >> "$R/src/app.go"; g -C "$R" commit -q -am push4
+BEFORE=$(git -C "$R" rev-parse HEAD^1)
+check "a tag push whose before equals HEAD^1 routes full, the reason naming a tag" \
+    "route push \"\$BEFORE\" main refs/tags/v1.2.3 branch; word full && grep -qi tag \"\$TMP/err\""
+check "...also when only GITHUB_REF_TYPE says tag" \
+    "route push \"\$BEFORE\" main refs/heads/main tag; word full && grep -qi tag \"\$TMP/err\""
+check "the same push on a branch still routes none (must remain allowed)" \
+    "route push \"\$BEFORE\" main refs/heads/main branch; word none"
+pr app4 'echo b >> src/app.go'
+check "a pull request whose ref is refs/pull/1/merge still routes none for app code (must remain allowed)" \
+    "route pull_request '' main refs/pull/1/merge; word none"
 
 # The classifier is sibling-resolved: a missing, failing or noisy one routes full.
 mkbin() { mkdir -p "$TMP/$1"; cp "$ROUTE" "$TMP/$1/harness-route"; ROUTE_BIN="$TMP/$1/harness-route"; }

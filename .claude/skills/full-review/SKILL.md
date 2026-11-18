@@ -1,6 +1,6 @@
 ---
 name: full-review
-description: Two independent reviews of the same diff — the project oss-reviewer, on Opus or on Sonnet as AGENTS.md § Reviewer tiers decides, and the Codex built-in reviewer — then each side's findings handed to the other model to refute, the survivors verified against the real code, fixed, gated, and pushed to the PR. One pass, with a second cycle only when AGENTS.md § Review cycle owes one. Standing for anything built in lots — once per lot at the lot's tier, once on the assembled diff on Opus. Otherwise use when the user explicitly asked for a full, double, adversarial, or Opus+Codex review, when the diff is on a run row of the threshold in this skill's § The threshold (a size row only offers it), or when your own judgement says the change warrants it — a key feature, a critical debug, a failure that would be expensive to find later. Not the default review for a small change. Attended sessions only unless asked — an unattended run under Maestro never starts it.
+description: Two independent reviews of the same diff — the project oss-reviewer, on Opus or on Sonnet as AGENTS.md § Reviewer tiers decides, and the Codex built-in reviewer — then each side's findings handed to the other model to refute, the survivors verified against the real code, fixed, and pushed to the PR. One pass, with a second cycle only when AGENTS.md § Review cycle owes one. Standing for anything built in lots — once per lot at the lot's tier, once on the assembled diff on Opus. Otherwise use when the user explicitly asked for a full, double, adversarial, or Opus+Codex review, when the diff is on a run row of the threshold in this skill's § The threshold (a size row only offers it), or when your own judgement says the change warrants it — a key feature, a critical debug, a failure that would be expensive to find later. Not the default review for a small change. Attended sessions only unless asked — an unattended run under Maestro never starts it.
 ---
 
 # Full review
@@ -152,7 +152,7 @@ Must Fix and Should Fix (🔴/🟡). 💡 Consider goes in the report, not into 
 
 A behavioral change ships with a test that fails before the fix and passes after — the 80% coverage floor in `AGENTS.md` still binds. So do the rest of the project rules: immutability, feature layout, explicit error handling, config through one typed module.
 
-## 7. Decide the cycle, then docs, then gate
+## 7. Decide the cycle, then docs
 
 In that order, and the order is the point: **docs come after the last cycle, not after each fix.** Writing them before you know whether another cycle is owed means the next cycle reviews and invalidates them, which is what `AGENTS.md` pipeline steps 4-6 exist to prevent — review, freeze, docs.
 
@@ -165,7 +165,7 @@ In that order, and the order is the point: **docs come after the last cycle, not
 
 The budgets — what a lot run spends, what the assembled diff spends, and that only a finished review counts as a cycle — are in `docs/standards.md` § Review budgets; the two cycles after this pass are conditional on the rule above, not a budget to spend, so the common shape is one review. A lot run does not reach this section at all (§1). Stop earlier the moment a finished cycle produces no surviving finding. Report which branch you took: "fixes were docs and a new test file only — no second cycle" is a decision the reader needs, not a silent skip. Hitting the cap writes a named residual into the PR's `## Limitations`, and the same residual, in plain words, under « À savoir » in the body's French recap (§8).
 
-**Once no cycle is owed, write the docs (§8), then run `make all` once** on the tree you are about to commit — the same single run pipeline step 7 asks for, not an extra one for the review (`AGENTS.md` § Gate). Green is not optional and not assumed (on the skeleton itself: red only on the placeholders, `harness-linux` green; `AGENTS.md` § Gate): report what it printed, including the coverage number.
+**Once no cycle is owed, write the docs (§8).** The review runs no `make all` of its own: the gate runs once, just before `land` marks the pull request ready, and only when `local-gate check` says run (`AGENTS.md` § Gate). Report a gate only if one ran, with what it printed and the coverage number; one that did not run is reported as not run, never as green.
 
 ## 8. Docs, then land the fixes on the PR
 
@@ -174,7 +174,7 @@ Update `AGENTS.md` / `docs/*` for anything the fixes changed about how the proje
 Then **commit and push what survived, onto the branch under review** — the same branch, so the open PR carries the fixes rather than leaving them on a laptop. A review whose result never reaches the PR is a review nobody else can see, and the next reader diffs the reviewed code against a comment describing code that no longer exists.
 
 - Stage explicit paths, never `git add -A`. Conventional-commit format, no attribution trailer, no issue-reference footer.
-- **Only after the gate passed on the state being committed.** If a fix landed after the run, re-run it — the run that counts is the one covering the commit.
+- **No `make all` before this commit**: a commit runs no gate (`AGENTS.md` § Gate); the run that counts is `land`'s, on the head it marks ready.
 - One commit for the review pass is usually right; split it when the fixes are unrelated to each other. The message says what the review found, not "address review comments".
 - Push to the same branch (`git push`), then update the PR body: the findings, and what was refuted or dropped and why. A reviewer reading the PR later should not have to reconstruct that from the commits. **Every edit of the body updates its `## Récap en français` too** (`AGENTS.md` pipeline step 9): a residual added to `## Limitations`, or anything a human must now act on, also goes under « À savoir » in plain words, since the recap alone is what a human decides on. Check the result with `python3 .github/scripts/recap.py --profile pr <body file>` before `gh pr edit --body-file`. An old-format body with no recap gains one the first time it is edited; the checker refuses it until it does.
 - **The PR stays a draft**: push the fixes to it and never run `gh pr ready` — `land` marks it ready, once (`.claude/skills/land/SKILL.md` § Ready for review). If the branch has no PR yet, open one as a draft. If the work is not on a branch at all, say so and stop — do not commit to `main`.
@@ -191,12 +191,12 @@ spend two reviews here.
 | Finding | Raised by | Challenged by | Verdict | Action |
 | ------- | --------- | ------------- | ------- | ------ |
 
-Then, in order: what was dropped and why (naming the quote that refuted it); what needs a human decision; the gate output; and **the commit SHA that carries the fixes, with the PR it went to**. No SHA means the review is unfinished — say that instead of summarising as if it were done.
+Then, in order: what was dropped and why (naming the quote that refuted it); what needs a human decision; the gate output if a gate ran, or that none did; and **the commit SHA that carries the fixes, with the PR it went to**. No SHA means the review is unfinished — say that instead of summarising as if it were done.
 
 ## Never
 
 - A free-form Codex turn used as a review (see §2) — `codex exec review "<prompt>"`, the MCP `codex` tool, or any sub-agent that shells out to one. All three drop the diff scope
 - `git commit --no-verify`, `git push --no-verify`, `git add -A`, or a commit on `main`
-- Reporting a fix whose gate you did not run
+- Reporting a gate that did not run as one that passed
 - **Ending the review with a fix uncommitted** — a finding you fixed only in the working tree is a finding nobody else will ever see, and the next reader diffs reviewed code against a report describing code that no longer exists. If something genuinely blocks the commit, say what and stop there; do not report the review as complete.
 - Merging the PR, or closing it — §8 lands the fixes and stops there

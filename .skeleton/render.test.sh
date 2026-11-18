@@ -62,7 +62,8 @@ done
 PROOF_CONFIGS="gate-proofs-off gate-noop-jobs gate-draft-all gate-tested-tree gate-tested-tree-shards gate-tested-noop gate-verdict-app
                gate-verdict-attest gate-route gate-proofs-all gate-proofs-all-shards gate-proofs-noop
                gate-route-tested gate-route-tested-shards gate-route-tested-noop
-               gate-small-runs-on gate-small-runs-on-shards gate-timeouts gate-timeouts-shards"
+               gate-small-runs-on gate-small-runs-on-shards gate-timeouts gate-timeouts-shards
+               release-tags release-tags-push-off release-tags-shards"
 for name in $PROOF_CONFIGS; do
     TEMPLATES=$FX/templates-proof render_to "$FX/configs/$name.json" "$TMP/golden-$name"
     check "renders the $name config through the proof fixture" '[ "$rc" -eq 0 ]'
@@ -685,6 +686,72 @@ printf '{"version": 3, "toolchain": {"profiles": {"base": [{"uses": "actions/set
 check "…and the same step without it is refused: the gate job's no-cache rule survives" \
     '[ "$rc" -eq 2 ] && grep -qF "turns on a cache by default" "$TMP/err"'
 
+# --- release_tags: render_tags.py's table of kinds, its block, and its one reader -----
+TAGS=$ROOT/.skeleton/render_tags.py
+RT_BLOCK='{"workflow": ".github/workflows/ci.yml", "kinds": ["production", "staging"], "required_jobs": ["coverage"]}'
+rt_json() { printf '{"version": 3, "toolchain": {"profiles": {"base": []}}%s}\n' "${1:+, $1}" > "$2"; }
+rt_json "\"release_tags\": $RT_BLOCK" "$TMP/rt-ok.json"
+rt_json '' "$TMP/rt-none.json"
+render_to "$TMP/rt-ok.json" "$TMP/rt-out"
+check "validate accepts a release_tags block" '[ "$rc" -eq 0 ]'
+render_to "$TMP/rt-none.json" "$TMP/rt-bare"
+check "release_tags is never rendered: the output equals the same config without it" 'diff -r "$TMP/rt-out" "$TMP/rt-bare" >/dev/null'
+render_to "$FX/configs/placeholder.json" "$TMP/rt-placeholder"
+check "release_tags: the placeholder config still renders (must remain allowed)" '[ "$rc" -eq 0 ]'
+# --kind: one name, the kind it is, no config and no renderer.
+for pair in staging-20261118-1:staging staging-20261118-12:staging v1.2.3-rc1:preprod v10.20.30-rc12:preprod v1.2.3:production v0.1.0:production; do
+    python3 -I "$TAGS" --kind "${pair%%:*}" >"$TMP/out" 2>&1; rc=$?
+    check "render_tags --kind ${pair%%:*} prints ${pair##*:}, exit 0" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "${pair##*:}" ]'
+done
+for name in staging-2026111-1 staging-20261118-0 staging-20261118-01 staging-20261118-1x v01.2.3 v1.2 v1.2.3-rc0 v1.2.3-rc1x V1.2.3 release-1; do
+    python3 -I "$TAGS" --kind "$name" >"$TMP/out" 2>/dev/null; rc=$?
+    check "render_tags --kind $name exits 1 with nothing on stdout" '[ "$rc" -eq 1 ] && [ ! -s "$TMP/out" ]'
+done
+# --select: names on stdin, the ones of one kind, in input order.
+RT_NAMES=$(printf 'v1.2.3\nv1.2.3-rc1\nstaging-20261118-1\nv1.2\nv01.2.3\nrelease-1\n')
+for pair in production:v1.2.3 preprod:v1.2.3-rc1 staging:staging-20261118-1; do
+    printf '%s\n' "$RT_NAMES" | python3 -I "$TAGS" --select "${pair%%:*}" >"$TMP/out" 2>&1; rc=$?
+    check "render_tags --select ${pair%%:*} prints only ${pair##*:}, exit 0" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "${pair##*:}" ]'
+done
+printf 'v1.2.3\nv1.2.4\n' | python3 -I "$TAGS" --select production >"$TMP/out" 2>&1; rc=$?
+check "render_tags --select keeps the input order" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$(printf "v1.2.3\nv1.2.4")" ]'
+python3 -I "$TAGS" --select production </dev/null >"$TMP/out" 2>&1; rc=$?
+check "render_tags --select on an empty stdin prints nothing, exit 0" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ]'
+printf 'v1.2.3\n' | python3 -I "$TAGS" --select nightly >"$TMP/out" 2>/dev/null; rc=$?
+check "render_tags --select nightly exits 1 with nothing on stdout" '[ "$rc" -eq 1 ] && [ ! -s "$TMP/out" ]'
+printf 'v1.2.3\n\377\n' | python3 -I "$TAGS" --select production >"$TMP/out" 2>/dev/null; rc=$?
+check "render_tags --select on stdin that is not UTF-8 exits 2" '[ "$rc" -eq 2 ]'
+python3 -I "$TAGS" --kind v1.2.3 >"$TMP/out" 2>&1; rc=$?
+check "render_tags --kind still answers in the same run (must remain allowed)" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "production" ]'
+# --declaration: the block, read through render's strict loader.
+python3 -I "$TAGS" --declaration "$TMP/rt-ok.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_tags --declaration prints one line, kinds in table order, the gate check added" \
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/err" ] && [ "$(cat "$TMP/out")" = "{\"workflow\": \".github/workflows/ci.yml\", \"kinds\": [\"staging\", \"production\"], \"required_jobs\": [\"coverage\"], \"skip_default_branch_push\": false, \"checks\": [[\".github/workflows/ci.yml\", [\"coverage\"]], [\".github/workflows/gate.yml\", [\"tag verdict\"]]]}" ]'
+rt_json '"release_tags": {"workflow": ".github/workflows/gate.yml", "kinds": ["preprod"], "required_jobs": ["tag verdict", "make all"], "skip_default_branch_push": true}' "$TMP/rt-gate.json"
+python3 -I "$TAGS" --declaration "$TMP/rt-gate.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_tags --declaration with gate.yml as the workflow holds one check" \
+    '[ "$rc" -eq 0 ] && grep -qF "\"checks\": [[\".github/workflows/gate.yml\", [\"tag verdict\", \"make all\"]]]}" "$TMP/out" && grep -qF "\"skip_default_branch_push\": true" "$TMP/out"'
+python3 -I "$TAGS" --declaration "$TMP/rt-none.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_tags --declaration with no block exits 1, stdout empty, one line on stderr" \
+    '[ "$rc" -eq 1 ] && [ ! -s "$TMP/out" ] && [ "$(wc -l < "$TMP/err" | tr -d " ")" -eq 1 ]'
+python3 -I "$TAGS" --declaration "$ROOT/.skeleton/project.json" >"$TMP/out" 2>/dev/null; rc=$?
+check "render_tags --declaration: the skeleton's own project.json declares no block" '[ "$rc" -eq 1 ] && [ ! -s "$TMP/out" ]'
+python3 -I "$TAGS" --declaration "$FX/invalid/release-tags-kind-duplicate.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_tags --declaration: an invalid block exits 2 naming its JSON path" \
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "release_tags.kinds[1]" "$TMP/err"'
+python3 -I "$TAGS" --declaration "$FX/invalid/release-tags-beside-skip-tested-tree.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_tags --declaration: a block beside gate.skip_tested_tree exits 2" \
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "release_tags: refused beside \`gate.skip_tested_tree\`" "$TMP/err"'
+python3 -I "$TAGS" --declaration "$TMP/absent.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_tags --declaration: an absent file exits 2" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && [ -s "$TMP/err" ]'
+sed 's/"version": 3/"version": 2/' "$TMP/rt-ok.json" > "$TMP/rt-v2.json"
+python3 -I "$TAGS" --declaration "$TMP/rt-v2.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_tags --declaration: a version 2 file exits 2" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ]'
+python3 -I "$TAGS" >/dev/null 2>&1; rc=$?
+check "render_tags with no flag is a usage error, exit 2" '[ "$rc" -eq 2 ]'
+python3 -I "$TAGS" --kind v1.2.3 --select production >/dev/null 2>&1; rc=$?
+check "render_tags with two flags is a usage error, exit 2" '[ "$rc" -eq 2 ]'
+
 # --- migrate: v1 and v2 to v3, an envelope migration --------------------------------
 # migrate_case <name> <json> — writes $TMP/m-<name>.json and runs `render migrate`;
 # stdout in $TMP/mout, stderr in $TMP/merr, status in $rc.
@@ -736,6 +803,16 @@ check "migrate: a v1 file migrates directly to its v3 golden, byte for byte" 'cm
 migrate_case v2shards '{"version": 2, "toolchain": {"profiles": {"base": []}}, "shards": [{"name": "a", "targets": ["lint"]}]}'
 check "migrate: a v2 file holding shards exits 2, naming the key and the version (it predates it)" \
     '[ "$rc" -eq 2 ] && grep -qF "unknown key \`shards\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
+rt_json "\"release_tags\": $RT_BLOCK" "$TMP/rt-v3.json"
+migrate_case rtv3 "$(cat "$TMP/rt-v3.json")"
+check "migrate: a v3 file holding release_tags comes back byte for byte" \
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-rtv3.json"'
+migrate_case rtv2 '{"version": 2, "toolchain": {"profiles": {"base": []}}, "release_tags": '"$RT_BLOCK"'}'
+check "migrate: a v2 file holding release_tags exits 2, naming the key and the version" \
+    '[ "$rc" -eq 2 ] && grep -qF "unknown key \`release_tags\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
+migrate_case rtv1 '{"version": 1, "toolchain": {"profiles": {"base": []}}, "release_tags": '"$RT_BLOCK"'}'
+check "migrate: a v1 file holding release_tags exits 2 naming the key" \
+    '[ "$rc" -eq 2 ] && grep -qF "unknown key \`release_tags\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case v1runs '{"version": 1, "toolchain": {"profiles": {"base": []}}, "runs_on": "ubuntu-latest"}'
 check "migrate: a v1 file holding runs_on exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`runs_on\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 PV='"preview": {"neon": {"project_id": "p", "base_branch": "main", "database": "d", "role": "r"}, "env": {}, "services": [{"name": "web", "context": "."}]}'
@@ -1320,6 +1397,126 @@ PY
     done < "$TMP/proof.out"
 else
     nok "the proof shape check needs PyYAML, as make harness does (python3 -m pip install pyyaml)"
+fi
+
+# --- release_tags shapes: the trigger, the verdict job and the saves, read off the three goldens -------------------
+if python3 -c 'import yaml' 2>/dev/null; then
+    python3 - "$TMP" "$ROOT" <<'PY' > "$TMP/release-tags.out" 2>&1
+import os, re, sys, yaml
+tmp = sys.argv[1]
+def expect(cond, what):
+    print(("ok   " if cond else "FAIL ") + what)
+def read(name):
+    with open("%s/golden-%s/gate-proof.yml" % (tmp, name), encoding="utf-8") as f:
+        return f.read()
+def doc(name):
+    return yaml.safe_load(read(name))
+def on(d):
+    return d.get("on", d.get(True))
+STAGING = "staging-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[1-9]*"
+PREPROD = "v[0-9]+.[0-9]+.[0-9]+-rc[1-9]*"
+PRODUCTION = "v[0-9]+.[0-9]+.[0-9]+"
+CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+def verdict(runs_on, gate):
+    return {"name": "tag verdict", "needs": ["harness", gate, "action-pins"],
+            "if": "${{ always() && github.ref_type == 'tag' }}", "runs-on": runs_on, "timeout-minutes": 10,
+            "steps": [{"uses": CHECKOUT, "with": {"fetch-depth": 0, "persist-credentials": False}},
+                      {"run": "bash .github/scripts/ci-tag verdict",
+                       "env": {"TAG_HARNESS": "${{ needs.harness.result }}", "TAG_MAKE_ALL": "${{ needs.%s.result }}" % gate,
+                               "TAG_PINS": "${{ needs.action-pins.result }}"}}]}
+CASES = (("release-tags", "ubuntu-latest", {"branches": ["main"], "tags": [STAGING, PREPROD, PRODUCTION]}),
+         ("release-tags-shards", "ubuntu-24.04", {"branches": ["main"], "tags": [PREPROD, PRODUCTION]}),
+         ("release-tags-push-off", "ubuntu-latest", {"tags": [STAGING]}))
+for name, runner, push in CASES:
+    d, text = doc(name), read(name)
+    expect(on(d)["push"] == push, "%s: on.push is %r" % (name, push))
+    expect("schedule" not in on(d), "%s: no schedule trigger" % name)
+    last = list(d["jobs"])[-1]
+    expect(last == "tag-verdict", "%s: tag-verdict is the last job" % name)
+    expect(d["jobs"].get("tag-verdict") == verdict(runner, "gate"), "%s: the tag-verdict job equals the spec" % name)
+    expect(d["jobs"]["tag-verdict"]["runs-on"] == d["jobs"]["harness"]["runs-on"], "%s: tag-verdict runs on the harness label" % name)
+    expect("permissions" not in d["jobs"]["tag-verdict"] and not any("secrets." in str(s) or "github.token" in str(s) for s in d["jobs"]["tag-verdict"]["steps"]),
+           "%s: tag-verdict holds no permissions, secret or token" % name)
+    expect("tag verdict" in text and "# release_tags (.skeleton/project.json, docs/release-tags.md)" in text, "%s: the comments are rendered" % name)
+def steps_of(d):
+    return [s for job in d["jobs"].values() for s in job.get("steps", []) if isinstance(s, dict)]
+shards = doc("release-tags-shards")
+expect(shards["jobs"]["gate"]["name"] == "make all" and "gate-shard" in shards["jobs"], "release-tags-shards: gate is the aggregator")
+for name in ("release-tags", "release-tags-shards"):
+    d = doc(name)
+    saves = [s for s in steps_of(d) if str(s.get("uses", "")).startswith("actions/cache/save@")]
+    restores = [s for s in steps_of(d) if str(s.get("uses", "")).startswith("actions/cache/restore@")]
+    expect(len(saves) == 1 and saves[0]["if"].endswith("github.event_name == 'push' && github.ref_type == 'branch'"),
+           "%s: the save ends with the push term and the branch term" % name)
+    expect(len(restores) == 1 and "ref_type" not in restores[0]["if"], "%s: the restore has no branch term" % name)
+    expect("# With release_tags a tag's run never saves: an entry saved there would sit in that tag's own scope." in read(name),
+           "%s: the save comment is rendered" % name)
+    expect("only a push to main saves one" in read(name), "%s: the restore keeps its sentence (the push is kept)" % name)
+off = doc("release-tags-push-off")
+off_text = read("release-tags-push-off")
+expect(len([s for s in steps_of(off) if str(s.get("uses", "")).startswith("actions/cache/restore@")]) == 1
+       and not [s for s in steps_of(off) if str(s.get("uses", "")).startswith("actions/cache/save@")],
+       "release-tags-push-off: one restore and no save")
+expect("this workflow saves none" in off_text and "only a push to main saves one" not in off_text,
+       "release-tags-push-off: the restore comment says this workflow saves none")
+expect("# release_tags.skip_default_branch_push: no run on a push of main." in off_text, "release-tags-push-off: the skip comment is rendered")
+# The tag step of R4: an unfilled gate fails a tag's run in each leg, right after the readiness step.
+TAG_READY_IF = "github.ref_type == 'tag' && steps.targets.outputs.filled != 'true'"
+TAG_READY_NAME = "A release tag runs the whole gate"
+TAG_READY_RUN = ('echo "::error::release_tags: a tag\'s run is a release verdict, and make gate-ready says the gate is not filled in"\n'
+                 "exit 1\n")
+for name, leg in (("release-tags", "gate"), ("release-tags-shards", "gate-shard"), ("release-tags-push-off", "gate")):
+    d = doc(name)
+    steps = d["jobs"][leg]["steps"]
+    at = [i for i, s in enumerate(steps) if s.get("id") == "targets"]
+    expect(len(at) == 1 and steps[at[0] + 1] == {"if": TAG_READY_IF, "name": TAG_READY_NAME, "run": TAG_READY_RUN},
+           "%s: the step after targets is the tag readiness step" % name)
+    step = steps[at[0] + 1] if at else {}
+    expect("env" not in step and "shell" not in step and "${{" not in step.get("run", ""), "%s: the tag step has no env, shell or expression in run" % name)
+    expect("# so an unfilled gate fails this job (each gate-shard leg) here instead of skipping make all." in read(name),
+           "%s: the tag step's comment is rendered" % name)
+    if name != "release-tags-push-off":
+        expect(str(steps[at[0] + 2].get("uses", "")).startswith("actions/cache/restore@"), "%s: the cache restore follows the tag step" % name)
+import subprocess
+ran = subprocess.run(["bash", "-c", TAG_READY_RUN], capture_output=True, text=True)
+expect(ran.returncode == 1 and ran.stdout.startswith("::error::release_tags:"), "the tag step's run exits 1 and prints an ::error::release_tags: line")
+# The readiness step is the real template's (the proof fixture's is a one-line stub).
+with open(sys.argv[2] + "/.skeleton/templates/.github/workflows/gate.yml", encoding="utf-8") as f:
+    template = yaml.safe_load(f)
+targets_run = [s for j in template["jobs"].values() for s in j.get("steps", []) if s.get("id") == "targets"][0]["run"]
+bindir = tmp + "/fake-make"
+os.makedirs(bindir, exist_ok=True)
+with open(bindir + "/make", "w") as f:
+    f.write("#!/bin/sh\necho not ready >&2\nexit 1\n")
+os.chmod(bindir + "/make", 0o755)
+outfile = tmp + "/targets.out"
+open(outfile, "w").close()
+unfilled = subprocess.run(["bash", "-c", targets_run], capture_output=True, text=True,
+                          env=dict(os.environ, PATH=bindir + ":" + os.environ["PATH"], GITHUB_OUTPUT=outfile, GITHUB_STEP_SUMMARY=tmp + "/summary.out"))
+expect(unfilled.returncode == 0 and open(outfile).read() == "filled=false\n",
+       "the targets script with a failing make gate-ready still exits 0 and writes filled=false (must remain allowed)")
+for name in ("gate-proofs-off", "gate-proofs-all", "gate-proofs-all-shards", "gate-proofs-noop"):
+    expect("github.ref_type" not in "".join(str(s.get("if", "")) for s in steps_of(doc(name))), "%s: no step names github.ref_type (must remain allowed)" % name)
+expect("# On a release tag an unfilled gate fails every leg (release_tags), so this job fails with them." in read("release-tags-shards"),
+       "release-tags-shards: the aggregator comment is rendered")
+expect("On a release tag an unfilled gate" not in read("gate-proofs-all-shards"), "gate-proofs-all-shards: no aggregator comment about tags (must remain allowed)")
+agg = [s for s in shards["jobs"]["gate"]["steps"]][0]["run"]
+def aggregate(result, draft, decided):
+    env = dict(os.environ, SHARDS_RESULT=result, DRAFT_PULL_REQUEST=draft, DECIDED_SKIP=decided)
+    return subprocess.run(["bash", "-c", agg], env=env, capture_output=True, text=True).returncode
+expect(aggregate("failure", "false", "false") == 1, "the aggregator refuses a failed leg on a tag")
+expect(aggregate("skipped", "false", "false") == 1, "the aggregator refuses skipped legs when neither exit applies")
+expect(aggregate("success", "false", "false") == 0, "the aggregator passes success (must remain allowed)")
+expect(aggregate("skipped", "true", "false") == 0, "the aggregator passes skipped legs on a draft pull request (must remain allowed)")
+plain = doc("gate-proofs-off")
+expect(on(plain)["push"] == {"branches": ["main"]}, "gate-proofs-off: on.push is still the branches of main (must remain allowed)")
+expect("tag-verdict" not in plain["jobs"], "gate-proofs-off: no tag-verdict job (must remain allowed)")
+PY
+    while IFS= read -r line; do
+        case "$line" in "ok   "*) ok "${line#ok   }" ;; "FAIL "*) nok "${line#FAIL }" ;; *) nok "release_tags shapes: $line" ;; esac
+    done < "$TMP/release-tags.out"
+else
+    nok "the release_tags shape check needs PyYAML, as make harness does (python3 -m pip install pyyaml)"
 fi
 
 # --- every slot is exercised and documented ------------------------------------

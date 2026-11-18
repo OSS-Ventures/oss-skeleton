@@ -120,7 +120,13 @@ check "the adapter never calls codex directly" \
 subs=$(grep -oE 'codex-run +[a-z]+' "$ADAPTER" 2>/dev/null | awk '{print $2}' | sort -u | tr '\n' ' ')
 check "the adapter calls codex-run review and ask (found: $subs)" test "$subs" = "ask review "
 check "the adapter has a lot exit before it runs the gate" \
-    bash -c 'grep -qE "lot review exits here.*only the lot.s own tests.*Otherwise run the gate" "$1"' _ "$ADAPTER"
+    bash -c 'grep -qE "lot review exits here.*only the lot.s own tests.*Otherwise run no gate here" "$1"' _ "$ADAPTER"
+check "the adapter no longer runs the gate on the tree you commit (must remain refused)" \
+    bash -c '! grep -qF "run the gate once on the tree you are about to commit" "$1"' _ "$ADAPTER"
+check "the skill says the review runs no make all of its own" \
+    bash -c 'tr "\n" " " < "$1" | grep -qF "The review runs no \`make all\` of its own"' _ "$SKILL"
+check "the skill no longer says then run make all once (must remain refused)" \
+    bash -c '! tr "\n" " " < "$1" | grep -qF "then run \`make all\` once"' _ "$SKILL"
 check "the adapter refuses a mixed tree (committed changes plus a dirty tree)" \
     bash -c 'grep -qi "mixed tree" "$1" && grep -q -- "--base <base>" "$1"' _ "$ADAPTER"
 check "the adapter says both reviewers are one model family" \

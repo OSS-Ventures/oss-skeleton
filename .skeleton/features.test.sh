@@ -485,8 +485,8 @@ c = json.load(open(sys.argv[1], encoding="utf-8"))["modules"]
 def say(ok, what):
     print(("ok   " if ok else "FAIL ") + what)
 say(list(c) == ["pipeline", "conventions", "tdd", "review", "codex", "lots", "maestro", "guards", "terraform",
-                "post-deploy", "previews", "agents-eval", "artifact-port", "oss-audit", "codegraph", "ecc"],
-    "the real catalogue holds the 16 modules, in the order they are asked")
+                "post-deploy", "release-tags", "previews", "agents-eval", "artifact-port", "oss-audit", "codegraph", "ecc"],
+    "the real catalogue holds the 17 modules, in the order they are asked")
 want = {"review": ["pipeline"], "codex": ["review"], "lots": ["pipeline"], "maestro": ["pipeline"],
         "post-deploy": ["pipeline"], "artifact-port": ["pipeline"], "previews": ["terraform"],
         "oss-audit": ["review"]}
@@ -497,19 +497,28 @@ say({s: m["rev"] for s, m in c.items() if m["rev"] != 1} == {"pipeline": 2, "pre
     "pipeline and previews are at rev 2 (their workflows became active), tdd at 2 (no-flaky-tests), every other at rev 1")
 say(all(p in m["active"] for m in c.values() for p in m["files"] if p.startswith(".github/workflows/")),
     "every GitHub workflow a module owns is active: off, it is withheld like a skill")
-say([s for s, m in c.items() if not m["recommande"]] == ["previews", "agents-eval", "artifact-port", "oss-audit"],
-    "previews, agents-eval, artifact-port and oss-audit are the modules not recommended")
+say([s for s, m in c.items() if not m["recommande"]] == ["release-tags", "previews", "agents-eval", "artifact-port", "oss-audit"],
+    "release-tags, previews, agents-eval, artifact-port and oss-audit are the modules not recommended")
+say(c["release-tags"]["requires"] == [] and c["release-tags"]["active"] == [".github/scripts/ci-tag*"]
+    and c["release-tags"]["files"] == [".github/scripts/ci-tag*", "docs/release-tags.md"],
+    "release-tags requires nothing, and its active and files are the script and its suite, then the doc")
 PY
     while IFS= read -r line; do
         case "$line" in "ok   "*) ok "${line#ok   }" ;; *) nok "${line#FAIL }" ;; esac
     done < "$TMP/real.out"
     mkdir -p "$TMP/empty"
     real questions --project "$TMP/empty"
-    check "questions renders all 16 real cards for an empty project" \
-        '[ "$rc" -eq 0 ] && [ "$(grep -c "^C'"'"'est quoi : " "$TMP/out")" -eq 16 ]'
+    check "questions renders all 17 real cards for an empty project" \
+        '[ "$rc" -eq 0 ] && [ "$(grep -c "^C'"'"'est quoi : " "$TMP/out")" -eq 17 ]'
     real selected --config "$TMP/absent.json"
-    check "selected on the real catalogue with nothing stored prints core and the 16 modules" \
-        '[ "$rc" -eq 0 ] && [ "$(wc -w < "$TMP/out")" -eq 17 ] && [ "$(cut -d" " -f1 "$TMP/out")" = core ]'
+    check "selected on the real catalogue with nothing stored prints core and the 17 modules" \
+        '[ "$rc" -eq 0 ] && [ "$(wc -w < "$TMP/out")" -eq 18 ] && [ "$(cut -d" " -f1 "$TMP/out")" = core ]'
+    real describe release-tags
+    check "describe release-tags: the script and its suite active, the doc dormant, one region holding the rule" \
+        '[ "$rc" -eq 0 ] && python3 -I -c '"'"'import json,sys; d=json.load(open(sys.argv[1]))["projection"]; a=d["agents"]; sys.exit(not (d["active"]==[".github/scripts/ci-tag",".github/scripts/ci-tag.test.sh"] and d["files"]==d["active"]+["docs/release-tags.md"] and len(a)==1 and a[0]["expr"]=="release-tags" and "never move or delete" in a[0]["text"]))'"'"' "$TMP/out"'
+    real describe post-deploy
+    check "describe post-deploy keeps its two regions, the Project field and the runbook rule, which the adjacent region does not absorb" \
+        '[ "$rc" -eq 0 ] && python3 -I -c '"'"'import json,sys; a=json.load(open(sys.argv[1]))["projection"]["agents"]; sys.exit(not (len(a)==2 and all("Post-deploy runbook" in r["text"] for r in a) and not any("release tag" in r["text"] for r in a)))'"'"' "$TMP/out"'
     # oss-audit is prose only: a validator or an evaluation tree coming back would need its own suite and owner.
     SUITES_BLOCK=$(awk '/^HARNESS_SUITES =/ { on = 1 } on { print } on && !/\\$/ { exit }' "$ROOT/skeleton.mk")
     check "HARNESS_SUITES names no oss-audit suite" \

@@ -803,7 +803,7 @@ if [ "$rc" = 0 ] && grep -q "clone is set up" <<<"$out"; then
 
     # Docker, off Linux: make all runs harness-linux, which refuses without it.
     # harness-linux check is the one detection; the kernel and docker are faked.
-    DOCKER_LINE='· Docker not available: make all will refuse here (harness-linux needs it off Linux); start Docker before committing'
+    DOCKER_LINE='· Docker not available: make all will refuse here (harness-linux needs it off Linux); start Docker before a local-gate run'
     for state in up down; do
         mkdir -p "$TMP/docker-$state"
         printf '#!/bin/sh\nexit %s\n' "$([ "$state" = up ] && echo 0 || echo 1)" > "$TMP/docker-$state/docker"

@@ -503,3 +503,23 @@ delivery-risk-over-max	delivery.max_risk_production_lines: 700 is over `max_prod
 delivery-risk-over-default-max	delivery.max_risk_production_lines: 1001 is over `max_production_lines` 1000
 delivery-risk-under-floor	delivery.max_risk_production_lines: 49 is outside 50..2000
 delivery-risk-negative	delivery.max_risk_production_lines: -400 is outside 50..2000
+release-tags-not-object	release_tags: must be an object
+release-tags-unknown-key	release_tags: unknown key `deploy`
+release-tags-workflow-missing	release_tags: `workflow` is required
+release-tags-kinds-missing	release_tags: `kinds` is required
+release-tags-required-jobs-missing	release_tags: `required_jobs` is required
+release-tags-workflow-outside	release_tags.workflow: '.github/ci.yml' is not a workflow file
+release-tags-workflow-nested	release_tags.workflow: '.github/workflows/sub/ci.yml' is not a workflow file
+release-tags-kinds-empty	release_tags.kinds: must name at least one kind
+release-tags-kind-unknown	release_tags.kinds[0]: `nightly` is not a kind: staging, preprod or production
+release-tags-kind-duplicate	release_tags.kinds[1]: `staging` is already listed at release_tags.kinds[0]
+release-tags-jobs-empty	release_tags.required_jobs: must name at least one job
+release-tags-job-space	release_tags.required_jobs[0]: starts or ends with a space
+release-tags-job-expression	release_tags.required_jobs[0]: `${{` is refused
+release-tags-job-too-long	release_tags.required_jobs[0]: is longer than 100 characters
+release-tags-job-duplicate	release_tags.required_jobs[1]: `coverage` is already listed at release_tags.required_jobs[0]
+release-tags-jobs-too-many	release_tags.required_jobs: holds 65 jobs, more than the 64
+release-tags-gate-without-verdict	release_tags.required_jobs: must hold `tag verdict` when `workflow` is .github/workflows/gate.yml
+release-tags-skip-push-not-bool	release_tags.skip_default_branch_push: must be `true` or `false`
+release-tags-beside-skip-make-all-job	release_tags: refused beside `gate.skip_make_all_job`
+release-tags-beside-skip-tested-tree	release_tags: refused beside `gate.skip_tested_tree`

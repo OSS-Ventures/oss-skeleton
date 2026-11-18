@@ -1,0 +1,310 @@
+# Release tags
+
+The opt-in module `release-tags`, rev 1, off by default. The rules live in `.skeleton/render_tags.py` (the kinds and the block), the rendered `gate.yml` and the header of `.github/scripts/ci-tag`. This doc summarises them, and where it and the code differ, the code wins.
+
+## The model
+
+- A pull request runs what the project's gate switches say; this module changes nothing there. With `skip_draft_gate`, `make all` runs when a draft is marked ready. What is light on a pull request is the project's `PARALLEL` (`docs/sync.md` § Cheaper pull request runs). Heavy suites that need services live in the project's own workflow, on tags only.
+- With `skip_default_branch_push`, a push of `main` runs nothing in `gate.yml`.
+- A tag of an accepted kind is pushed by hand on a commit of `main`, on the human's explicit instruction for that tag, and is never moved or deleted.
+- That tag's own run of `gate.yml` reruns every job, and the project's workflow runs its tag jobs on the same tag. Nothing from a pull request's run, from `main`'s run or from another tag's run counts.
+- When both are green, `ci-tag green` answers yes and that environment's deploy starts. A red tag is fixed forward on `main` with a new tag.
+- There is no nightly run, no automatic tag, and no alert beyond GitHub's notification.
+
+## The three tag kinds
+
+| Kind | Exact name | Example | Push filter |
+| ---- | ---------- | ------- | ----------- |
+| `staging` | `staging-[0-9]{8}-[1-9][0-9]*` | `staging-20261118-1` | `staging-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[1-9]*` |
+| `preprod` | `v(0\|[1-9][0-9]*)\.(0\|[1-9][0-9]*)\.(0\|[1-9][0-9]*)-rc[1-9][0-9]*` | `v0.2.0-rc1` | `v[0-9]+.[0-9]+.[0-9]+-rc[1-9]*` |
+| `production` | the same without `-rc…` | `v0.1.0` | `v[0-9]+.[0-9]+.[0-9]+` |
+
+- `KINDS` is the one table.
+- The filters are GitHub globs and broader than the rules: `staging-20261118-1x` and `v01.2.3` start a run. `ci-tag` classifies by the exact rule, so such a run ends red at `tag verdict` and `green` never accepts it.
+- A staging date is checked for its shape only.
+- `bash .github/scripts/ci-tag kind <name>` prints the kind.
+
+## The `release_tags` block
+
+The block is declared in `.skeleton/project.json`, with four keys and their bounds as in the `docs/sync.md` § `project.json`, field by field rows: `workflow`, `kinds`, `required_jobs` and `skip_default_branch_push`. It is refused beside `gate.skip_make_all_job` and beside `gate.skip_tested_tree`, because the module has no nightly run. It is validated whatever the module's answer.
+
+`python3 -I .skeleton/render_tags.py --declaration .skeleton/project.json` prints the declaration as one JSON line. It exits 0 for a valid block, 1 when the block is absent and 2 when it is invalid or unreadable.
+
+Example (a), a project's own workflow, staging only, push of `main` dropped:
+
+```json
+"gate": {"cancel_superseded_pr_runs": true, "skip_draft_gate": true},
+"release_tags": {"workflow": ".github/workflows/ci.yml", "kinds": ["staging"],
+                 "required_jobs": ["coverage", "integration (rest)", "engine"],
+                 "skip_default_branch_push": true}
+```
+
+Its `--declaration` line, whose `checks` ends with the gate's own verdict:
+
+```json
+{"workflow": ".github/workflows/ci.yml", "kinds": ["staging"], "required_jobs": ["coverage", "integration (rest)", "engine"], "skip_default_branch_push": true, "checks": [[".github/workflows/ci.yml", ["coverage", "integration (rest)", "engine"]], [".github/workflows/gate.yml", ["tag verdict"]]]}
+```
+
+Example (b), everything in `gate.yml`:
+
+```json
+{"workflow": ".github/workflows/gate.yml", "kinds": ["production"], "required_jobs": ["tag verdict"]}
+```
+
+The rendered `gate.yml` for example (a)'s shape (the `release-tags-push-off` fixture config) holds this `on:` block and this job:
+
+```yaml
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  # release_tags (.skeleton/project.json, docs/release-tags.md): a tag of an accepted kind, pushed by
+  # hand on a commit of main, runs every job of this workflow once more; `tag verdict` is its verdict.
+  push:
+    # release_tags.skip_default_branch_push: no run on a push of main.
+    tags:
+      - 'staging-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[1-9]*'
+
+  tag-verdict:
+    name: tag verdict
+    needs: [harness, gate, action-pins]
+    if: ${{ always() && github.ref_type == 'tag' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash .github/scripts/ci-tag verdict
+        env:
+          TAG_HARNESS: ${{ needs.harness.result }}
+          TAG_MAKE_ALL: ${{ needs.gate.result }}
+          TAG_PINS: ${{ needs.action-pins.result }}
+```
+
+### Job names in `required_jobs`
+
+- A name is what GitHub's jobs API reports for the declared workflow's run, the name `ci-tag` reads. That is the job's `name:` as GitHub expands it, or the job's id when it has no `name:`. It is never the YAML key of a job that has a `name:`.
+- A matrix leg whose `name:` uses no matrix value is reported as `<name> (<the leg's values, comma-separated>)`, e.g. `shard (rest)`. A leg whose `name:` uses one is reported with its expanded name, like gate.yml's `gate-shard (<shard>)`.
+- Read the names off a real run, never guess them: `gh run list --workflow <file> --limit 1 --json databaseId --jq '.[0].databaseId'`, then `gh api --paginate repos/<owner>/<repo>/actions/runs/<run id>/jobs --jq '.jobs[].name'`.
+- A name that no job of the tag's run carries makes every tag red (fail closed).
+
+## What a tag runs
+
+The jobs of `gate.yml` and their names as it reports them on a tag:
+
+- `make harness` runs the whole harness: a tag routes `full`, whatever `before` is.
+- `make all` runs, or the legs `gate-shard (<shard>)` and their aggregator `make all` run. On a tag an unfilled gate fails them instead of skipping.
+- `flake check` is rendered unless `gate.skip_flake_check_job`, and is skipped on a tag.
+- `action pins` runs.
+- `tag verdict` runs last, whatever the other three concluded, and runs `ci-tag verdict`.
+- `gate decision` is rendered only with `gate.skip_when_checked_by` or `gate.skip_when_attested`, and is skipped on a tag.
+- `tested tree` is never rendered, since it needs `gate.skip_tested_tree`.
+
+For the `release-tags` fixture config the render holds exactly `make harness`, `make all`, `flake check`, `action pins` and `tag verdict`, in that order.
+
+- No switch skips a job on a tag (`skip_draft_gate`, `skip_paths`, `skip_when_checked_by` and `skip_when_attested` act on pull requests only).
+- Tag runs are never cancelled. Without `cancel_superseded_pr_runs` there is no concurrency; with it, a push's group is `run-<run id>`.
+- The project's own workflow puts its tag-only jobs under `push: tags:` with the same filters, copied from the rendered `gate.yml`, and triggers on those filters only (or a branch ruleset forbids tag-shaped branch names). Optionally its first step is `bash .github/scripts/ci-tag verify`, with `fetch-depth: 0`. Its pull-request-only jobs, such as a flake guard, stay as they are and stay its required checks.
+- Required checks do not change. `tag verdict` is never a required check: it is skipped on a pull request, which a required check reads as passing.
+- The project updates `AGENTS.md` § Project's "What CI gates" field. A template line: pull requests as the gate switches say plus the project's pull-request jobs; a push of `main`, nothing; a tag of an accepted kind, every `gate.yml` job ending in `tag verdict` plus the project's tag jobs; a deploy waits for `ci-tag green`.
+
+## The cache on a tag, and warming it
+
+- A tag's run restores like any run, from its own scope (empty) and the default branch's.
+- It never saves. The save's `if` is the job's condition `&& github.event_name == 'push' && github.ref_type == 'branch'`, so an entry saved on a tag would sit in that tag's scope, which no pull request and no other tag reads.
+- With `skip_default_branch_push`, `gate.yml` saves nothing at all. The module adds no scheduled save: a project that sets `gate.cache` and drops the push of `main` warms the cache itself, in its own workflow on the default branch. This extends `docs/sync.md` § Restoring a toolchain cache in the gate.
+- If nothing warms it, every restore misses (`Cache not found for input keys`) and the job installs cold. That is slower but never wrong: there is no `fail-on-cache-miss`.
+
+A warm save must match what the gate restores:
+
+- the action pin: `actions/cache/save` at `5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3` (`CACHE_ACTION_SHA` in `.skeleton/render_cache.py`);
+- the key `<prefix>-<unique>`, where the gate saves `<prefix>-${{ github.run_id }}` (`RUN_KEY_SUFFIX`) and restores `restore-keys: "<prefix>-"`;
+- the prefix: literals kept, `{os}` as `${{ runner.os }}` (`Linux` on every `runs_on` label), `{shard}` as the leg's shard name (one save per shard), `{hash:<glob>}` as `hashFiles('<glob>')` over the checked-out tree before any install step, because the gate's restore computes it right after readiness (`SAVED_KEY_EXPRESSION`);
+- the same `path:` lines in the same order (`_cache_step`), on the same OS. GitHub restores only an entry of the same cache version, which `actions/cache` derives from the paths and the compression method (unverified here).
+
+Only `main`'s code warms it (a push of `main` or a `schedule`, never a pull request), since a cache is as trusted as the run that wrote it. An entry unused for 7 days is evicted.
+
+Example, generic, for `{"name": "go", "paths": ["~/go/pkg/mod", "~/.cache/go-build"], "key": "go-{os}-{shard}.{hash:**/go.sum}"}` with shards `api` and `web`:
+
+```yaml
+name: warm cache
+on:
+  schedule:
+    - cron: '41 3 * * *'
+permissions:
+  contents: read
+jobs:
+  warm:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        shard: [api, web]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: key
+        env:
+          KEY: go-${{ runner.os }}-${{ matrix.shard }}.${{ hashFiles('**/go.sum') }}-${{ github.run_id }}
+        run: echo "key=$KEY" >> "$GITHUB_OUTPUT"
+      - run: go mod download   # the project's own install, as its gate's toolchain runs it
+      - uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          key: ${{ steps.key.outputs.key }}
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+```
+
+## `ci-tag`
+
+`.github/scripts/ci-tag`, one subcommand per row:
+
+| Subcommand | Who runs it | What it answers |
+| ---------- | ----------- | --------------- |
+| `kind <name>` | anyone, no repository needed | the kind whose exact rule matches the whole name |
+| `verify` | a tag's workflow, first | checks that the push created the tag (not a delete or a forced move), that `GITHUB_REF` is `refs/tags/<name>`, that the kind is declared in the work tree's declaration, that the tag peels to `GITHUB_SHA` and to `HEAD`, and that the commit is on the first-parent chain of `refs/remotes/origin/main` as fetched. It appends `kind=<kind>` to `$GITHUB_OUTPUT` |
+| `verdict` | `tag verdict` | runs `verify`'s checks, requires a filled gate, and requires each of the three jobs at `success`. It writes one summary line |
+| `green <kind> <sha>` | a deploy | `main`'s declaration accepts the kind; a live tag of that kind peels to `<sha>`, which is on main's first-parent chain; and that tag's own runs are green. For each `checks` entry there must be the `push` run of that workflow whose `head_branch` is that tag and whose `head_sha` is `<sha>`, completed `success` at its latest attempt, with each listed job at `success`. Several tags of the kind on one commit are judged one by one, and one green tag is enough. A green run of another tag never counts. It prints nothing |
+| `newest <kind>` | a deploy's reconciliation | among the 20 tags of the kind nearest main's tip on its first-parent chain, the nearest one `green` accepts. It prints the commit on stdout and the tag name on stderr |
+
+Exit 0 means yes; 1 means no or any failure, a usage error included; the cause goes to stderr.
+
+- Producer modes read the work tree's declaration. Consumer modes read `refs/remotes/origin/main`'s copy, so any checkout that runs `verify` or `green` needs `fetch-depth: 0`. A stale ref answers as of its fetch.
+- Membership is ordinary git ancestry when the check runs. It proves the commit is on main now, not that it was when the tag was pushed.
+- The endpoints are `repos/<repo>/tags` (every page read first; a failed page refuses), the workflow's runs, `actions/runs/<id>/jobs?filter=latest` (every page), `repos/<repo>/git/ref/heads/main` and `repos/<repo>/git/matching-refs/heads/<tag>`. A job carried over from an earlier attempt counts only for the run's latest attempt; this is unproven.
+- Outside Actions, the repository comes from the `origin` remote (github.com only) and the token from `gh`'s login. The variables that reroute `gh` and `git` are unset first (the list is in the script's first lines).
+- It needs bash 3.2, git, jq, gh and python3.
+- Its suite is `bash .github/scripts/ci-tag.test.sh`, run by `make harness` while the module is on.
+- The script's header owns these rules; where this table differs from it, the table is the bug.
+
+## A deploy that waits for a green tag
+
+This is the project's own workflow; the skeleton ships none.
+
+- It triggers on `workflow_run` of both workflows (`workflows: [gate, <project workflow name>]`, `types: [completed]`), and only when `github.event.workflow_run.event == 'push'` and the run's `conclusion == 'success'`. When `workflow` is gate.yml it listens to `gate` alone.
+- `head_branch` goes through env and must classify as the environment's kind (`ci-tag kind`). Then `ci-tag green <kind> "$SHA"` runs, with `SHA` from `github.event.workflow_run.head_sha` through env and `GH_TOKEN: ${{ github.token }}`. Exit 0 deploys. Exit 1 means the other run of that tag is pending or red, or a call failed: do nothing, because the next completion re-checks.
+- Check out main with `fetch-depth: 0` and `persist-credentials: false`. Permissions are `contents: read` and `actions: read`.
+- The exact tag is the deployment identity, and a repeat must be idempotent: two completions can both see both runs green.
+- Concurrency `deploy-<env>` with `cancel-in-progress: false` (`.claude/rules/skeleton-github.md` § Deploy workflows). One deploy runs, the newest waits, and GitHub drops pending runs in between; that serialises deploys but never orders them by tag age, so the `workflow_run` path also deploys only when its `SHA` equals `ci-tag newest <kind>`: an older tag turned green late (a re-run job) must not roll the environment back. A project that needs every tag runs its own queue.
+- An optional scheduled reconciliation (hourly or other) runs `ci-tag newest <kind>`, then `green` on its output, for a deploy deferred by hand (for example until a migration is applied).
+- A rollback goes only to a sha for which `green <kind> <sha>` exits 0.
+
+Sketch, generic names:
+
+```yaml
+name: deploy staging
+on:
+  workflow_run:
+    workflows: [gate, ci]
+    types: [completed]
+  schedule:
+    - cron: '17 * * * *'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: ${{ github.event_name == 'schedule' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -uo pipefail
+          if [ "$EVENT" = schedule ]; then
+            SHA=$(bash .github/scripts/ci-tag newest staging) || { echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          elif [ "$(bash .github/scripts/ci-tag kind "$TAG")" != staging ]; then
+            echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
+          elif [ "$(bash .github/scripts/ci-tag newest staging)" != "$SHA" ]; then
+            echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if bash .github/scripts/ci-tag green staging "$SHA"; then
+            { echo "go=true"; echo "sha=$SHA"; } >> "$GITHUB_OUTPUT"
+          else
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.pick.outputs.go == 'true'
+        env:
+          SHA: ${{ steps.pick.outputs.sha }}
+        run: echo "the project's own idempotent deploy of $SHA"
+```
+
+## The tag rulesets, before any deploy
+
+A prerequisite: enable no deploy until both exist. Under Settings → Rules → Rulesets, create two tag rulesets targeting `refs/tags/v*` and `refs/tags/staging-*`:
+
+- (A) restrict creations, with the Repository admin role as the only bypass;
+- (B) restrict updates and deletions, and block force pushes, with no bypass.
+
+Check: a tag push by someone who is not an admin is refused.
+
+Why they are part of the trust boundary: a tag push runs the tagged commit's own workflow files, including a commit that is not on main. Only `ci-tag`'s first-parent check keeps such a run from counting; the rulesets decide who can start one, and stop a green tag from being moved. An agent holding an admin credential can still create a tag; only the `AGENTS.md` rule stops it. A project workflow triggers on the tag filters only, or a branch ruleset forbids tag-shaped branch names, so that no branch push can start a run that looks like a tag's.
+
+## Adopting it in a project
+
+A project gets the module from the first sync after the pull request that adds it is merged. That sync stops on the new `release-tags` question (rev 1, off by default), as for any module added after a project answered (`docs/sync.md` § Modules), until `/skeleton-sync` answers it.
+
+Files a sync newly owns, whatever the answer: `.skeleton/render_tags.py` and the new fixtures under `.skeleton/render-fixtures/` (through `owned .skeleton/`), and `docs/release-tags.md` (its own manifest line). While the module is on, it also owns `.github/scripts/ci-tag` and `.github/scripts/ci-tag.test.sh` (through `owned .github/scripts/`; they are active files, withheld when off).
+
+`gate.yml` re-renders byte for byte until a block is declared. The sync never touches anything under `scripts/`, or a hand-kept declaration file.
+
+Steps, in order:
+
+1. Answer on.
+2. Create the rulesets.
+3. Declare the block in `.skeleton/project.json` (seeded, so it is the project's), run `make skeleton-render`, and commit `gate.yml`.
+4. Add the project workflow's tag triggers.
+5. Read the `required_jobs` names off a run.
+6. Update "What CI gates".
+7. Add the warm workflow, when there is `gate.cache` and the push of main is dropped.
+8. Add the deploy.
+9. Push the first tag by hand on the human's instruction; it is the canary.
+
+## Moving from a hand-built form
+
+- The declaration moves from a separate file (such as `.github/ci-tag.json`) to `release_tags`, which adds `skip_default_branch_push`. Delete the old file once the deploy calls the new script.
+- The script moves to `.github/scripts/ci-tag`, owned by the sync. `kind`, `verify`, `green` and `newest` keep the same 0/1 exits and stdout; `verdict` is added. There is no `full`: call `green <kind> <sha>` instead. `green` prints nothing.
+- The copied gate jobs go away: `gate.yml`'s tag run replaces them, and `green`/`newest` require its `tag verdict` whenever `workflow` is another file, so the deploy listens to both workflows.
+- A green run of another tag on the same commit no longer counts.
+- `gate.skip_tested_tree` and `gate.skip_make_all_job` stay off.
+- With the push of main dropped, `gate.cache` is restore-only, so warm it.
+- The local gate is not part of this module. The default branch is `main`.
+
+## Proven and not yet
+
+- Read from the pinned checkout's source, not observed on a run: a `fetch-depth: 0` checkout holds `refs/remotes/origin/*` and the tags.
+- Reported from a downstream run, not observed here: a tag push run's `head_branch` is the tag name, and its `path` has no `@ref` suffix.
+- Documented by GitHub, not observed here: `github.ref_type` is `tag`; a tag's cache is readable only from that tag; a concurrency group keeps one pending run.
+- Not observed yet:
+  - that a filter matches the whole name, and a run starts only for accepted kinds;
+  - the `created`/`deleted`/`forced` fields of a tag push;
+  - that `GITHUB_SHA` of an annotated tag push is the commit (`ci-tag` compares peeled values, so the risk is a red tag, never a false green);
+  - `jobs?filter=latest` after a re-run of failed jobs;
+  - `::error::` lines becoming annotations;
+  - the matrix-leg name form;
+  - the cache version rule;
+  - rulesets on the repository's plan;
+  - that `repos/<repo>/tags` peels annotated tags;
+  - that `gh api --paginate` exits non-zero on a failed later page;
+  - that `git/matching-refs/heads/<name>` answers `[]` and not 404;
+  - that a tag creation's `before` is forty zeros (the router's `full` routing of the first tag depends on it only when the tag's commit predates the new router).
+- Nothing has run on a real tag here. The first tag of a declaring project is the canary.
+
+## Turning the module off
+
+Remove the block, then re-render, then answer off. Otherwise `gate.yml` keeps a `tag verdict` that calls a script the sync withheld, and every tag is red. That fails closed and is never a false green; the renderer does not refuse it. A deploy calling `ci-tag` stops deploying.

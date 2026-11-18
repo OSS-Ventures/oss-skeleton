@@ -131,6 +131,9 @@ SAVE_CONDITION = " && github.event_name == 'push'"
 # With gate.skip_tested_tree a push that only repeats a tested tree skips this job, so the nightly run of main
 # (the one schedule gate.yml takes) saves too: any run but a pull request's.
 NIGHTLY_SAVE_CONDITION = " && github.event_name != 'pull_request'"
+# With release_tags a tag's run reaches the save (it is no pull request), so the save also wants a branch: an
+# entry a tag saved would sit in that tag's own scope, which no other ref reads.
+BRANCH_SAVE_CONDITION = " && github.ref_type == 'branch'"
 DOUBLE_STAR = "**"
 DOT_SEGMENTS = (".", "..")
 
@@ -285,32 +288,41 @@ def _cache_step(verb, action, entry, condition, restore):
     return lines
 
 
-def cache_restore_lines(entries, condition, nightly=False):
+def cache_restore_lines(entries, condition, nightly=False, pushless=False):
     """After the readiness step (and the skip_paths decision), before the toolchain: one restore per entry,
-    under the make all job's condition. No `fail-on-cache-miss`: a miss runs the gate cold."""
+    under the make all job's condition. No `fail-on-cache-miss`: a miss runs the gate cold. `pushless`
+    (release_tags.skip_default_branch_push): this workflow saves none."""
     if not entries:
         return ()
     who = "a push to main or its nightly run" if nightly else "a push to main"
     lines = ["# gate.cache (.skeleton/project.json, docs/sync.md § Restoring a toolchain cache in the gate):",
-             "# each cache is restored here, on every run, from the newest entry main saved;",
-             "# only %s saves one, after this job's own run passed (the steps at the end)." % who]
+             "# each cache is restored here, on every run, from the newest entry main saved;"]
+    if pushless:
+        lines += ["# this workflow saves none (release_tags.skip_default_branch_push: no push of main runs it), so only a",
+                  "# workflow of this project that saves on main under the same key prefix and paths fills it."]
+    else:
+        lines.append("# only %s saves one, after this job's own run passed (the steps at the end)." % who)
     for entry in entries:
         lines += _cache_step("Restore", RESTORE_ACTION, entry, condition, restore=True)
     return tuple(lines)
 
 
-def cache_save_lines(entries, condition, nightly=False):
+def cache_save_lines(entries, condition, nightly=False, branch_only=False, pushless=False):
     """After the job's last run: one save per entry, on a push alone (or, `nightly`, on the nightly run of main
     too), and only when every step before it in this job succeeded (an `if` holding no status function is
     `success() &&` it). With shards, `fail-fast: false` leaves the other legs running: a leg saves on its own
-    success, whatever another leg does."""
-    if not entries:
+    success, whatever another leg does. `branch_only` (release_tags) adds a branch term, a tag's run saving none;
+    `pushless` (release_tags.skip_default_branch_push) renders none, no run of the workflow reaching a push of main."""
+    if not entries or pushless:
         return ()
     who = "a push to main or its nightly run" if nightly else "a push to main alone"
     lines = ["# gate.cache: saved by %s, after this job's own run passed (with" % who,
              "# shards, this leg's alone: another leg may still fail), under the key its restore",
              "# computed; a pull request's run reaches no save step."]
     save = NIGHTLY_SAVE_CONDITION if nightly else SAVE_CONDITION
+    if branch_only:
+        lines.append("# With release_tags a tag's run never saves: an entry saved there would sit in that tag's own scope.")
+        save += BRANCH_SAVE_CONDITION
     for entry in entries:
         lines += _cache_step("Save", SAVE_ACTION, entry, condition + save, restore=False)
     return tuple(lines)

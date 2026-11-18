@@ -485,6 +485,25 @@ def gate_skip_paths_lines(config):
     return head + tuple(("    " + line) if line else "" for line in SKIP_DECISION_SCRIPT.split("\n"))
 
 
+# The make all job's readiness step succeeds on an unfilled gate and every later step is then skipped; on a release
+# tag (release_tags) that would be a green run over work it never did, so the next step fails the job instead.
+TAG_READY_IF = "github.ref_type == 'tag' && steps.targets.outputs.filled != 'true'"
+TAG_READY_NAME = "A release tag runs the whole gate"
+TAG_READY_SCRIPT = ('echo "::error::release_tags: a tag\'s run is a release verdict, and make gate-ready says the gate is not filled in"',
+                    "exit 1")
+
+
+def gate_ready_tag_lines(config):
+    """With a release_tags block, the step right after the readiness step that fails a tag's run (each leg) on an
+    unfilled gate; an empty or absent `filled` fails it closed. Nothing without the block."""
+    if config["release_tags"] is None:
+        return ()
+    return ("# release_tags (.skeleton/project.json, docs/release-tags.md): a tag's run is a release verdict,",
+            "# so an unfilled gate fails this job (each gate-shard leg) here instead of skipping make all.",
+            "- if: " + TAG_READY_IF, "  name: " + _yaml_quote(TAG_READY_NAME), "  run: |",
+            *("    " + line for line in TAG_READY_SCRIPT))
+
+
 # The decision job's outputs (render_proof.py) each heavy job reads: only an exact `true` skips it.
 SKIP_HARNESS_OUTPUT = "skip_harness"
 SKIP_MAKE_ALL_OUTPUT = "skip_make_all"
@@ -641,6 +660,8 @@ def gate_aggregate_lines(config):
     draft, decided = config["gate"][SKIP_DRAFT], decide_rendered(config)
     head = ("", "# The one required check: it keeps the name `make all`, and succeeds only when every",
             "# leg did, which an unfilled gate's legs do, having skipped their steps.")
+    if config["release_tags"] is not None:
+        head += ("# On a release tag an unfilled gate fails every leg (release_tags), so this job fails with them.",)
     if draft:
         # The legs share one `if`, so on a draft pull request they are all skipped, and only there.
         head += ("# On a draft pull request the legs are skipped, and that skip alone passes too.",)

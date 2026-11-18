@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+# local-gate — run the gate locally once, just before a pull request is marked
+# ready, and only where CI reads the result (gate.skip_when_attested).
+#
+#   local-gate check   advisory: print one line and exit 0 (run: <why>),
+#                      1 (skip: <why>) or 2 (cannot tell: <why>)
+#   local-gate run     take the clone's lock, check again, run plain `make all`,
+#                      then say whether gate-attest recorded this tree:
+#                      0 recorded (post it), 1 skip, 2 cannot tell (for 1 and 2
+#                      nothing ran), 3 make all failed, 4 make all passed and
+#                      recorded nothing
+#
+# It never posts a status (gate-attest post does, in land), never kills a
+# process, writes nothing to its lock file and never deletes or truncates it.
+# The lock is a flock on <git common dir>/skeleton-local-gate.lock, held on fd 9,
+# which make all inherits: every linked worktree of a clone shares it, two
+# separate clones have two, and the kernel drops it when the last process
+# holding the descriptor exits. Needs bash 3.2 or later, git, python3 and make.
+set -u
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+LOCK_NAME=skeleton-local-gate.lock
+RECORD_DIR=skeleton-gate-attest
+SHORT=12
+
+usage() {
+    echo "usage: local-gate check | run" >&2
+    exit 2
+}
+
+# Set by cmd_check for cmd_run: the answer line, the worktree's top, its tree,
+# HEAD and the git common dir.
+LINE= TOP= TREE= HEADSHA= COMMON=
+
+# Reads gate.skip_when_attested and gate.skip_make_all_job. Exit 0: the switch is
+# JSON true; 4: both are; 3: only skip_make_all_job is; 1: neither; 2: unreadable
+# (the reason on stdout).
+read_project() {
+    python3 -I -c '
+import json, sys
+try:
+    with open(sys.argv[1]) as f:
+        cfg = json.load(f)
+except Exception as e:
+    print(e.__class__.__name__ + ": " + str(e).splitlines()[0] if str(e) else e.__class__.__name__)
+    sys.exit(2)
+if not isinstance(cfg, dict):
+    print("not a JSON object")
+    sys.exit(2)
+gate = cfg.get("gate", {})
+if not isinstance(gate, dict):
+    print("gate is not an object")
+    sys.exit(2)
+no_job = gate.get("skip_make_all_job") is True
+if gate.get("skip_when_attested") is True:
+    sys.exit(4 if no_job else 0)
+sys.exit(3 if no_job else 1)
+' "$1"
+}
+
+# PARALLEL names a guard suite: harness-linux or harness.
+parallel_has_harness() {
+    local words w
+    words=$(SKELETON_GATE_OUT=/dev/stdout make -s --no-print-directory gate-targets 2>/dev/null) || return 2
+    for w in $words; do
+        case $w in harness | harness-linux) return 0 ;; esac
+    done
+    return 1
+}
+
+# The first condition that answers decides; the answer is in LINE.
+cmd_check() {
+    local rc why out headtree rec attested nojob=0
+    LINE=
+    if [ "${GITHUB_ACTIONS:-}" = true ]; then
+        LINE="skip: running in GitHub Actions: CI's own run is the evidence"; return 1
+    fi
+    TOP=$(git rev-parse --show-toplevel 2>/dev/null) || { LINE="cannot tell: not in a git worktree"; return 2; }
+    cd "$TOP" || { LINE="cannot tell: not in a git worktree"; return 2; }
+    why=$(read_project "$TOP/.skeleton/project.json"); rc=$?
+    case $rc in
+        0) attested=1 ;;
+        4) attested=1 nojob=1 ;;
+        3) attested=0 ;;
+        1) LINE="skip: gate.skip_when_attested is not true in .skeleton/project.json: CI reads no attestation, so its run at ready is the gate"; return 1 ;;
+        *) LINE="cannot tell: .skeleton/project.json: $why"; return 2 ;;
+    esac
+    why=$(make -s --no-print-directory gate-ready 2>&1); rc=$?
+    if [ "$rc" != 0 ]; then
+        LINE="cannot tell: the gate is not ready: $(printf '%s\n' "$why" | head -n 1)"; return 2
+    fi
+    if [ "$attested" = 1 ]; then
+        parallel_has_harness; rc=$?
+        case $rc in
+            0) ;;
+            1) if [ "$nojob" = 1 ]; then
+                   LINE="cannot tell: CI has no make all job here and the gate runs no guard suite, so an attestation would stand for nothing: add harness-linux to PARALLEL, or run make all by hand and post nothing"; return 2
+               fi
+               LINE="skip: PARALLEL names neither harness nor harness-linux: an attestation would stand for a gate that ran no guard suite, and a green verdict skips CI's make harness job"; return 1 ;;
+            *) LINE="cannot tell: make gate-targets could not read PARALLEL"; return 2 ;;
+        esac
+    fi
+    headtree=$(git rev-parse --verify --quiet 'HEAD^{tree}') || { LINE="cannot tell: no HEAD commit"; return 2; }
+    HEADSHA=$(git rev-parse HEAD)
+    out=$(bash "$HERE/gate-attest" tree 2>&1); rc=$?
+    case $out in
+        '' | *[!0-9a-f]*) rc=1 ;;
+    esac
+    if [ "$rc" != 0 ] || { [ "${#out}" != 40 ] && [ "${#out}" != 64 ]; }; then
+        LINE="cannot tell: $(printf '%s\n' "$out" | head -n 1)"; return 2
+    fi
+    TREE=$out
+    if [ "$TREE" != "$headtree" ]; then
+        LINE="skip: the worktree is not HEAD's tree (uncommitted or untracked files): commit and push first"; return 1
+    fi
+    COMMON=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || { LINE="cannot tell: no git common dir"; return 2; }
+    rec=$COMMON/$RECORD_DIR/$TREE
+    if [ -f "$rec" ]; then
+        LINE="skip: make all already passed on this tree ($rec): it never runs again on a tree it already recorded"; return 1
+    fi
+    LINE="run: HEAD $(printf '%s' "$HEADSHA" | cut -c1-$SHORT), tree $(printf '%s' "$TREE" | cut -c1-$SHORT), no record yet"
+    return 0
+}
+
+cmd_run() {
+    local lock before_head rc err
+    TOP=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "cannot tell: not in a git worktree"; return 2; }
+    cd "$TOP" || return 2
+    COMMON=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || { echo "cannot tell: no git common dir"; return 2; }
+    lock=$COMMON/$LOCK_NAME
+    # Append: the file is created when absent and never truncated.
+    if ! { exec 9>>"$lock"; } 2>/dev/null; then
+        echo "cannot tell: cannot open the lock $lock"; return 2
+    fi
+    err=$(python3 -I -c '
+import errno, fcntl, sys
+try:
+    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError as e:
+    if e.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES):
+        sys.exit(3)
+    print(e, file=sys.stderr)
+    sys.exit(4)
+' 2>&1); rc=$?
+    case $rc in
+        0) ;;
+        3) echo "skip: another local-gate run holds $lock: never two at once"; return 1 ;;
+        *) echo "cannot tell: cannot take the lock $lock: $err"; return 2 ;;
+    esac
+    cmd_check; rc=$?
+    if [ "$rc" != 0 ]; then echo "$LINE"; return "$rc"; fi
+    before_head=$HEADSHA
+    echo "local-gate: make all on HEAD $HEADSHA (tree $TREE)"
+    make all; rc=$?
+    if [ "$rc" != 0 ]; then
+        echo "local-gate: make all failed (exit $rc): fix it, commit and push, then run local-gate again"
+        return 3
+    fi
+    if [ "$(git rev-parse HEAD 2>/dev/null)" != "$before_head" ] || [ ! -f "$COMMON/$RECORD_DIR/$TREE" ]; then
+        echo "local-gate: make all passed but recorded nothing for this tree (gate-attest said why above): post nothing; CI runs everything at ready"
+        return 4
+    fi
+    echo "local-gate: make all passed and recorded tree $TREE for HEAD $HEADSHA"
+    echo "next (.claude/skills/land/SKILL.md § Ready for review): wait for the draft-era runs of $HEADSHA, check it is still the pull request's head, then"
+    echo "  bash .github/scripts/gate-attest post $HEADSHA"
+    echo "  gh pr ready <n>"
+    echo "A default branch that moves from here is left to CI: never run this again to catch up."
+    return 0
+}
+
+case "${1:-}" in
+    check) [ "$#" = 1 ] || usage; cmd_check; rc=$?; echo "$LINE"; exit "$rc" ;;
+    run) [ "$#" = 1 ] || usage; cmd_run; exit $? ;;
+    *) usage ;;
+esac
