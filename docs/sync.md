@@ -722,6 +722,55 @@ who can push can post the status, so the trust is the permission check above and
 no more. A verdict from an app is as strong as that app's gate configuration
 (`docs/maestro.md` § Skipping CI on what Maestro's gate already passed).
 
+#### Running the gate locally before ready
+
+`.github/scripts/local-gate` is the developer's side of `skip_when_attested`: its
+header is the contract and `.github/scripts/local-gate.test.sh` its suite. `land`
+runs it once, just before a pull request is marked ready
+(`.claude/skills/land/SKILL.md` § Ready for review); it never posts a status,
+`gate-attest post` does.
+
+- **`local-gate check` is advice.** It prints one line and exits 0 (`run:`), 1
+  (`skip:`) or 2 (`cannot tell:`). It says skip inside GitHub Actions, when this
+  checkout's `.skeleton/project.json` does not set `gate.skip_when_attested` to
+  `true`, when `PARALLEL` names neither `harness` nor `harness-linux` (an
+  attestation would then stand for a gate that ran no guard suite, and a green
+  verdict skips CI's `make harness` job), when the worktree is not exactly
+  `HEAD`'s tree (untracked files count, as they do for `gate-attest tree`), and
+  when `gate-attest` already holds a record for that tree. It says run, whatever
+  the switch, when `gate.skip_make_all_job` is `true`: that project runs
+  `make all` outside GitHub Actions, so CI has no `make all` job to replace. It
+  cannot tell outside a worktree, before the first commit, with a `project.json`
+  it cannot read, where `make gate-ready` refuses (a gate target still a
+  placeholder), or where `gate-attest tree` refuses. It does not predict the
+  verdict: a head behind its base, a harness input among the changes, more files
+  than the compare lists, or a base that moves before ready makes CI run
+  everything anyway, and the local run is then spent.
+- **With the switch off, it always says skip.** That is the default and this
+  skeleton's own setting: CI reads no attestation, so a local run would save
+  nothing, and the first full feedback on a pull request is CI's run when it is
+  marked ready. That is intended. A project turns `skip_when_attested` on, with
+  the `skip_draft_gate` it needs, to gain from a local run.
+- **`local-gate run`** takes one lock per clone: a `flock` on
+  `<git common dir>/skeleton-local-gate.lock`, held on a file descriptor the
+  script keeps open and `make all` inherits. Every linked worktree of the clone
+  shares it; two separate clones have two. The kernel drops it when the last
+  process holding that descriptor exits, so a killed run frees it with no
+  reclaim step; nothing is written to the file or deleted. A process `make all`
+  started that outlives it keeps the lock until it exits. Held, it says skip.
+  Under the lock it checks again, then runs plain `make all`, no variable and no
+  flag, which records the tree through `ATTEST_WHOLE_GATE` and `gate-attest`, and
+  reports whether that record exists: 0 recorded (post it), 1 skip, 2 cannot
+  tell, 3 `make all` failed, 4 it passed and recorded nothing (the tree or `HEAD`
+  moved during the run, or a variable or `-i` reached `make` through
+  `MAKEFLAGS`).
+- **What it guarantees**: never again on a tree it already recorded, and never
+  two at once in one clone. A failed run is run again once fixed, exit 4 leaves
+  the tree runnable, a changed tree is a new tree, and a default branch that
+  moves after the run is left to CI, whose verdict refuses a stale base
+  (condition 4b above), and is never chased with a second run. It does not check
+  the local toolchain against CI's pins.
+
 #### Jobs a project does not run in CI
 
 **`skip_make_all_job`** is for a project that runs `make all` outside GitHub
@@ -1743,9 +1792,11 @@ each file). That leaves three cases uncovered: a seeded file, never in a lock; a
 lock yet, a template copy that never synced; and a deletion the human should
 accept by name. `.skeleton/retired`, the retirement ledger, covers them. It is
 owned and read from the skeleton's commit. **This release's groups are
-`agent-lane` and `pr-body-bilingual`.** `agent-lane` is the autonomous lane's
-scripts, suites, workflows and seeded files, which Maestro replaced;
-`pr-body-bilingual` is the eval scenario the recap format renamed. A project
+`agent-lane`, `pr-body-bilingual` and `gate-before-commit`.** `agent-lane` is
+the autonomous lane's scripts, suites, workflows and seeded files, which Maestro
+replaced; `pr-body-bilingual` is the eval scenario the recap format renamed, and
+`gate-before-commit` the one `no-gate-on-commit` replaced when the gate moved
+from every commit to once before ready. A project
 holding any of them meets the refusal below, which names each group it needs.
 For `agent-lane`, `docs/agent-loop.md` § Upgrading a synced project is the procedure,
 including what to port into `.maestro.yml` before deleting a seeded list. The
