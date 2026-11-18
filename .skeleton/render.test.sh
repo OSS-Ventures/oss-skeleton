@@ -685,6 +685,72 @@ printf '{"version": 3, "toolchain": {"profiles": {"base": [{"uses": "actions/set
 check "…and the same step without it is refused: the gate job's no-cache rule survives" \
     '[ "$rc" -eq 2 ] && grep -qF "turns on a cache by default" "$TMP/err"'
 
+# --- release_tags: render_tags.py's table of kinds, its block, and its one reader -----
+TAGS=$ROOT/.skeleton/render_tags.py
+RT_BLOCK='{"workflow": ".github/workflows/ci.yml", "kinds": ["production", "staging"], "required_jobs": ["coverage"]}'
+rt_json() { printf '{"version": 3, "toolchain": {"profiles": {"base": []}}%s}\n' "${1:+, $1}" > "$2"; }
+rt_json "\"release_tags\": $RT_BLOCK" "$TMP/rt-ok.json"
+rt_json '' "$TMP/rt-none.json"
+render_to "$TMP/rt-ok.json" "$TMP/rt-out"
+check "validate accepts a release_tags block" '[ "$rc" -eq 0 ]'
+render_to "$TMP/rt-none.json" "$TMP/rt-bare"
+check "release_tags is never rendered: the output equals the same config without it" 'diff -r "$TMP/rt-out" "$TMP/rt-bare" >/dev/null'
+render_to "$FX/configs/placeholder.json" "$TMP/rt-placeholder"
+check "release_tags: the placeholder config still renders (must remain allowed)" '[ "$rc" -eq 0 ]'
+# --kind: one name, the kind it is, no config and no renderer.
+for pair in staging-20261118-1:staging staging-20261118-12:staging v1.2.3-rc1:preprod v10.20.30-rc12:preprod v1.2.3:production v0.1.0:production; do
+    python3 -I "$TAGS" --kind "${pair%%:*}" >"$TMP/out" 2>&1; rc=$?
+    check "render_tags --kind ${pair%%:*} prints ${pair##*:}, exit 0" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "${pair##*:}" ]'
+done
+for name in staging-2026111-1 staging-20261118-0 staging-20261118-01 staging-20261118-1x v01.2.3 v1.2 v1.2.3-rc0 v1.2.3-rc1x V1.2.3 release-1; do
+    python3 -I "$TAGS" --kind "$name" >"$TMP/out" 2>/dev/null; rc=$?
+    check "render_tags --kind $name exits 1 with nothing on stdout" '[ "$rc" -eq 1 ] && [ ! -s "$TMP/out" ]'
+done
+# --select: names on stdin, the ones of one kind, in input order.
+RT_NAMES=$(printf 'v1.2.3\nv1.2.3-rc1\nstaging-20261118-1\nv1.2\nv01.2.3\nrelease-1\n')
+for pair in production:v1.2.3 preprod:v1.2.3-rc1 staging:staging-20261118-1; do
+    printf '%s\n' "$RT_NAMES" | python3 -I "$TAGS" --select "${pair%%:*}" >"$TMP/out" 2>&1; rc=$?
+    check "render_tags --select ${pair%%:*} prints only ${pair##*:}, exit 0" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "${pair##*:}" ]'
+done
+printf 'v1.2.3\nv1.2.4\n' | python3 -I "$TAGS" --select production >"$TMP/out" 2>&1; rc=$?
+check "render_tags --select keeps the input order" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$(printf "v1.2.3\nv1.2.4")" ]'
+python3 -I "$TAGS" --select production </dev/null >"$TMP/out" 2>&1; rc=$?
+check "render_tags --select on an empty stdin prints nothing, exit 0" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ]'
+printf 'v1.2.3\n' | python3 -I "$TAGS" --select nightly >"$TMP/out" 2>/dev/null; rc=$?
+check "render_tags --select nightly exits 1 with nothing on stdout" '[ "$rc" -eq 1 ] && [ ! -s "$TMP/out" ]'
+printf 'v1.2.3\n\377\n' | python3 -I "$TAGS" --select production >"$TMP/out" 2>/dev/null; rc=$?
+check "render_tags --select on stdin that is not UTF-8 exits 2" '[ "$rc" -eq 2 ]'
+python3 -I "$TAGS" --kind v1.2.3 >"$TMP/out" 2>&1; rc=$?
+check "render_tags --kind still answers in the same run (must remain allowed)" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "production" ]'
+# --declaration: the block, read through render's strict loader.
+python3 -I "$TAGS" --declaration "$TMP/rt-ok.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_tags --declaration prints one line, kinds in table order, the gate check added" \
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/err" ] && [ "$(cat "$TMP/out")" = "{\"workflow\": \".github/workflows/ci.yml\", \"kinds\": [\"staging\", \"production\"], \"required_jobs\": [\"coverage\"], \"skip_default_branch_push\": false, \"checks\": [[\".github/workflows/ci.yml\", [\"coverage\"]], [\".github/workflows/gate.yml\", [\"tag verdict\"]]]}" ]'
+rt_json '"release_tags": {"workflow": ".github/workflows/gate.yml", "kinds": ["preprod"], "required_jobs": ["tag verdict", "make all"], "skip_default_branch_push": true}' "$TMP/rt-gate.json"
+python3 -I "$TAGS" --declaration "$TMP/rt-gate.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_tags --declaration with gate.yml as the workflow holds one check" \
+    '[ "$rc" -eq 0 ] && grep -qF "\"checks\": [[\".github/workflows/gate.yml\", [\"tag verdict\", \"make all\"]]]}" "$TMP/out" && grep -qF "\"skip_default_branch_push\": true" "$TMP/out"'
+python3 -I "$TAGS" --declaration "$TMP/rt-none.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_tags --declaration with no block exits 1, stdout empty, one line on stderr" \
+    '[ "$rc" -eq 1 ] && [ ! -s "$TMP/out" ] && [ "$(wc -l < "$TMP/err" | tr -d " ")" -eq 1 ]'
+python3 -I "$TAGS" --declaration "$ROOT/.skeleton/project.json" >"$TMP/out" 2>/dev/null; rc=$?
+check "render_tags --declaration: the skeleton's own project.json declares no block" '[ "$rc" -eq 1 ] && [ ! -s "$TMP/out" ]'
+python3 -I "$TAGS" --declaration "$FX/invalid/release-tags-kind-duplicate.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_tags --declaration: an invalid block exits 2 naming its JSON path" \
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "release_tags.kinds[1]" "$TMP/err"'
+python3 -I "$TAGS" --declaration "$FX/invalid/release-tags-beside-skip-tested-tree.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_tags --declaration: a block beside gate.skip_tested_tree exits 2" \
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "release_tags: refused beside \`gate.skip_tested_tree\`" "$TMP/err"'
+python3 -I "$TAGS" --declaration "$TMP/absent.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_tags --declaration: an absent file exits 2" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && [ -s "$TMP/err" ]'
+sed 's/"version": 3/"version": 2/' "$TMP/rt-ok.json" > "$TMP/rt-v2.json"
+python3 -I "$TAGS" --declaration "$TMP/rt-v2.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_tags --declaration: a version 2 file exits 2" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ]'
+python3 -I "$TAGS" >/dev/null 2>&1; rc=$?
+check "render_tags with no flag is a usage error, exit 2" '[ "$rc" -eq 2 ]'
+python3 -I "$TAGS" --kind v1.2.3 --select production >/dev/null 2>&1; rc=$?
+check "render_tags with two flags is a usage error, exit 2" '[ "$rc" -eq 2 ]'
+
 # --- migrate: v1 and v2 to v3, an envelope migration --------------------------------
 # migrate_case <name> <json> — writes $TMP/m-<name>.json and runs `render migrate`;
 # stdout in $TMP/mout, stderr in $TMP/merr, status in $rc.
@@ -736,6 +802,16 @@ check "migrate: a v1 file migrates directly to its v3 golden, byte for byte" 'cm
 migrate_case v2shards '{"version": 2, "toolchain": {"profiles": {"base": []}}, "shards": [{"name": "a", "targets": ["lint"]}]}'
 check "migrate: a v2 file holding shards exits 2, naming the key and the version (it predates it)" \
     '[ "$rc" -eq 2 ] && grep -qF "unknown key \`shards\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
+rt_json "\"release_tags\": $RT_BLOCK" "$TMP/rt-v3.json"
+migrate_case rtv3 "$(cat "$TMP/rt-v3.json")"
+check "migrate: a v3 file holding release_tags comes back byte for byte" \
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-rtv3.json"'
+migrate_case rtv2 '{"version": 2, "toolchain": {"profiles": {"base": []}}, "release_tags": '"$RT_BLOCK"'}'
+check "migrate: a v2 file holding release_tags exits 2, naming the key and the version" \
+    '[ "$rc" -eq 2 ] && grep -qF "unknown key \`release_tags\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
+migrate_case rtv1 '{"version": 1, "toolchain": {"profiles": {"base": []}}, "release_tags": '"$RT_BLOCK"'}'
+check "migrate: a v1 file holding release_tags exits 2 naming the key" \
+    '[ "$rc" -eq 2 ] && grep -qF "unknown key \`release_tags\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case v1runs '{"version": 1, "toolchain": {"profiles": {"base": []}}, "runs_on": "ubuntu-latest"}'
 check "migrate: a v1 file holding runs_on exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`runs_on\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 PV='"preview": {"neon": {"project_id": "p", "base_branch": "main", "database": "d", "role": "r"}, "env": {}, "services": [{"name": "web", "context": "."}]}'
