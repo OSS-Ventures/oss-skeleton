@@ -18,8 +18,8 @@ From a skeleton checkout to a synced project, with the human choosing the module
 - `.skeleton/features questions --project DIR --format json`
 - `.skeleton/features check --answers A`
 - every `features` call takes `--config P` (the project's `.skeleton/project.json`) and `--catalogue C` (default: beside the script, the skeleton's own)
-- `.skeleton/sync --preview --features-from A [--retire module-<slug>]… [--replace-owned] <project>` — writes nothing
-- `.skeleton/sync --features-from A [--retire module-<slug>]… [--replace-owned] <project>` — the real sync
+- `.skeleton/sync --preview --features-from A [--retire module-<slug>|<group>]… [--replace-owned] <project>` — writes nothing
+- `.skeleton/sync --features-from A [--retire module-<slug>|<group>]… [--replace-owned] <project>` — the real sync
 
 No other subcommand, no other flag: `--replace-owned` only on the human's explicit « Remplacer le fichier » for every path the preview would refuse (step 7). `apply` is the sync's business, not this skill's.
 
@@ -132,6 +132,7 @@ Shortened here: the real file holds one key per catalogue slug, a boolean each, 
 ```bash
 "$SK/.skeleton/sync" --preview --features-from "$A" "$P"
 "$SK/.skeleton/sync" --preview --features-from "$A" --retire module-<slug> "$P"   # once consented, below
+"$SK/.skeleton/sync" --preview --features-from "$A" --retire <group> "$P"         # once consented, below
 "$SK/.skeleton/sync" --preview --features-from "$A" --replace-owned "$P"          # once consented, below
 ```
 
@@ -147,7 +148,9 @@ Then anything the preview refused or warned about, verbatim.
 **Turning a module off.** For every module answered « Non » whose active files are present in `$P`, the preview lists those files and asks for `--retire module-<slug>`. Show the files, and ask (one question per module, at most 4 per call): « Désactiver <name_fr> retire ces fichiers du projet. On continue ? », options « Retirer les fichiers » / « Garder le module ». « Garder le module » sets its answer back to on: rewrite `$A` and go back to step 6. « Retirer les fichiers » adds `--retire module-<slug>` to both the preview and the real sync; run the preview again with it.
 
 - **An edited active file** makes the sync refuse to turn its module off. Say which file, and offer only « Garder le module ». Never edit, move or delete the file yourself.
-- **Seeded and merged files are never deleted**, and nothing here asks to: the only retire ever passed is `--retire module-<slug>`, only for a module the human turned off, only after « Retirer les fichiers ».
+- **Seeded and merged files are never deleted**, and nothing here asks to: the only retire ever passed is `--retire module-<slug>`, only for a module the human turned off, only after « Retirer les fichiers », or a ledger group named by the sync's own refusal, only after « Retirer ».
+
+**A file the skeleton no longer ships.** Independent of modules, a release that retires files names a group (`docs/sync.md` § Retiring a file the skeleton used to ship), and the preview refuses with "the skeleton retires files this project still holds, and each group needs your say" until `--retire <group>` is passed for every group whose path the project still holds. Show each group's name and its paths in plain French, and ask one question per group (at most 4 per call): « Retirer ces fichiers que le squelette ne livre plus ? », options « Retirer » / « Garder pour l'instant ». « Garder pour l'instant » means the sync cannot proceed: say so and stop, changing nothing. « Retirer » adds `--retire <group>` to both the preview and the real sync; run the preview again with it.
 
 **The project's own file at a path the skeleton owns.** A `would refuse: <path>` line is a file of the project's that the real sync would refuse to overwrite, writing nothing. Before asking anything, the sync must have judged against the current skeleton: it matches against the history its checkout holds, so a stale or shallow checkout lists newer skeleton files as the project's own. Stop and tell the human, asking nothing per path, when:
 
@@ -162,14 +165,14 @@ Otherwise show every such path to the human, then ask, one question per path (at
 
 ## 8. Explicit consent
 
-`AskUserQuestion`: « Appliquer cette synchronisation au projet ? », options « Appliquer » / « Annuler ». Only « Appliquer » goes on. « Annuler », silence or anything else ends the run with nothing applied — say so (« Rien n'a été appliqué. »). A consent given before the last preview does not count: if `$A`, the modules retired or `--replace-owned` changed since, preview again and ask again.
+`AskUserQuestion`: « Appliquer cette synchronisation au projet ? », options « Appliquer » / « Annuler ». Only « Appliquer » goes on. « Annuler », silence or anything else ends the run with nothing applied — say so (« Rien n'a été appliqué. »). A consent given before the last preview does not count: if `$A`, the modules or groups retired or `--replace-owned` changed since, preview again and ask again.
 
 ## 9. The real sync
 
 The exact arguments of the last preview, without `--preview`:
 
 ```bash
-"$SK/.skeleton/sync" --features-from "$A" [--retire module-<slug>]… [--replace-owned] "$P"
+"$SK/.skeleton/sync" --features-from "$A" [--retire module-<slug>|<group>]… [--replace-owned] "$P"
 ```
 
 If it refuses, show its output as is and stop: the sync writes nothing when it refuses. Never retry with other flags to get past a refusal.

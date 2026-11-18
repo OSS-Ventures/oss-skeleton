@@ -71,7 +71,7 @@ elif mode == "flags":
         bad += [f for f in re.findall(r'(?<![\w-])--[a-z][a-z-]*', line) if f not in allowed]
     print(" ".join(sorted(set(bad))))
 elif mode == "retire":
-    print("\n".join(l for l in lines if re.search(r'--retire(?! module-)', l)))
+    print("\n".join(l for l in lines if re.search(r'--retire(?! module-| <group>)', l)))
 elif mode == "writes":
     # Every code line that names $P or $SK and could write there, other than a sync invocation.
     print("\n".join(l for _s, l in code_lines() if TREE.search(l) and WRITE.search(l) and not SYNC.search(l)))
@@ -104,7 +104,12 @@ for sub in questions check; do
 done
 check "the skill never runs features apply in a command" none "$(grep -nE 'features"? +apply' "$SKILL")"
 check "every features and sync flag named is in the seams (extra: $(scan flags))" none "$(scan flags)"
-check "--retire is only ever passed module-<slug>" none "$(scan retire)"
+check "--retire is only ever passed module-<slug> or <group>" none "$(scan retire)"
+check "a ledger group is asked about, from the sync's own refusal" has 'each group needs your say'
+check "…with the French question and both answers" has '« Retirer ces fichiers que le squelette ne livre plus ? »'
+check "…and keeping a group means the sync cannot proceed" has 'Garder pour l'"'"'instant'
+check "the command forms list the group flag" has '[--retire module-<slug>|<group>]…'
+check "the safety sentence names the ledger group, after « Retirer »" has 'or a ledger group named by the sync'"'"'s own refusal, only after « Retirer »'
 check "a preview's would-refuse lines go to the human, path by path" has 'A `would refuse: <path>` line'
 check "--replace-owned is passed only on the human's « Remplacer le fichier »" \
     has 'Never pass `--replace-owned` without that answer.'
