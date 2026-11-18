@@ -898,6 +898,50 @@ dl_add("risk-over-default-max", "delivery.max_risk_production_lines: 1001 is ove
 dl_add("risk-under-floor", "delivery.max_risk_production_lines: 49 is outside 50..2000", dl(max_risk_production_lines=49), dl(max_risk_production_lines=50))
 dl_add("risk-negative", "delivery.max_risk_production_lines: -400 is outside 50..2000", dl(max_risk_production_lines=-400), dl(max_risk_production_lines=400))
 
+# --- release_tags: every refusal beside the nearest config that must keep validating ----
+RT = {"workflow": ".github/workflows/ci.yml", "kinds": ["staging"], "required_jobs": ["coverage"]}
+def rt(**kw):
+    block = dict(RT, **kw)
+    for key in [k for k, v in kw.items() if v is None]:
+        del block[key]
+    return dict(base(), release_tags=block)
+def rt_add(rule, frag, bad, good):
+    add("release-tags-" + rule, frag, bad, good)
+rt_add("not-object", "release_tags: must be an object", dict(base(), release_tags=[]), rt())
+rt_add("unknown-key", "release_tags: unknown key `deploy`", rt(deploy=True), rt(skip_default_branch_push=False))
+for key in ("workflow", "kinds", "required_jobs"):
+    rt_add(key.replace("_", "-") + "-missing", "release_tags: `%s` is required" % key, rt(**{key: None}), rt())
+rt_add("workflow-outside", "release_tags.workflow: '.github/ci.yml' is not a workflow file",
+       rt(workflow=".github/ci.yml"), rt(workflow=".github/workflows/ci.yaml"))
+rt_add("workflow-nested", "release_tags.workflow: '.github/workflows/sub/ci.yml' is not a workflow file",
+       rt(workflow=".github/workflows/sub/ci.yml"), rt(workflow=".github/workflows/ci.v2.yml"))
+rt_add("kinds-empty", "release_tags.kinds: must name at least one kind", rt(kinds=[]), rt(kinds=["production"]))
+rt_add("kind-unknown", "release_tags.kinds[0]: `nightly` is not a kind: staging, preprod or production",
+       rt(kinds=["nightly"]), rt(kinds=["preprod"]))
+rt_add("kind-duplicate", "release_tags.kinds[1]: `staging` is already listed at release_tags.kinds[0]",
+       rt(kinds=["staging", "staging"]), rt(kinds=["staging", "preprod", "production"]))
+rt_add("jobs-empty", "release_tags.required_jobs: must name at least one job", rt(required_jobs=[]), rt())
+rt_add("job-space", "release_tags.required_jobs[0]: starts or ends with a space",
+       rt(required_jobs=["coverage "]), rt(required_jobs=["integration (pg16)"]))
+rt_add("job-expression", "release_tags.required_jobs[0]: `${{` is refused",
+       rt(required_jobs=["${{ github.sha }}"]), rt(required_jobs=["build (sha)"]))
+rt_add("job-too-long", "release_tags.required_jobs[0]: is longer than 100 characters",
+       rt(required_jobs=["j" * 101]), rt(required_jobs=["j" * 100]))
+rt_add("job-duplicate", "release_tags.required_jobs[1]: `coverage` is already listed at release_tags.required_jobs[0]",
+       rt(required_jobs=["coverage", "coverage"]), rt(required_jobs=["coverage", "Coverage"]))
+rt_add("jobs-too-many", "release_tags.required_jobs: holds 65 jobs, more than the 64",
+       rt(required_jobs=["job %d" % i for i in range(65)]), rt(required_jobs=["job %d" % i for i in range(64)]))
+rt_add("gate-without-verdict", "release_tags.required_jobs: must hold `tag verdict` when `workflow` is .github/workflows/gate.yml",
+       rt(workflow=".github/workflows/gate.yml", required_jobs=["make all"]),
+       rt(workflow=".github/workflows/gate.yml", required_jobs=["make all", "tag verdict"]))
+rt_add("skip-push-not-bool", "release_tags.skip_default_branch_push: must be `true` or `false`",
+       rt(skip_default_branch_push="true"), rt(skip_default_branch_push=True))
+rt_add("beside-skip-make-all-job", "release_tags: refused beside `gate.skip_make_all_job`",
+       dict(rt(), gate={"skip_make_all_job": True}), dict(rt(), gate={"skip_make_all_job": False}))
+rt_add("beside-skip-tested-tree", "release_tags: refused beside `gate.skip_tested_tree`",
+       dict(rt(), gate={"skip_tested_tree": True}),
+       dict(rt(skip_default_branch_push=True), gate={"skip_tested_tree": False}))
+
 idir, adir = os.path.join(root, "invalid"), os.path.join(root, "allowed")
 def dump(obj):
     return obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False, indent=2) + "\n"

@@ -1,5 +1,5 @@
-# The gate. `make all` is what authorises a commit (AGENTS.md § Gate) and what
-# CI calls — the same target, so the two cannot drift.
+# The gate. `make all` is what runs once before a pull request is marked ready
+# (AGENTS.md § Gate) and what CI calls — the same target, so the two cannot drift.
 #
 # Every target carrying `$(call todo,…)` fails until it is filled in. That is
 # deliberate: a gate that silently passes because nobody wrote it yet is
@@ -38,8 +38,8 @@ include skeleton.mk
 
 # --- parallelism ------------------------------------------------------------
 #
-# The gate runs once per commit, so the one thing worth optimising is how long
-# that once takes. Everything that can share the machine does.
+# The gate runs once per pull request, just before ready, so the one thing worth
+# optimising is how long that once takes. Everything that can share the machine does.
 #
 # PARALLEL holds the targets that contend for nothing. Move a target OUT of it
 # the moment it fights over a real resource — a fixed port, a test database, a

@@ -95,9 +95,9 @@ def dead_links(rel):
 
 def main():
     listing = subprocess.run(
-        # `--others` because the index is not the tree: `make all` gates the
-        # commit *before* `git add`, so a doc written this session is untracked
-        # and would otherwise never be checked by the run that gates it.
+        # `--others` because the index is not the tree: `make all` can run
+        # *before* `git add`, so a doc written this session is untracked
+        # and would otherwise never be checked by that run.
         # -z, so a filename with a space or a non-ASCII byte survives intact.
         ['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '*.md'],
         capture_output=True, text=True, check=True, cwd=ROOT,

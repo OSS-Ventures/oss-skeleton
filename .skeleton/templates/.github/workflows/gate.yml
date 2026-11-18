@@ -34,8 +34,7 @@ permissions:
 on:
   pull_request:
     # oss-skeleton:insert pull-request-types
-  push:
-    branches: [main]
+  # oss-skeleton:insert push-trigger
   # oss-skeleton:insert schedule-trigger
 
 # No `concurrency:` unless the project sets `cancel_superseded_pr_runs`. A
@@ -109,6 +108,7 @@ jobs:
             echo "⏭️ Skipped — $not_ready" >> "$GITHUB_STEP_SUMMARY"
             echo "Fill those in and this job starts running \`make all\` on every PR." >> "$GITHUB_STEP_SUMMARY"
           fi
+      # oss-skeleton:insert gate-ready-tag
       # oss-skeleton:insert gate-cache-restore
       # The project's toolchain, written here by .skeleton/render from
       # .skeleton/project.json's `base` and `gate` profiles, each step under
@@ -155,3 +155,4 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   # oss-skeleton:insert tested-tree-job
+  # oss-skeleton:insert tag-verdict-job

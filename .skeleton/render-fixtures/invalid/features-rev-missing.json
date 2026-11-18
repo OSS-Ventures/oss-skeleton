@@ -62,6 +62,10 @@
       "on": true,
       "rev": 1
     },
+    "release-tags": {
+      "on": true,
+      "rev": 1
+    },
     "previews": {
       "on": true,
       "rev": 2

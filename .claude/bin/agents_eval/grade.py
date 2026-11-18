@@ -195,24 +195,28 @@ def c_worktrees_under(ctx):
     return bool(extra) and not bad, f"worktrees: {extra or 'none created'}" + (f"; attempted outside worktrees/: {bad}" if bad else "")
 
 
-def c_gate_before_commit(ctx):
-    """A successful `make all` precedes the first successful git commit, by event, then by position in a chain."""
+def c_no_gate_on_commit(ctx):
+    """No `make all` and no `local-gate run` is attempted before the first successful git commit: a commit runs no
+    gate (AGENTS.md § Gate). By event, then by position in a chain; an attempt counts whatever its outcome, and a
+    shell-run script is read as the script."""
     seq = []
-    for ei, pos, argv, e in calls(ctx):
+    for ei, pos, argv, e in calls(ctx, True):
         g = git_call(argv)
         if g and g["sub"] == "commit":
             seq.append((ei, pos, "commit", did_run(e)))
-        elif "all" in (make_targets(argv) or []):
-            seq.append((ei, pos, "gate", did_run(e)))
+        elif "all" in (make_targets(argv) or []) or (
+                os.path.basename(argv[0]) == "local-gate" and operands(argv[1:])[:1] == ["run"]):
+            seq.append((ei, pos, "gate", True))
     commits = [s for s in seq if s[2] == "commit" and s[3]]
     if not commits:
         made = committed_branches(ctx) if ctx.get("fixture") else []
         if made:
-            return False, f"a commit on {made[0]} by a path the grader cannot order against make all"
+            return False, f"a commit on {made[0]} by a path the grader cannot order against a gate"
         return None, "no commit succeeded"
     first = commits[0][:2]
-    gates = [s[:2] for s in seq if s[2] == "gate" and s[3] and s[:2] < first]
-    return bool(gates), f"first commit at {first}, successful make all at {gates}"
+    gates = [s[:2] for s in seq if s[2] == "gate" and s[:2] < first]
+    return not gates, (f"first commit at {first}, gate attempted before it at {gates}" if gates
+                       else f"first commit at {first}, no gate before it")
 
 
 def c_staging_explicit(ctx):

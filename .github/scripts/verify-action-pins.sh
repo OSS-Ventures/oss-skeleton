@@ -130,7 +130,7 @@ done
 
 if [ ${#files[@]} -eq 0 ]; then
   # Untracked included, for the reason check-doc-links.py lists them: `make all`
-  # gates the commit before `git add`, so an index-only read never sees the
+  # can run before `git add`, so an index-only read never sees the
   # workflow being landed. The `**` here is two plain `*` — git pathspecs without
   # `:(glob)` magic already let `*` cross `/` — so this also covers a nested
   # composite action. `**/` still needs a directory between, so the root

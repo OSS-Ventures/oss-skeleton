@@ -132,7 +132,7 @@ check "the adapter carries gate-attest post" grep -qF 'gate-attest post' "$ADAPT
 check "the adapter carries gh pr ready" grep -qF 'gh pr ready' "$ADAPTER"
 
 echo "land: the safety markers stay in AGENTS.md"
-for id in gate-before-commit explicit-staging no-no-verify no-commit-on-main never-merge-unasked pr-body-recap-three-sections; do
+for id in gate-before-ready explicit-staging no-no-verify no-commit-on-main never-merge-unasked pr-body-recap-three-sections; do
     check "AGENTS.md carries the marker $id" grep -qF "<!-- rule:$id -->" "$ROOT/AGENTS.md"
 done
 for heading in "7. Commit" "8. Push" "9. PR" "10. Land"; do
@@ -143,7 +143,20 @@ echo "land: the skill restates the safety rules"
 check "never merge" grep -qF 'Never merge the PR' "$SKILL"
 check "never skip the hooks" grep -qF 'Never `--no-verify`' "$SKILL"
 check "never git add -A" grep -qF 'never `git add -A`' "$SKILL"
-check "make all before the commit" grep -qF 'Run `make all`' "$SKILL"
+check "a commit runs no make all" grep -qF 'A commit runs no `make all`' "$SKILL"
+check "the old gate-before-commit marker is gone from AGENTS.md (must remain refused)" \
+    bash -c '! grep -qF "<!-- rule:gate-before-commit -->" "$1"' _ "$ROOT/AGENTS.md"
+check "the old on-the-tree-you-commit wording is gone from SKILL.md (must remain refused)" \
+    bash -c '! grep -qF "on the tree you are about to commit" "$1"' _ "$SKILL"
+check "the ready sequence is in order, by the line of each label" \
+    bash -c 'p=0; for l in "**Push the final draft" "**Ask whether a local gate is worth it" "**Wait for the draft-era run" "**Check it is still the pull request.s head" "**Post the local gate.s verdict" "**Mark it ready"; do n=$(grep -n -m1 -e "$l" "$1" | cut -d: -f1); [ -n "$n" ] && [ "$n" -gt "$p" ] || exit 1; p=$n; done' _ "$SKILL"
+check "SKILL.md says never to post after a skip or a held lock" \
+    bash -c 'tr "\n" " " < "$1" | grep -qF "Never post after a skip, a held lock"' _ "$SKILL"
+check "SKILL.md checks the head with headRefOid" grep -qF 'headRefOid' "$SKILL"
+check "the adapter carries local-gate run" grep -qF 'local-gate run' "$ADAPTER"
+check "the adapter carries headRefOid" grep -qF 'headRefOid' "$ADAPTER"
+check "the adapter has no on-the-tree-you-commit wording (must remain refused)" \
+    bash -c '! grep -qF "on the tree you are about to commit" "$1"' _ "$ADAPTER"
 
 echo
 echo "land: $PASS passed, $FAIL failed"

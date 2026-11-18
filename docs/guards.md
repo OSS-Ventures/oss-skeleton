@@ -869,15 +869,16 @@ substitution or a `$'` string, as the section on the floor says), and `rm -rf /t
 ## Saying which guards cover you
 
 **If the guards do not cover you, say so once at the start of a session.**
-`.githooks/` still stops a commit or push to `main` and that is genuinely all:
+`.githooks/` still stops a commit or push to `main`, and refuses a staged
+variable file holding a credential-shaped value, and that is genuinely all:
 nothing will stop you running a destructive command or handing over an
 unchallenged plan. The human should know which of the two they have.
 
 ## Why `core.hooksPath` is a setup step
 
 `AGENTS.md` § Setup runs `git config core.hooksPath .githooks` once per clone.
-This activates the protected-branch guard (`.githooks/`), which is what actually
-stops a commit or push landing on `main`. It is **not** installed by cloning —
+This activates the protected-branch guard and the variable-file secret check
+(`.githooks/`), which is what actually stops a commit or push landing on `main`. It is **not** installed by cloning —
 Git ignores repo hooks until `core.hooksPath` points at them, so a fresh clone is
 unprotected until someone runs that line. Verify with
 `bash .githooks/protected-branches.test.sh`.
@@ -895,6 +896,45 @@ falls back, so without it a merge commit onto `main` walks straight through.
 
 The Bash checks read the command word and its operands, never the raw text: § Why the hooks are few and tokenised.
 
+## A credential-shaped value in a variable file
+
+`.githooks/variable-file-secrets` runs from `pre-commit` and `pre-merge-commit`,
+after the branch guard and a project's `pre-commit.local`. It reads the staged
+copy of every Terraform variable file the commit adds, copies, modifies,
+renames or changes the type of (`*.tfvars` and `*.tfvars.json`, `*.auto.*`
+included, any case, any depth) and refuses the commit when a line holds:
+
+- a private key block, `-----BEGIN … PRIVATE KEY-----` (a PGP `… PRIVATE KEY BLOCK-----` included);
+- a connection string carrying a password, `<scheme>://<user>:<password>@` (the user may be empty, as in a Redis URL);
+- a non-empty quoted string given to a name ending in `password`, `passwd`,
+  `secret`, `token`, `api_key`, `apikey`, `private_key`, `access_key` or
+  `secret_key`, so `secret_id` and `secret_name`, how a module names the secret
+  it reads by id, pass.
+
+It names the file, the line and the shape, never the value. It reads the staged
+copy, so it judges what the commit records. A name git has to quote, or a staged
+copy it cannot read, refuses the commit rather than going unread. Every project
+gets it on its next sync, with no switch to turn it off.
+
+**A refusal.** Rename a name that only points at a secret (`*_id`, `*_name`), or
+move the value to the secret manager and read it by id. `--no-verify` is the
+human's decision alone, never an agent's.
+
+**A bad file on the default branch.** It reaches there only by a path that skips
+the hook. From then on every merge of that branch into another is refused, because
+`pre-merge-commit` judges the merged index. The way out: `git merge --no-commit`,
+fix the variable file, then `git commit`, which runs `pre-commit`.
+
+It is a backstop, not a proof. A password that looks like a word passes it, and
+so does a value it does not scan (a heredoc, a JSON value on the line after its
+key, an unquoted number, a `*.tfvars.example` file, a default in a `*.tf` file).
+A commit made where the hooks do not run (a clone with no `core.hooksPath`, the
+host's web editor, a fast-forward merge, a rebase, a cherry-pick, a revert, `git
+am`) skips it, and `--no-verify` skips it as it skips the branch guard. Why
+variable files are committed at all, and how a project lets its agents read
+them: `docs/terraform.md` § Variable files and `docs/sync.md` § Lifting a required
+deny. That lift opens `Read` of every `*.tfvars` on the machine, committed or not.
+
 ## `make doctor`
 
 Below, "this file" is `AGENTS.md`.
@@ -911,7 +951,7 @@ lines are informational and leave it passing — among them a filled gate whose
 `.skeleton/project.json` `base` and `gate` profiles install nothing, so CI
 would run `make all` on a bare runner (`docs/sync.md` § Importing into an existing project). While a gate target is unfilled its last line says the gate is not set up, still passing when nothing else fails.
 Every registered worktree, the main one included, needs executable `.githooks/pre-commit`, `pre-merge-commit` and `pre-push`, and a `core.hooksPath` that resolves to `.githooks` there (a per-worktree config can point it elsewhere), or doctor prints a `✗` naming it (`.github/scripts/worktree-hooks`; git ≥ 2.36): `core.hooksPath` is the relative `.githooks`, so a worktree on a branch that predates the skeleton, or uses another hook manager, runs no hook at all and loses the protected-branch guard; a prunable worktree, or one whose directory is gone, is skipped.
-When `PARALLEL` lists `harness-linux` and `.github/scripts/harness-linux check` says it cannot run here, a host off Linux with no reachable Docker daemon, doctor prints a `·` line: `make all` would refuse at step 7, and that is worth knowing before the commit rather than at it.
+When `PARALLEL` lists `harness-linux` and `.github/scripts/harness-linux check` says it cannot run here, a host off Linux with no reachable Docker daemon, doctor prints a `·` line: `make all` would refuse here, and with it the `local-gate run` before ready, which then leaves the gate to CI: worth knowing before that step rather than at it.
 It also reads `.maestro.yml` once its `project` is filled in: every problem the default run reports is a `✗` (epics off, an empty `write_paths`); the gaps that are not problems, such as an empty `epic.integrator_paths` or `ui_paths`, are a `·` (`docs/maestro.md`).
 
 It asks `codex-run check` rather than `command -v codex`, so the answer is the

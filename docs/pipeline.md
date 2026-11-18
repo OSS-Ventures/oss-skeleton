@@ -106,8 +106,8 @@ a plan built against a stale tree spends the build rediscovering it.
 ## 3. Verify locally
 
 Run the individual targets you are touching — `make test`, `make lint`, `make types` — to fail
-before spending a review pass on code that does not build. **Not `make all`**: it runs once per
-commit, at step 7. **Assume CI gates nothing until you have read the workflow files and confirmed
+before spending a review pass on code that does not build. **Not `make all`**: it runs once, just
+before the pull request is marked ready (§ Gate). **Assume CI gates nothing until you have read the workflow files and confirmed
 otherwise** — jobs gated on a label, on a branch, or on a path filter do not run on your PR, and a
 suite that exists is not a suite that ran. `AGENTS.md` § Project records what CI gates here; state
 what actually gates this change.
@@ -148,11 +148,12 @@ number.
 **`Closes` or `Refs`, and the task line**: the rules are in `.claude/skills/land/SKILL.md` § Linking the issue;
 the reason is that a closed issue is the record later PRs hang off, and step 10 ticks from that line.
 
-**The PR opens as a draft, and `land` marks it ready once, after the gate.** Every
-push of the review cycle, the gate and any fix goes to the draft, where a project
-with `skip_draft_gate` runs none of the gate's jobs; marking it ready runs the gate once, with
-`gate-attest post` having published the local verdict just before for a project
-that reads it (`.claude/skills/land/SKILL.md` § Ready for review). Mark it ready
+**The PR opens as a draft, and `land` marks it ready once.** Every
+push of the review cycle and any fix goes to the draft, where a project
+with `skip_draft_gate` runs none of the gate's jobs; marking it ready runs the gate once.
+Just before, for a project that reads it, `gate-attest post` publishes the local verdict,
+and only when a `local-gate run` on that very head recorded one
+(`.claude/skills/land/SKILL.md` § Ready for review). Mark it ready
 only after the draft-era run of the last push has appeared: a ready run that
 starts first can be masked by a later draft-era one. The wait covers `gate.yml`
 and every project workflow that triggers on `pull_request` or `pull_request_target`
@@ -232,9 +233,17 @@ where `harness-linux`'s container takes them with it.
 
 `run-parallel` opens with one stderr line, `run-parallel: <n> commands, <cpus> cpu(s), cap <n|none>`, and takes an optional cap, `RUN_PARALLEL_JOBS` (a positive integer; absent, `0` or invalid means every command at once): never more than that many run together, the rest starting in the order given as running ones finish. `make harness` sets it to 8, wherever it runs, `harness-linux` included; `HARNESS_JOBS` overrides it (`make harness HARNESS_JOBS=4`; `0` for all at once) and `harness-linux` forwards it into the container. `make harness` also hands the suites of `HARNESS_SLOW_FIRST` to `run-parallel` first, so the longest start earliest; the set of suites never changes. `make all` runs its targets through `make -j`, not `run-parallel`, so the cap does not apply to it. Starting every suite at once on a 2-vCPU runner made each one crawl; `.skeleton/sync` also hashes with `sha256sum` when it exists, `shasum -a 256` otherwise, with the same stamps.
 
-**`make all` runs once per commit.** That is the run of record: a gate that
-passed before docs, review fixes or a rebase verified a tree that no longer
-exists, and a gate run three times per commit is a gate people start skipping.
+**`make all` runs once, just before a pull request is marked ready, and only
+when `.github/scripts/local-gate check` says run.** That is the run of record: a
+gate that passed before docs, review fixes or a rebase verified a tree that no
+longer exists. A local run earns its minutes only where CI trusts it in place
+of its own (`skip_when_attested`, below), so `check` says skip wherever that
+switch is off (unless `gate.skip_make_all_job` is true, where it says run) — the default and this skeleton's own setting — and CI's run at
+ready is then the first full feedback, by design. `local-gate run` holds one
+lock per clone and refuses a tree it already recorded: never again on a tree it
+already recorded, never two at once in one clone (`docs/sync.md` §
+Running the gate locally before ready). A default branch that moves after the
+run is left to CI, never chased with a second run.
 
 **`PARALLEL` is the project's whole say over `make all`.** It lists plain target names, at least
 one, and never `all`: every target that reads it refuses anything else, naming the fix, and `make
@@ -249,17 +258,17 @@ target was deleted, or one with only a pattern rule behind it), and a word with 
 existing file or directory (make calls it up to date). A name with no rule and no such path is left to
 make: it fails on it, unless a pattern rule or `.DEFAULT` can run it. One residual is not caught: a
 non-phony word that has a recipe and names an existing file or directory is skipped as up to date, so
-list it in `.PHONY` (the usual cause is a `test/`, `docs/` or `build/` directory). CI reads a `gate-ready` refusal as "unfilled, skip", so a broken
+list it in `.PHONY` (the usual cause is a `test/`, `docs/` or `build/` directory). CI reads a `gate-ready` refusal as "unfilled, skip" (except on a tag under `release_tags`, where an unfilled gate fails the job), so a broken
 `PARALLEL` is left to `make all`, and CI goes red on it, never green: `gate-ready` stays 0 on those
 words as on any broken `PARALLEL`. A parallel failure reports every broken target
 rather than stopping at the first; `brew install make && gmake all` gives
 readable parallel output on a Mac.
 
-**A fresh clone's `make all` is red on purpose.** On this skeleton itself it is still run before
-every commit and is red only on its unfilled placeholders — `lint`, `types`, `coverage`, `iac` —
-so the commit is authorised when `harness-linux`, inside that same run, is green; running `make
-harness` instead is never enough, and where `make all` cannot run (a Mac with no Docker) the native
-`make harness` the refusal names is a diagnostic, never the gate. `harness` and `harness-linux` need no filling in, so they
+**A fresh clone's `make all` is red on purpose**, only on its unfilled placeholders — `lint`,
+`types`, `coverage`, `iac` — and a red run records nothing to attest. This skeleton leaves
+`skip_when_attested` off, so `local-gate check` says skip here and CI's `make harness` job, when
+the pull request is marked ready, is the gate; the native `make harness` is a diagnostic, never
+the gate. `harness` and `harness-linux` need no filling in, so they
 are green from the first copy — the second wherever Docker runs or the host is
 Linux.
 
@@ -270,7 +279,7 @@ on pull requests, a `flake check` that is never required (below); under the
 proof keys below it also renders a `gate decision` and a `tested tree` job,
 never required either. The
 `make all` job **skips itself while `make gate-ready` says the gate is
-unfilled**, and says so in the job summary — a permanently red check is one
+unfilled** (except on a tag under `release_tags`, where an unfilled gate fails the job), and says so in the job summary — a permanently red check is one
 people learn to scroll past, the same failure as an unrun gate reported green —
 so a project that fills its targets in starts being gated with no edit to the
 workflow. Its toolchain is rendered
@@ -491,7 +500,7 @@ rule; research fan-out passes the `Agent` tool `model: "haiku"` to find, list or
 
 - **Git — commits, pushes, PRs.** The mechanics are three commands; the work is
   the *message*, and the message needs why-this-change, what-was-rejected, and
-  what the gate printed. Handing that context to a sub-agent costs more than
+  what the review found. Handing that context to a sub-agent costs more than
   writing the message with it. Worse, an agent that commits is an agent that no
   longer knows what it landed. The Claude hook refuses the `--no-verify` spellings
   and the Git hooks refuse a commit or push on `main` (§ Hooks); no guard

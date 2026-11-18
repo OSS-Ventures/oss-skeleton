@@ -239,7 +239,7 @@ is `main`.
 
 **Building in lots is the one exception to the gate**: nothing on a lot branch
 is gated, nor is the integrator's merge of each wave into the feature branch.
-The run of record stays the one on the integrated tree, at the commit step.
+The run of record stays the one on the integrated tree, just before the pull request is marked ready (`AGENTS.md` § Gate).
 
 ## Reviewing lots
 

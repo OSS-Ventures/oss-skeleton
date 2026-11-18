@@ -215,7 +215,7 @@ NO_GATE_TOOLCHAIN = { python3 -I -c 'import importlib.machinery as m, importlib.
 NO_GATE_TOOLCHAIN_MSG = the gate is filled in, but .skeleton/project.json installs nothing on a job that runs it (a leg installs base, its shard's profile, then gate, and all are empty): CI runs the gate on a runner with no toolchain installed — add the setup steps there, then make skeleton-render (AGENTS.md § Port the skeleton into a project)
 # make all runs harness-linux, which off Linux needs Docker and refuses without
 # it; whether it can run is `harness-linux check`, the detection's one spelling.
-NO_DOCKER_MSG = Docker not available: make all will refuse here (harness-linux needs it off Linux); start Docker before committing
+NO_DOCKER_MSG = Docker not available: make all will refuse here (harness-linux needs it off Linux); start Docker before a local-gate run
 
 # doctor's lines that belong to a module, printed only while it is on
 # (.skeleton/catalogue.json says which module owns what).
@@ -333,9 +333,11 @@ HARNESS_SUITES = \
 	"bash .github/scripts/issue-edit.test.sh" \
 	"bash .github/scripts/tested-tree.test.sh" \
 	"bash .github/scripts/gate-verdict.test.sh" \
+	"bash .github/scripts/ci-tag.test.sh" \
 	"bash .github/scripts/pr-workflows.test.sh" \
 	"bash .github/scripts/gate-cache-models.test.sh" \
 	"bash .github/scripts/gate-attest.test.sh" \
+	"bash .github/scripts/local-gate.test.sh" \
 	"bash .github/scripts/harness-inputs.test.sh" \
 	"bash .github/scripts/harness-route.test.sh" \
 	"bash .claude/skills/full-review/full-review.test.sh" \

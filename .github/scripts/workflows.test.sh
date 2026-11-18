@@ -255,6 +255,28 @@ P_CACHE_SAVE = "the make all job does not end with exactly gate.cache's saves, a
 P_CACHE_ELSEWHERE = "a job other than the make all job holds a cache step"
 P_CACHE_PIN = "a gate.cache step is not pinned to actions/cache at %s with its # %s comment" % (CACHE_SHA, CACHE_TAG)
 CACHE_INPUTS = ("cache", "cache-dependency-path")
+
+# release_tags (.skeleton/project.json, .skeleton/render_tags.py): the optional block that adds the tag filters of the
+# declared kinds to the push trigger, the tag verdict job, one readiness step per make all leg, and a branch-only cache
+# save. Mirrored whole here, never imported (the guard judges the renderer's output): a change to a source moves its
+# mirror in the same commit. Mirrors KINDS' push filters (TAG_PUSH_FILTERS), BRANCH_SAVE_CONDITION
+# (CACHE_BRANCH_SAVE_IF), tag_verdict_job_lines (TAG_VERDICT_EXPECTED), gate_ready_tag_lines (TAG_READY_STEP), and
+# cache_save_lines' rule of no save at all under skip_default_branch_push.
+RELEASE_TAGS, SKIP_DEFAULT_BRANCH_PUSH = "release_tags", "skip_default_branch_push"
+TAG_PUSH_FILTERS = {"staging": "staging-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[1-9]*",
+                    "preprod": "v[0-9]+.[0-9]+.[0-9]+-rc[1-9]*", "production": "v[0-9]+.[0-9]+.[0-9]+"}
+CACHE_BRANCH_SAVE_IF = " && github.ref_type == 'branch'"
+TAG_READY_STEP = {"if": "github.ref_type == 'tag' && steps.targets.outputs.filled != 'true'",
+                  "name": "A release tag runs the whole gate",
+                  "run": 'echo "::error::release_tags: a tag\'s run is a release verdict, and make gate-ready says the gate is not filled in"\nexit 1\n'}
+TAG_VERDICT_EXPECTED = {"name": "tag verdict", "needs": ["harness", "gate", "action-pins"],
+                        "if": "${{ always() && github.ref_type == 'tag' }}", "timeout-minutes": 10,
+                        "steps": [{"uses": "actions/checkout@<pinned>", "with": {"fetch-depth": 0, "persist-credentials": False}},
+                                  {"run": "bash .github/scripts/ci-tag verdict",
+                                   "env": {"TAG_HARNESS": "${{ needs.harness.result }}", "TAG_MAKE_ALL": "${{ needs.gate.result }}",
+                                           "TAG_PINS": "${{ needs.action-pins.result }}"}}]}
+P_TAG_READY = "the make all job (each gate-shard leg) does not fail a tag's run on an unfilled gate exactly as release_tags renders it, right after targets, or does so without release_tags"
+P_TAG_VERDICT = "the tag verdict job is not exactly release_tags' own, last: needs harness, gate and action-pins, on a tag alone, ci-tag verdict reading their three results, no permissions, token or cache"
 # action -> (input turning its default cache off, first major whose default is on; None: every one)
 DEFAULT_CACHES = {"actions/setup-go": ("cache", None), "actions/setup-node": ("package-manager-cache", 5),
                   "astral-sh/setup-uv": ("enable-cache", None)}
@@ -507,7 +529,29 @@ def switches_of(data):
                    HARNESS_INPUTS: tuple(inputs) if isinstance(inputs, list) else (),
                    SKIP_WHEN_CHECKED_BY: checked if isinstance(checked, dict) else None,
                    SMALL_RUNS_ON: block.get(SMALL_RUNS_ON) if isinstance(block.get(SMALL_RUNS_ON), str) else None,
-                   TIMEOUTS: dict(block[TIMEOUTS]) if isinstance(block.get(TIMEOUTS), dict) else {}})
+                   TIMEOUTS: dict(block[TIMEOUTS]) if isinstance(block.get(TIMEOUTS), dict) else {},
+                   RELEASE_TAGS: release_tags_of(data)})
+
+def release_tags_of(data):
+    """The release_tags declaration of a parsed project.json: None when the block is absent or not an object, else its
+    kinds as listed and whether a push of main is skipped (render validates the rest)."""
+    block = data.get(RELEASE_TAGS) if isinstance(data, dict) else None
+    if not isinstance(block, dict):
+        return None
+    kinds = block.get("kinds")
+    return {"kinds": tuple(kinds) if isinstance(kinds, list) else (), SKIP_DEFAULT_BRANCH_PUSH: block.get(SKIP_DEFAULT_BRANCH_PUSH) is True}
+
+def tag_push_expected(switches):
+    """The `on.push` the switches ask for: main alone without release_tags; with it the declared kinds' filters in
+    KINDS order, and main too unless skip_default_branch_push. None, which nothing equals, for no kind or an unknown one."""
+    block = switches.get(RELEASE_TAGS)
+    if block is None:
+        return {"branches": ["main"]}
+    kinds = block["kinds"]
+    if not kinds or any(kind not in TAG_PUSH_FILTERS for kind in kinds):
+        return None
+    tags = [TAG_PUSH_FILTERS[kind] for kind in TAG_PUSH_FILTERS if kind in kinds]
+    return {"tags": tags} if block[SKIP_DEFAULT_BRANCH_PUSH] else {"branches": ["main"], "tags": tags}
 
 def timeout_problems(jobs, switches, leg_name):
     """The timeout-minutes of the three jobs gate.timeouts names: exactly the project's integer when it sets one, and
@@ -544,9 +588,10 @@ def cache_prefix(key):
         return "${{ hashFiles('%s') }}" % token[len("hash:"):] if token.startswith("hash:") else CACHE_KEY_EXPRESSIONS[token]
     return CACHE_KEY_TOKEN.sub(expand, str(key))
 
-def cache_steps_for(cache, condition, nightly=False):
+def cache_steps_for(cache, condition, nightly=False, branch_only=False, pushless=False):
     """(restores, saves): the steps gate.cache's entries render to under the make all job's `condition`; with
-    `nightly` (skip_tested_tree), a save runs on any event but a pull request, the nightly included."""
+    `nightly` (skip_tested_tree), a save runs on any event but a pull request, the nightly included; with
+    `branch_only` (release_tags), a save also wants a branch ref; with `pushless` (skip_default_branch_push) there is none."""
     restores, saves = [], []
     for entry in cache:
         entry = entry if isinstance(entry, dict) else {}
@@ -557,7 +602,9 @@ def cache_steps_for(cache, condition, nightly=False):
         restores.append({"id": step_id, "name": "Restore the %s cache" % entry.get("name"), "if": condition,
                          "uses": "actions/cache/restore@" + CACHE_SHA,
                          "with": {"key": key, "path": paths, "restore-keys": prefix + "-"}})
-        save_if = CACHE_NIGHTLY_SAVE_IF if nightly else CACHE_SAVE_IF
+        save_if = (CACHE_NIGHTLY_SAVE_IF if nightly else CACHE_SAVE_IF) + (CACHE_BRANCH_SAVE_IF if branch_only else "")
+        if pushless:
+            continue
         saves.append({"name": "Save the %s cache" % entry.get("name"), "if": condition + save_if,
                       "uses": "actions/cache/save@" + CACHE_SHA,
                       "with": {"key": "${{ steps.%s.outputs.cache-primary-key }}" % step_id, "path": paths}})
@@ -727,14 +774,16 @@ def gate_problems(path, pin_tags=None, switches=None, project=None):
     tested = bool(switches.get(SKIP_TESTED_TREE))
     globs = tuple(switches.get(SKIP_PATHS) or ())
     ready_if = SKIP_READY_IF if globs else READY_IF
-    restores, saves = cache_steps_for(tuple(switches.get(CACHE) or ()), ready_if, nightly=tested)
+    release = switches.get(RELEASE_TAGS)
+    restores, saves = cache_steps_for(tuple(switches.get(CACHE) or ()), ready_if, nightly=tested, branch_only=release is not None,
+                                      pushless=bool(release and release[SKIP_DEFAULT_BRANCH_PUSH]))
     cache_steps = restores + saves
     wf, bad = load(path), []
     jobs = jobs_of(wf)
     on = wf.get("on", wf.get(True)) or {}
     triggers = {"pull_request", "push"} | ({"schedule"} if tested else set())
-    if not (isinstance(on, dict) and set(on) == triggers and on.get("push") == {"branches": ["main"]}):
-        bad.append("triggers are not exactly pull_request and push to main, and the nightly schedule with gate.skip_tested_tree")
+    if not (isinstance(on, dict) and set(on) == triggers and on.get("push") == tag_push_expected(switches)):
+        bad.append("triggers are not exactly pull_request and push to main, and the nightly schedule with gate.skip_tested_tree, and the tags release_tags declares")
     elif on.get("pull_request") != (DRAFT_TYPES if draft else None):
         bad.append("the pull_request trigger is not exactly what gate.skip_draft_gate asks for")
     elif tested and on.get("schedule") != NIGHTLY:
@@ -751,6 +800,9 @@ def gate_problems(path, pin_tags=None, switches=None, project=None):
         bad.append("an action is not pinned to a commit SHA")
     sharded = "gate-shard" in jobs
     leg_name = "gate-shard" if sharded else "gate"
+    # The leg checks below read the make all job without release_tags' readiness step, which this check owns.
+    leg_jobs, tag_bad = tag_ready_split(jobs, leg_name, switches)
+    bad.extend(tag_bad)
     # The job-level `if` and `needs` the jobs that run `make all` may carry, and only what the project asked for
     # (leg_head); the aggregator keeps its always() (shard_problems), and the harness job takes the same draft if,
     # or the decision's own, under the same switches (harness_problems): neither skips without the other.
@@ -769,11 +821,13 @@ def gate_problems(path, pin_tags=None, switches=None, project=None):
         bad.append("permissions are not contents: read, or a job widens them")
     bad.extend(decide_problems(jobs, switches))
     bad.extend(recorder_problems(jobs, switches, "gate-shard" in jobs, Path(path).read_text()))
-    proof_jobs = ({"decide"} if decide_on(switches) else set()) | ({"tested-tree"} if tested else set())
+    proof_jobs = (({"decide"} if decide_on(switches) else set()) | ({"tested-tree"} if tested else set())
+                  | ({"tag-verdict"} if release is not None else set()))
     flake_job = set() if switches.get(SKIP_FLAKE_CHECK_JOB) else {"flake-check"}
     if set(jobs) not in ((UNSHARDED_JOBS - {"flake-check"}) | flake_job | proof_jobs,
                          (SHARDED_JOBS - {"flake-check"}) | flake_job | proof_jobs):
-        bad.append("jobs are not exactly the gate's jobs for its switches: harness, gate (and gate-shard), action-pins, flake-check, decide, tested-tree")
+        bad.append("jobs are not exactly the gate's jobs for its switches: harness, gate (and gate-shard), action-pins, flake-check, decide, tested-tree, tag-verdict")
+    bad.extend(tag_verdict_problems(jobs, switches))
     bad.extend(required_surface_problems(wf, jobs, leg_name))
     # The one-minute jobs (the decision, the action pins, the recorder, the shard aggregator) alone may take the
     # small runner, and only when the project asks; every other job shares one label of RUNNERS.
@@ -800,7 +854,7 @@ def gate_problems(path, pin_tags=None, switches=None, project=None):
             and verifiers[0][1].get("env") == {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
             and len(packages) <= 1):
         bad.append("the token is not held by exactly the action-pin verifier step")
-    bad.extend(packages_problems(jobs, leg_name, [s for _, s in packages], ready_if))
+    bad.extend(packages_problems(leg_jobs, leg_name, [s for _, s in packages], ready_if))
     scopes = [{k: v for k, v in j.items() if k != "steps"} for j in jobs.values()] + [{k: v for k, v in wf.items() if k != "jobs"}]
     if any(secret_names(s) or holds_token(s) for s in scopes):
         bad.append("the token is set at job or workflow scope")
@@ -809,7 +863,7 @@ def gate_problems(path, pin_tags=None, switches=None, project=None):
         bad.append("a pip install does not run from runner.temp")
     bad.extend(harness_problems(jobs.get("harness"), switches))
     bad.extend(hand_off_problems(wf, jobs))
-    leg = jobs.get("gate-shard" if sharded else "gate")
+    leg = leg_jobs.get("gate-shard" if sharded else "gate")
     final = "make gate-shard" if sharded else "make all"
     gate_steps = steps(leg)
     runs = [norm(s.get("run", "")) for s in gate_steps]
@@ -821,18 +875,44 @@ def gate_problems(path, pin_tags=None, switches=None, project=None):
         bad.append("`make -s gate-ready` does not precede `%s`" % final)
     if not all(s.get("if") == ready_if for s, r in zip(gate_steps, runs) if r == final):
         bad.append("`%s` does not run under the readiness condition" % final)
-    bad.extend(skip_problems(jobs, leg_name, globs, cache_steps))
-    bad.extend(leg_problems(jobs, leg_name, ready_if, project, cache_steps))
+    bad.extend(skip_problems(leg_jobs, leg_name, globs, cache_steps))
+    bad.extend(leg_problems(leg_jobs, leg_name, ready_if, project, cache_steps))
     ran_steps = [{"id": "ran", "if": ready_if, "name": "make all ran", "run": RAN_RUN}] if ran_out else []
-    bad.extend(cache_problems(jobs, leg_name, restores, saves, Path(path).read_text(), ran_steps))
+    bad.extend(cache_problems(leg_jobs, leg_name, restores, saves, Path(path).read_text(), ran_steps))
     for st in gate_steps:
         why = None if st in cache_steps else step_cache(st, pin_tags)
         if why:
             bad.append("the gate job caches (%s)" % why)
     if sharded:
-        bad.extend(shard_problems(jobs["gate-shard"], jobs.get("gate"), gate_steps, runs, full, draft, decide_on(switches)))
+        bad.extend(shard_problems(leg_jobs["gate-shard"], jobs.get("gate"), gate_steps, runs, full, draft, decide_on(switches)))
     bad.extend(flake_problems(jobs.get("flake-check"), pin_tags, draft))
     return bad
+
+def tag_ready_split(jobs, leg_name, switches):
+    """(jobs for the leg checks, problems). With release_tags the make all leg holds TAG_READY_STEP once, right after
+    `targets`, and no other job holds it; the leg checks then run on a new mapping without that step. Without it, that
+    step or any non-cache step reading github.ref_type is a problem and nothing is removed."""
+    leg = jobs.get(leg_name) or {}
+    lsteps = steps(leg)
+    block = switches.get(RELEASE_TAGS)
+    if block is None:
+        named = any(s == TAG_READY_STEP or "github.ref_type" in str(s.get("if", ""))
+                    for j in jobs.values() for s in steps(j) if not is_cache_step(s))
+        return jobs, [P_TAG_READY] if named else []
+    targets = [i for i, s in enumerate(lsteps) if s.get("id") == "targets"]
+    held = [i for i, s in enumerate(lsteps) if s == TAG_READY_STEP]
+    elsewhere = any(s == TAG_READY_STEP for n, j in jobs.items() if n != leg_name for s in steps(j))
+    bad = [] if len(held) == 1 and len(targets) == 1 and held[0] == targets[0] + 1 and not elsewhere else [P_TAG_READY]
+    kept = [s for s in (leg.get("steps") or []) if not (isinstance(s, dict) and s == TAG_READY_STEP)]
+    return dict(jobs, **{leg_name: dict(leg, steps=kept)}) if leg else jobs, bad
+
+def tag_verdict_problems(jobs, switches):
+    """release_tags' verdict job: exactly TAG_VERDICT_EXPECTED, last in `jobs`; nothing to say without the block (an
+    undeclared tag-verdict is the job set's problem)."""
+    if switches.get(RELEASE_TAGS) is None:
+        return []
+    ids = list(jobs)
+    return [] if ids and ids[-1] == "tag-verdict" and pin_free(jobs["tag-verdict"]) == TAG_VERDICT_EXPECTED else [P_TAG_VERDICT]
 
 def cache_problems(jobs, leg_name, restores, saves, text, ran_steps=()):
     """gate.cache: the make all job (each leg) holds exactly its restores, right after `targets`, and ends with
@@ -1156,7 +1236,7 @@ P_CONCURRENCY = "declares a concurrency group"
 P_CHECKOUT = "a checkout persists credentials"
 P_PINNED = "an action is not pinned to a commit SHA"
 P_PERMISSIONS = "permissions are not contents: read, or a job widens them"
-P_JOBS = "jobs are not exactly the gate's jobs for its switches: harness, gate (and gate-shard), action-pins, flake-check, decide, tested-tree"
+P_JOBS = "jobs are not exactly the gate's jobs for its switches: harness, gate (and gate-shard), action-pins, flake-check, decide, tested-tree, tag-verdict"
 P_FLAKE_JOB = "the flake check job is not named flake check, on pull requests only"
 P_FLAKE_DEPTH = "the flake check job does not open with a checkout of fetch-depth 2"
 P_FLAKE_RUN = "the flake check job does not run `make flake-check` last"
@@ -1395,7 +1475,7 @@ for what, p in (("template", TEMPLATE), ("output", rendered), ("checked-in gate.
     first = p.read_text().split("\n", 1)[0] if p.exists() else "missing"
     check(first == banner, "the %s opens with its generated-file banner" % what)
 markers = [(i, l.strip()) for i, l in enumerate(TEMPLATE.read_text().split("\n")) if re.fullmatch(r" *# oss-skeleton:insert [a-z0-9-]+", l)]
-SLOT_ORDER = ["draft-skip-note", "pull-request-types", "schedule-trigger", "gate-concurrency", "decide-job", "harness-head", "runs-on", "harness-timeout", "harness-fetch-depth", "harness-tree", "harness-route", "harness-install-if", "harness-run-if", "harness-full", "harness-docs", "gate-head", "runs-on", "gate-timeout", "gate-fetch-depth", "gate-skip-paths", "gate-cache-restore", "toolchain-gate", "gate-run", "gate-ran", "gate-cache-save", "gate-aggregate", "flake-check-job", "pins-head", "pins-runs-on", "tested-tree-job"]
+SLOT_ORDER = ["draft-skip-note", "pull-request-types", "push-trigger", "schedule-trigger", "gate-concurrency", "decide-job", "harness-head", "runs-on", "harness-timeout", "harness-fetch-depth", "harness-tree", "harness-route", "harness-install-if", "harness-run-if", "harness-full", "harness-docs", "gate-head", "runs-on", "gate-timeout", "gate-fetch-depth", "gate-skip-paths", "gate-ready-tag", "gate-cache-restore", "toolchain-gate", "gate-run", "gate-ran", "gate-cache-save", "gate-aggregate", "flake-check-job", "pins-head", "pins-runs-on", "tested-tree-job", "tag-verdict-job"]
 check([m.rsplit(" ", 1)[1] for _, m in markers] == SLOT_ORDER,
       "the template holds exactly the slots %s, in that order" % ", ".join(SLOT_ORDER))
 tlines = TEMPLATE.read_text().split("\n")
@@ -2856,6 +2936,136 @@ check(bool(timeout_mutant(small_shape, "slim 16", "action-pins", "timeout-minute
 check(not timeout_mutant(small_shape, "slim 15", "action-pins", "timeout-minutes: 12", "timeout-minutes: 15",
                          switches=dict(TIMEOUT_TEXT[small_shape][2], **{TIMEOUTS: dict(TIMEOUT_ASKED, action_pins=15)})),
       "gate.timeouts, with the small runner: an action pins timeout of exactly 15 remains allowed")
+
+print("release_tags: the push triggers, the tag readiness step, the tag verdict job and the branch-only cache save")
+TAG_CONFIGS, TAG_PATH, TAG_TEXT, TAG_PINS = {}, {}, {}, {}
+for shape in ("release-tags", "release-tags-push-off", "release-tags-shards"):
+    config_path = ROOT / (".skeleton/render-fixtures/configs/%s.json" % shape)
+    TAG_CONFIGS[shape] = json.loads(config_path.read_text())
+    res, TAG_PATH[shape] = render("tag-" + shape, config_path)
+    assert res.returncode == 0, res.stderr
+    TAG_TEXT[shape] = TAG_PATH[shape].read_text()
+    TAG_PINS[shape] = {(str(st["uses"]).lower(), st["sha"]): str(st["tag"])
+                       for st in TAG_CONFIGS[shape]["toolchain"]["profiles"]["base"] if "uses" in st}
+
+def tag_problems(shape, switches=None, path=None):
+    """gate_problems of a declaring render, under its own switches unless `switches` say another."""
+    return gate_problems(path or TAG_PATH[shape], TAG_PINS[shape], switches or switches_of(TAG_CONFIGS[shape]),
+                         project=TAG_CONFIGS[shape])
+
+for shape in TAG_CONFIGS:
+    problems = tag_problems(shape)
+    check(not problems, "release_tags, %s: the render passes every structural check (%s)" % (shape, "; ".join(problems) or "ok"))
+
+def tmutant(base_text, name, old, new, count=1):
+    """mutant for a declaring render: `base_text` rewritten the way mutant rewrites GATE_TEXT."""
+    assert old in base_text, name
+    path = TMP / (re.sub(r"\W+", "-", name) + ".yml")
+    path.write_text(base_text.replace(old, new, count))
+    return path
+
+def step_block(text, head):
+    """One rendered step's lines, from its `head` line to the next line at the step column."""
+    start = text.index(head)
+    end = re.compile(r"^      \S", re.M).search(text, start + len(head))
+    return text[start:end.start() if end else len(text)]
+
+def tag_verdict_block(text):
+    return text[text.index("  tag-verdict:\n"):]
+
+def has(problems, want):
+    return any(want in problem for problem in problems)
+
+def tag_case(label, shape, old, new, wants, count=1, switches=None):
+    problems = tag_problems(shape, switches, tmutant(TAG_TEXT[shape], "tag-%s-%s" % (shape, label), old, new, count))
+    check(all(has(problems, want) for want in wants), "release_tags, %s: %s reports %s (%s)"
+          % (shape, label, " and ".join(repr(w[:40]) for w in wants), "; ".join(problems) or "passed"))
+
+RT, OFF, SH = "release-tags", "release-tags-push-off", "release-tags-shards"
+TAG_UNDECLARED = {shape: dict(switches_of(cfg), **{RELEASE_TAGS: None}) for shape, cfg in TAG_CONFIGS.items()}
+for shape in TAG_CONFIGS:
+    problems = tag_problems(shape, TAG_UNDECLARED[shape])
+    check(all(has(problems, want) for want in (P_TRIGGERS, P_JOBS, P_TAG_READY, P_CACHE_SAVE)),
+          "release_tags, %s: the same file without the block reports the triggers, the jobs, the readiness step and the save (%s)"
+          % (shape, "; ".join(problems) or "passed"))
+
+declared = switches_of(TAG_CONFIGS[RT])
+check(declared[RELEASE_TAGS] == {"kinds": ("production", "staging", "preprod"), SKIP_DEFAULT_BRANCH_PUSH: False},
+      "release_tags, switches_of reads the declaration's kinds as listed")
+check(switches_of({"release_tags": []})[RELEASE_TAGS] is None and switches_of({})[RELEASE_TAGS] is None,
+      "release_tags, switches_of reads no block as None")
+tag_case("production dropped from the kinds", RT, "", "", [P_TRIGGERS],
+         switches=dict(declared, **{RELEASE_TAGS: {"kinds": ("staging", "preprod"), SKIP_DEFAULT_BRANCH_PUSH: False}}))
+tag_case("skip_default_branch_push declared", RT, "", "", [P_TRIGGERS],
+         switches=dict(declared, **{RELEASE_TAGS: dict(declared[RELEASE_TAGS], **{SKIP_DEFAULT_BRANCH_PUSH: True})}))
+check(has(tag_problems(RT, dict(declared, **{RELEASE_TAGS: {"kinds": (), SKIP_DEFAULT_BRANCH_PUSH: False}})), P_TRIGGERS)
+      and has(tag_problems(RT, dict(declared, **{RELEASE_TAGS: {"kinds": ("nightly",), SKIP_DEFAULT_BRANCH_PUSH: False}})), P_TRIGGERS),
+      "release_tags, an empty or unknown kind list fails closed")
+PRODUCTION_LINE = "      - '%s'\n" % TAG_PUSH_FILTERS["production"]
+STAGING_LINE = "      - '%s'\n" % TAG_PUSH_FILTERS["staging"]
+PREPROD_LINE = "      - '%s'\n" % TAG_PUSH_FILTERS["preprod"]
+tag_case("the production filter added for an undeclared kind", OFF, STAGING_LINE, STAGING_LINE + PRODUCTION_LINE, [P_TRIGGERS])
+tag_case("the preprod filter dropped", RT, PREPROD_LINE, "", [P_TRIGGERS])
+tag_case("two filters swapped out of KINDS order", RT, STAGING_LINE + PREPROD_LINE, PREPROD_LINE + STAGING_LINE, [P_TRIGGERS])
+tag_case("branches: [main] removed", RT, "    branches: [main]\n", "", [P_TRIGGERS])
+tag_case("branches: [main] in place of the skip comment", OFF,
+         "    # release_tags.skip_default_branch_push: no run on a push of main.\n", "    branches: [main]\n", [P_TRIGGERS])
+
+READY_HEAD = "      - if: github.ref_type == 'tag' && steps.targets.outputs.filled != 'true'\n"
+for shape in (RT, SH):
+    ready = step_block(TAG_TEXT[shape], READY_HEAD)
+    tag_case("the readiness step deleted", shape, ready, "", [P_TAG_READY])
+moved = TAG_TEXT[RT].replace(step_block(TAG_TEXT[RT], READY_HEAD), "")
+moved = moved.replace('      - name: "Set up Node"\n', step_block(TAG_TEXT[RT], READY_HEAD) + '      - name: "Set up Node"\n', 1)
+moved_path = TMP / "tag-moved-ready.yml"
+moved_path.write_text(moved)
+check(has(tag_problems(RT, path=moved_path), P_TAG_READY), "release_tags, release-tags: the readiness step moved after the restores reports the readiness step")
+tag_case("the readiness if reduced to the filled test", RT, READY_HEAD, "      - if: steps.targets.outputs.filled != 'true'\n", [P_TAG_READY])
+tag_case("the readiness step given continue-on-error", RT, '        name: "A release tag runs the whole gate"\n',
+         '        name: "A release tag runs the whole gate"\n        continue-on-error: true\n', [P_TAG_READY])
+
+tag_case("the tag verdict job deleted", RT, tag_verdict_block(TAG_TEXT[RT]), "", [P_JOBS])
+for shape in (RT, SH):
+    block = tag_verdict_block(TAG_TEXT[shape])
+    flake_head = "  # The tests a pull request adds or changes"
+    first = TAG_TEXT[shape].replace(block, "").replace(flake_head, block + "\n" + flake_head, 1)
+    path = TMP / ("tag-verdict-first-%s.yml" % shape)
+    path.write_text(first)
+    check(has(tag_problems(shape, path=path), P_TAG_VERDICT), "release_tags, %s: the tag verdict block moved before flake-check reports the verdict job" % shape)
+VERDICT_IF = "    if: ${{ always() && github.ref_type == 'tag' }}\n"
+VERDICT_ENV_END = "          TAG_PINS: ${{ needs.action-pins.result }}\n"
+for label, old, new, wants in (
+        ("an always() if", VERDICT_IF, "    if: ${{ always() }}\n", [P_TAG_VERDICT]),
+        ("a tag-only if without always()", VERDICT_IF, "    if: ${{ github.ref_type == 'tag' }}\n", [P_TAG_VERDICT]),
+        ("needs harness and gate alone", "    needs: [harness, gate, action-pins]\n", "    needs: [harness, gate]\n", [P_TAG_VERDICT]),
+        ("a permissions block", "    timeout-minutes: 10\n", "    timeout-minutes: 10\n    permissions:\n      contents: read\n", [P_TAG_VERDICT]),
+        ("a secret in the ci-tag env", VERDICT_ENV_END, VERDICT_ENV_END + "          X: ${{ secrets.SOME_PAT }}\n", [P_SECRET, P_TAG_VERDICT]),
+        ("the token in the ci-tag env", VERDICT_ENV_END, VERDICT_ENV_END + "          GH_TOKEN: ${{ github.token }}\n", [P_HOLDER]),
+        ("continue-on-error on the job", "    timeout-minutes: 10\n", "    timeout-minutes: 10\n    continue-on-error: true\n", [P_TAG_VERDICT])):
+    tag_case(label, RT, old, new, wants)
+tag_case("the verdict's if without always() in the shards render", SH, VERDICT_IF, "    if: ${{ github.ref_type == 'tag' }}\n", [P_TAG_VERDICT])
+tag_case("needs harness and gate alone in the shards render", SH, "    needs: [harness, gate, action-pins]\n", "    needs: [harness, gate]\n", [P_TAG_VERDICT])
+
+SAVE_IF = " && github.ref_type == 'branch'"
+for shape in (RT, SH):
+    tag_case("the branch term stripped from the save if", shape, SAVE_IF, "", [P_CACHE_SAVE])
+npm_save = step_block(TAG_TEXT[RT], '      - name: "Save the npm cache"\n')
+make_all_step = "      - if: steps.targets.outputs.filled == 'true'\n        run: make all\n"
+tag_case("a save copied in beside a push-off restore", OFF, make_all_step, make_all_step + npm_save, [P_CACHE_SAVE])
+check("tag verdict" not in REQUIRED_NAMES and "tag-verdict" not in REQUIRED_JOBS, "release_tags, the tag verdict is never a name a branch protection requires")
+
+TAG_TREE = TMP / "tag-tree"
+(TAG_TREE / ".skeleton").mkdir(parents=True)
+(TAG_TREE / ".skeleton/project.json").write_text(json.dumps({
+    "version": 3, "toolchain": {"profiles": {"base": [{"name": "Install", "run": ["make install"]}]}},
+    "shards": [{"name": "web", "targets": ["lint", "types"]}, {"name": "api", "targets": ["coverage"]}],
+    "gate": {SKIP_DRAFT: True, ROUTE_HARNESS: True, SKIP_WHEN_ATTESTED: True,
+             CACHE: [{"name": "go", "paths": ["~/go/pkg/mod"], "key": "go-{os}-{shard}-{hash:**/go.sum}"}]},
+    RELEASE_TAGS: {"workflow": ".github/workflows/gate.yml", "kinds": ["staging", "production"], "required_jobs": ["tag verdict"]}}))
+res, tag_tree_gate = render("tag-tree", TAG_TREE / ".skeleton/project.json")
+tree_problems = (gate_problems(tag_tree_gate, switches=project_switches(TAG_TREE), project=project_toolchain(TAG_TREE))
+                 if res.returncode == 0 else [res.stderr.strip()])
+check(not tree_problems, "release_tags, a declaring project's real file passes the checks the real-file path runs (%s)" % ("; ".join(tree_problems) or "ok"))
 
 print("\n  %d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
