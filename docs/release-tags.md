@@ -189,6 +189,8 @@ This is the project's own workflow; the skeleton ships none.
 - Check out main with `fetch-depth: 0` and `persist-credentials: false`. Permissions are `contents: read` and `actions: read`.
 - The exact tag is the deployment identity, and a repeat must be idempotent: two completions can both see both runs green.
 - Concurrency `deploy-<env>` with `cancel-in-progress: false` (`.claude/rules/skeleton-github.md` § Deploy workflows). One deploy runs, the newest waits, and GitHub drops pending runs in between; that serialises deploys but never orders them by tag age, so the `workflow_run` path also deploys only when its `SHA` equals `ci-tag newest <kind>`: an older tag turned green late (a re-run job) must not roll the environment back. A project that needs every tag runs its own queue.
+- Any dispatch path that is not a deliberate human rollback (a manual or scripted dispatch, the schedule) also keeps "not behind what is serving" (or `sha` equals `ci-tag newest <kind>`) and honours the project's pause switch, the repository variable `DEPLOY_PAUSED_STAGING` in the sketch (set means no deploy). A project that defers a tag by hand must set it, or the scheduled reconciliation deploys that tag at its next run. `green` alone answers "verified", never "should be deployed now": a long-running release dispatching for an older tag after a newer one deployed would roll the environment back.
+- Known cost: the sketch triggers on `workflow_run` of both workflows with no branch filter, so every pull-request completion of either workflow starts a deploy run whose job is skipped by its `if`. Under a queueing concurrency group one pending run is kept and the others are dropped, so a skipped run can take the pending slot and evict a real pending deploy (A is deploying, B's runs complete and B is pending, a pull request's `ci` completes and its skipped run replaces B's). B then waits for the next scheduled reconciliation, which is what recovers it: with the unfiltered trigger, that reconciliation is not optional. A `branches:` filter on the tag patterns is a possible remedy, only once a run of the skeleton's own confirms that a tag-push run's `head_branch` is the tag name (§ Proven and not yet). Whether job-level concurrency avoids the eviction is unverified.
 - An optional scheduled reconciliation (hourly or other) runs `ci-tag newest <kind>`, then `green` on its output, for a deploy deferred by hand (for example until a migration is applied).
 - A rollback goes only to a sha for which `green <kind> <sha>` exits 0.
 
@@ -222,10 +224,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
+          PAUSED: ${{ vars.DEPLOY_PAUSED_STAGING }}
           TAG: ${{ github.event.workflow_run.head_branch }}
           SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -uo pipefail
+          if [ -n "$PAUSED" ]; then echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ "$EVENT" = schedule ]; then
             SHA=$(bash .github/scripts/ci-tag newest staging) || { echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; }
           elif [ "$(bash .github/scripts/ci-tag kind "$TAG")" != staging ]; then
@@ -275,6 +279,8 @@ Steps, in order:
 8. Add the deploy.
 9. Push the first tag by hand on the human's instruction; it is the canary.
 
+Lesson: a project whose release or deploy tooling hands control to the target commit's own scripts verifies the green tag with the current helper (`ci-tag green`) before handing over, because a commit older than the adoption carries the old rule.
+
 ## Moving from a hand-built form
 
 - The declaration moves from a separate file (such as `.github/ci-tag.json`) to `release_tags`, which adds `skip_default_branch_push`. Delete the old file once the deploy calls the new script.
@@ -288,7 +294,7 @@ Steps, in order:
 ## Proven and not yet
 
 - Read from the pinned checkout's source, not observed on a run: a `fetch-depth: 0` checkout holds `refs/remotes/origin/*` and the tags.
-- Reported from a downstream run, not observed here: a tag push run's `head_branch` is the tag name, and its `path` has no `@ref` suffix.
+- Reported from a downstream run, not observed here: a tag push run's `head_branch` is the tag name, and its `path` has no `@ref` suffix. One downstream project's reviewer saw it live; the skeleton itself has not observed it.
 - Documented by GitHub, not observed here: `github.ref_type` is `tag`; a tag's cache is readable only from that tag; a concurrency group keeps one pending run.
 - Not observed yet:
   - that a filter matches the whole name, and a run starts only for accepted kinds;
@@ -296,7 +302,9 @@ Steps, in order:
   - that `GITHUB_SHA` of an annotated tag push is the commit (`ci-tag` compares peeled values, so the risk is a red tag, never a false green);
   - `jobs?filter=latest` after a re-run of failed jobs;
   - `::error::` lines becoming annotations;
-  - the matrix-leg name form;
+  - the matrix-leg name form in `required_jobs`;
+  - `ci-tag verify` on `ubuntu-slim`;
+  - `gate.cache` restored from a project's own warm save;
   - the cache version rule;
   - rulesets on the repository's plan;
   - that `repos/<repo>/tags` peels annotated tags;
