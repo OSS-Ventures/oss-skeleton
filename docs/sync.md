@@ -739,12 +739,12 @@ runs it once, just before a pull request is marked ready
 - **`local-gate check` is advice.** It prints one line and exits 0 (`run:`), 1
   (`skip:`) or 2 (`cannot tell:`). It says skip inside GitHub Actions, when this
   checkout's `.skeleton/project.json` does not set `gate.skip_when_attested` to
-  `true`, when `PARALLEL` names neither `harness` nor `harness-linux` (an
+  `true`, when `PARALLEL` names neither `harness` nor `harness-linux` (except as the next bullet says; an
   attestation would then stand for a gate that ran no guard suite, and a green
   verdict skips CI's `make harness` job), when the worktree is not exactly
   `HEAD`'s tree (untracked files count, as they do for `gate-attest tree`), and
   when `gate-attest` already holds a record for that tree. It says run, whatever
-  the switch, when `gate.skip_make_all_job` is `true`: that project runs
+  the switch, when `gate.skip_make_all_job` is `true` (except as the next bullet says): that project runs
   `make all` outside GitHub Actions, so CI has no `make all` job to replace. It
   cannot tell outside a worktree, before the first commit, with a `project.json`
   it cannot read, where `make gate-ready` refuses (a gate target still a
