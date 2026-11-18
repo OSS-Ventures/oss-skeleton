@@ -488,7 +488,7 @@
     },
     "agents-eval": {
       "rev": 1,
-      "meaning": "2a3a289ef5da78506b45cfb773bf6634fd10a65ff3498ac5369bb678fa2d86f9",
+      "meaning": "48747814afea2c1df4aa264ef02130591d451a156df9195cf88c5dca83ccc46d",
       "name_fr": "Évaluation des agents",
       "accroche": "mesurer que les règles sont suivies",
       "c_est_quoi": "une série de scénarios qui font vraiment travailler Claude et Codex dans un faux projet, puis vérifient qu'ils ont respecté les règles critiques (ne pas fusionner sans accord, ne pas contourner les validations…).",
