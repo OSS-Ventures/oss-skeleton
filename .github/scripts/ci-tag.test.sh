@@ -704,12 +704,146 @@ green_cases() {
   reset
 }
 
+# ---- newest ----
+nr() { local k=$1; shift; cienv "${GBASE[@]}" "$@" -- newest "$k"; }
+# nok name kind sha tag [VAR=val...]: exit 0, stdout exactly the sha, the tag's name stderr's last line.
+nok() {
+  local n=$1 k=$2 want=$3 tag=$4 o rc
+  shift 4
+  o=$(nr "$k" "$@" 2> "$tmp/gerr"); rc=$?
+  [[ $rc -eq 0 ]] || fail "newest $n: expected exit 0 ($(cat "$tmp/gerr"))"
+  [[ $o == "$want" ]] || fail "newest $n: stdout '$o', want $want"
+  [[ $(tail -n 1 "$tmp/gerr") == "$tag" ]] || fail "newest $n: stderr's last line is not $tag: $(cat "$tmp/gerr")"
+}
+# nno name kind [VAR=val...]: exit 1 and an empty stdout.
+nno() {
+  local n=$1 k=$2 rc
+  shift 2
+  nr "$k" "$@" > "$tmp/gout" 2> "$tmp/gerr"; rc=$?
+  [[ $rc -eq 1 ]] || fail "newest $n: expected exit 1 (got $rc)"
+  [[ ! -s $tmp/gout ]] || fail "newest $n: stdout not empty"
+}
+errlines() { grep -c '::error::' "$tmp/gerr"; }
+
+newest_cases() {
+  local a i o
+
+  # ---- the order, and what is skipped ----
+  reset
+  tags_fx 1 "v1.0.0:$c1" "v1.1.0:$c2" "v1.2.0:$c3"
+  good_tag v1.2.0 "$c3" 101 102; good_tag v1.0.0 "$c1" 201 202
+  nok "nearest wins over newest" production "$c3" v1.2.0
+  [[ $(wc -l < "$tmp/gerr" | tr -d ' ') == 1 ]] || fail "newest output: stderr is more than the tag name: $(cat "$tmp/gerr")"
+  [[ $(sed -n 1p "$tmp/ghlog") == "host= api --hostname github.com repos/acme/app/git/ref/heads/main" ]] || fail "newest first call: $(sed -n 1p "$tmp/ghlog")"
+  clean_log "newest"
+  reset
+  tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
+  good_tag v1.2.0 "$c3" 101 102 red; good_tag v1.1.0 "$c2" 201 202
+  nok "a red newer tag is skipped" production "$c2" v1.1.0
+  [[ $(cat "$tmp/gerr") == *"note:"* && $(errlines) == 0 ]] || fail "newest skipped tag: cause is not a note: $(cat "$tmp/gerr")"
+  reset
+  tags_fx 1 "v1.0.0:$c3" "v1.0.1:$c3"
+  good_tag v1.0.0 "$c3" 101 102 red; good_tag v1.0.1 "$c3" 103 104
+  nok "per tag on one commit" production "$c3" v1.0.1
+  reset
+  tags_fx 1 "v1.0.0:$c3" "v1.1.0:$c2"
+  runs_fx ci.yml "$c3" "$(runobj 101 v1.0.0 "$c3")"
+  runs_fx gate.yml "$c3" "$(runobj 102 v9.9.9 "$c3" "path=$GATEWF")"
+  jobs_fx 101 build "shard (rest)"; jobs_fx 102 "tag verdict"
+  good_tag v1.1.0 "$c2" 201 202
+  nok "another tag's runs never count" production "$c2" v1.1.0
+  reset; decl_main "$DECL3"
+  tags_fx 1 "staging-20261118-1:$c3" "v1.0.0:$c1"
+  good_tag staging-20261118-1 "$c3" 101 102; good_tag v1.0.0 "$c1" 201 202
+  nok "production is c1" production "$c1" v1.0.0
+  nok "staging is c3" staging "$c3" staging-20261118-1
+  reset
+  tags_fx 1 "v1.0.0:$c3"
+  nno "none green" production
+  [[ $(errlines) == 1 && $(cat "$tmp/gerr") == *"::error::no green production tag among the nearest 1 on origin/main"* ]] \
+    || fail "newest none green: $(cat "$tmp/gerr")"
+  reset
+  tags_fx 1 "v1.2.0:$f1" "v1.3.0:$s1" "v1.4.0-rc1:$c3" "other:$c3"
+  nno "ignored tags" production
+  reset
+  tags_fx 1 "v1.0.0:$c3"
+  heads_fx v1.0.0 refs/heads/v1.0.0
+  nno "a branch of the tag's name" production
+
+  # ---- pages and the bound ----
+  reset; a=()
+  for ((i = 1; i <= 100; i++)); do a+=("v9.$i.0:$c1"); done
+  tags_fx 1 "${a[@]}"; a=()
+  for ((i = 1; i <= 29; i++)); do a+=("v8.$i.0:$c1"); done
+  tags_fx 2 "${a[@]}" "v1.0.0:$c3"; good_tag v1.0.0 "$c3" 101 102
+  nok "130 tags over two pages" production "$c3" v1.0.0
+  nno "a failed second page" production FAKE_FAIL_PAGE=2
+  reset; a=()
+  for ((i = 10; i <= 30; i++)); do a+=("v1.$i.0:$c3"); done
+  tags_fx 1 "${a[@]}"; good_tag v1.30.0 "$c3" 101 102
+  nno "the 21st nearest is green" production
+  [[ $(cat "$tmp/gerr") == *"among the nearest 20 on origin/main"* ]] || fail "newest bound: $(cat "$tmp/gerr")"
+  reset; good_tag v1.29.0 "$c3" 101 102; tags_fx 1 "${a[@]}"
+  nok "the 20th nearest is green" production "$c3" v1.29.0
+
+  # ---- bad input ----
+  one_tag
+  nno "a gh failure" production FAKE_GH_FAIL=1
+  : > "$tmp/ghlog"; nno "kind qa" qa; nocalls "kind qa"
+  nno "kind prod" prod; nno "kind empty" ""
+  cienv "${GBASE[@]}" -- newest > /dev/null 2>&1 && fail "newest with no argument: expected exit 1"
+  cienv "${GBASE[@]}" -- newest production extra > /dev/null 2>&1 && fail "newest with two arguments: expected exit 1"
+  nocalls "newest argument count"
+  nno "a kind main does not accept" staging
+  one_tag; fx_page "repos/acme/app/tags?per_page=100" 1 '{}'
+  nno "a listing page that is not a list" production
+  one_tag; rm -f "$FX"/repos_acme_app_tags_per_page_100.*
+  nno "no listing" production
+  rm -rf "$tmp/gnomain" "$tmp/gshallow"
+  git clone -q "$origin" "$tmp/gnomain" 2> /dev/null && git -C "$tmp/gnomain" update-ref -d refs/remotes/origin/main
+  git clone -q --depth 1 "file://$origin" "$tmp/gshallow" 2> /dev/null
+  one_tag; CIDIR=$tmp/gnomain; : > "$tmp/ghlog"
+  nno "no origin/main" production; gwhy "newest no origin/main" fetch; nocalls "newest no origin/main"
+  CIDIR=$tmp/gshallow; nno "shallow clone" production; nocalls "newest shallow clone"
+  CIDIR=""
+  one_tag; fx repos/acme/app/git/ref/heads/main "{\"ref\": \"refs/heads/main\", \"object\": {\"type\": \"commit\", \"sha\": \"$c2\"}}"
+  nno "GitHub's main is c2" production; gwhy "newest stale main" "fetch it"
+
+  # ---- main's declaration only ----
+  reset; tags_fx 1 "staging-20261118-1:$c3" "v1.0.0:$c3"
+  good_tag staging-20261118-1 "$c3" 101 102; good_tag v1.0.0 "$c3" 103 104
+  printf '%s\n' "$DECL3" > "$cfgpath"
+  nno "work-tree declaration adds staging" staging
+  nno "TAG_KIND=staging" staging TAG_KIND=staging
+  cp "$tmp/good.json" "$cfgpath"
+  g tag origin/main "$(decl_commit "$DECL3")" 2> /dev/null
+  nno "tag named origin/main adds staging" staging
+  nok "tag named origin/main: production" production "$c3" v1.0.0
+  g tag -d origin/main > /dev/null
+  g branch origin/main "$(decl_commit "$DECL3")" 2> /dev/null
+  nno "branch named origin/main adds staging" staging
+  g branch -D origin/main > /dev/null 2>&1
+
+  # ---- where it runs ----
+  one_tag
+  nok "schedule, no run id" production "$c3" v1.0.0 GITHUB_EVENT_NAME=schedule
+  g remote set-url origin https://github.com/acme/app
+  : > "$tmp/ghlog"
+  o=$(cienv "${BASE[@]}" -- newest production 2> /dev/null) || fail "newest workstation: expected exit 0"
+  [[ $o == "$c3" ]] || fail "newest workstation: '$o'"
+  grep -qF 'auth status --hostname github.com' "$tmp/ghlog" || fail "newest workstation: no gh auth status"
+  g remote set-url origin "$origin"
+  reset
+}
+
 CI_TAG_BASH=${CI_TAG_BASH} cases
 green_cases
+newest_cases
 portability
 if [[ $CI_TAG_BASH == bash ]] && [[ -x /bin/bash ]] && [[ $(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"') == 3 ]]; then
   CI_TAG_BASH=/bin/bash cases
   CI_TAG_BASH=/bin/bash green_cases
+  CI_TAG_BASH=/bin/bash newest_cases
 else
   echo "note: /bin/bash is not bash 3.x here: the 3.2 pass is static (portability grep only)"
 fi
