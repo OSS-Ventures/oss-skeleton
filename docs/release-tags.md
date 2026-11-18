@@ -174,7 +174,7 @@ Exit 0 means yes; 1 means no or any failure, a usage error included; the cause g
 
 - Producer modes read the work tree's declaration. Consumer modes read `refs/remotes/origin/main`'s copy, so any checkout that runs `verify` or `green` needs `fetch-depth: 0`. A stale ref answers as of its fetch.
 - Membership is ordinary git ancestry when the check runs. It proves the commit is on main now, not that it was when the tag was pushed.
-- The endpoints are `repos/<repo>/tags` (every page read first; a failed page refuses), the workflow's runs, and `actions/runs/<id>/jobs?filter=latest` (every page). A job carried over from an earlier attempt counts only for the run's latest attempt; this is unproven.
+- The endpoints are `repos/<repo>/tags` (every page read first; a failed page refuses), the workflow's runs, `actions/runs/<id>/jobs?filter=latest` (every page), `repos/<repo>/git/ref/heads/main` and `repos/<repo>/git/matching-refs/heads/<tag>`. A job carried over from an earlier attempt counts only for the run's latest attempt; this is unproven.
 - Outside Actions, the repository comes from the `origin` remote (github.com only) and the token from `gh`'s login. The variables that reroute `gh` and `git` are unset first (the list is in the script's first lines).
 - It needs bash 3.2, git, jq, gh and python3.
 - Its suite is `bash .github/scripts/ci-tag.test.sh`, run by `make harness` while the module is on.
@@ -188,7 +188,7 @@ This is the project's own workflow; the skeleton ships none.
 - `head_branch` goes through env and must classify as the environment's kind (`ci-tag kind`). Then `ci-tag green <kind> "$SHA"` runs, with `SHA` from `github.event.workflow_run.head_sha` through env and `GH_TOKEN: ${{ github.token }}`. Exit 0 deploys. Exit 1 means the other run of that tag is pending or red, or a call failed: do nothing, because the next completion re-checks.
 - Check out main with `fetch-depth: 0` and `persist-credentials: false`. Permissions are `contents: read` and `actions: read`.
 - The exact tag is the deployment identity, and a repeat must be idempotent: two completions can both see both runs green.
-- Concurrency `deploy-<env>` with `cancel-in-progress: false` (`.claude/rules/skeleton-github.md` § Deploy workflows). One deploy runs, the newest waits, and GitHub drops pending runs in between, so the newest green tag deploys, not every one. A project that needs every one runs its own queue.
+- Concurrency `deploy-<env>` with `cancel-in-progress: false` (`.claude/rules/skeleton-github.md` § Deploy workflows). One deploy runs, the newest waits, and GitHub drops pending runs in between; that serialises deploys but never orders them by tag age, so the `workflow_run` path also deploys only when its `SHA` equals `ci-tag newest <kind>`: an older tag turned green late (a re-run job) must not roll the environment back. A project that needs every tag runs its own queue.
 - An optional scheduled reconciliation (hourly or other) runs `ci-tag newest <kind>`, then `green` on its output, for a deploy deferred by hand (for example until a migration is applied).
 - A rollback goes only to a sha for which `green <kind> <sha>` exits 0.
 
@@ -229,6 +229,8 @@ jobs:
           if [ "$EVENT" = schedule ]; then
             SHA=$(bash .github/scripts/ci-tag newest staging) || { echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; }
           elif [ "$(bash .github/scripts/ci-tag kind "$TAG")" != staging ]; then
+            echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
+          elif [ "$(bash .github/scripts/ci-tag newest staging)" != "$SHA" ]; then
             echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
           if bash .github/scripts/ci-tag green staging "$SHA"; then
