@@ -8,6 +8,5 @@
   "open_parent": false,
   "verdict": "refused",
   "code": "lot_blocked",
-  "reason": "**Not ready:** `epic #100: no lot can be built now: #101 blocked by #102, which is open and not built in this run; #102 its brief declares no '### Owns' paths`. Nothing was built. Fix the issue, then take the `maestro:go` label off and put it back.",
-  "maestro": "25429c8"
+  "reason": "**Not ready:** `epic #100: no lot can be built now: #101 blocked by #102, which is open and not built in this run; #102 its brief declares no '### Owns' paths`. Nothing was built. Fix the issue, then take the `maestro:go` label off and put it back."
 }

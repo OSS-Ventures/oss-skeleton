@@ -1,0 +1,4 @@
+{
+  "verdict": "refused",
+  "reason": "review_settle.sources: \"docs/*.md\" is a glob, or carries whitespace or an annotation"
+}
