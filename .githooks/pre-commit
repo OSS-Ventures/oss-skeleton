@@ -1,3 +1,4 @@
 #!/bin/sh
 "$(dirname "$0")/protected-branches" commit || exit 1
 "$(dirname "$0")/run-local" "$@" || exit $?
+"$(dirname "$0")/variable-file-secrets" || exit 1

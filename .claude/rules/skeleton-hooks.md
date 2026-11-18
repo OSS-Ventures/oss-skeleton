@@ -29,6 +29,10 @@ project-owned, never shipped or touched by a sync, run after the branch guard by
 `pre-commit` and by `pre-merge-commit` (via `.githooks/run-local`), so for commits
 and merge commits alike; a non-executable or dangling-symlink one refuses. Fast
 checks only.
+`variable-file-secrets`, run by `pre-commit` and `pre-merge-commit` after the
+branch guard and `pre-commit.local`, refuses a staged Terraform variable file
+holding a credential-shaped value, naming the file and line, never the value
+(`docs/guards.md` § A credential-shaped value in a variable file).
 Self-test: `bash .githooks/protected-branches.test.sh`.
 
 Its server-side counterpart, which holds whatever the client, is `docs/guards.md`
