@@ -269,6 +269,10 @@ app, never a change to a Terraform-managed resource (§ Infrastructure). `none`,
 missing field or a placeholder means nothing runs. The cleanup above does not
 wait for a deploy (`.claude/skills/land/SKILL.md` § After a deploy).
 <!-- /module -->
+<!-- module:release-tags -->
+
+**Push a release tag only on the human's explicit instruction for that tag; never move or delete one.** A red tag is fixed forward on `main` with a new tag (`docs/release-tags.md`).
+<!-- /module -->
 
 ## Gate
 
