@@ -49,6 +49,19 @@ check "an owned file (docs/pipeline.md) is an input" "input docs/pipeline.md"
 check "the output names the path repr-quoted and a reason" \
     "cls 'docs/pipeline.md'; [ \"\$out\" = \"\$(printf 'input\t%s\t%s' \"\$(printf '%s' \"\$out\" | cut -f2)\" \"'docs/pipeline.md'\")\" ] && [ -n \"\$(printf '%s' \"\$out\" | cut -f2)\" ]"
 
+# A skeleton-only entry is never shipped, so in a project only the project's own file sits there.
+SO="$TMP/so"; mkroot "$SO" $'skeleton-only x/\nowned y/' '{"version": 3}'
+check "a skeleton-only entry is not an input, an owned one beside it still is" \
+    "clsr \"\$SO\" '' -- x/a.txt && [ \$rc = 0 ] && [ -z \"\$out\" ] && clsr \"\$SO\" '' -- y/a.txt && [ \$rc = 1 ]"
+check "list prints the owned manifest entry and no skeleton-only one" \
+    "out=\$(python3 -I \"\$IN\" list --root \"\$SO\"); grep -q \$'^manifest\ty/\$' <<<\"\$out\" && ! grep -q \$'^manifest\tx/\$' <<<\"\$out\""
+check "a malformed skeleton-only line (three fields) still exits 2" \
+    "mkroot \"\$TMP/so3\" 'skeleton-only a b' '{\"version\": 3}'; clsr \"\$TMP/so3\" '' -- src/a.go; [ \$rc = 2 ]"
+check "the decisions doc and its entries are not inputs against the real manifest" \
+    "allowed docs/decisions.md && allowed docs/decisions/2026-01-01-x.md"
+check "owned docs, the *.tf default and the default trees stay inputs" \
+    "input docs/pipeline.md && input terraform/examples/preview/main.tf && input .skeleton/downstream-names && input .github/workflows/artifact-port.yml"
+
 # --- case folding -----------------------------------------------------------
 check "paths fold case: .GitHub/x, MAKEFILE, Docs/Pipeline.MD" \
     "input .GitHub/x && input MAKEFILE && input Docs/Pipeline.MD"

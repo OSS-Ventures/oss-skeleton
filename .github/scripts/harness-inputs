@@ -12,7 +12,7 @@ manifest or project.json, an invalid gate.harness_inputs or --extra, an unreadab
 An input is a path that
   - holds a byte outside printable ASCII (0x20-0x7e), is empty, is absolute, or is unnormalised: a segment
     that is empty, `.` or `..` (so `./x`, `a//b` and a trailing `/` are inputs);
-  - matches a manifest entry of any kind in <root>/.skeleton/manifest (render_features.matches: a trailing
+  - matches a manifest entry of any kind but `skeleton-only` in <root>/.skeleton/manifest (render_features.matches: a trailing
     `/` is a prefix, anything else an fnmatch over the whole path);
   - is one of the fixed defaults: the .github, .claude, .githooks, .codex, .agents and .skeleton trees,
     AGENTS.md, CLAUDE.md, GEMINI.md, .maestro.yml and .gitmodules at the root, any *.py at the root and any
@@ -94,7 +94,8 @@ def read_manifest(root):
         fields = line.split()
         if len(fields) != 2:
             raise CannotClassify("manifest line %d is not `<kind> <path>`" % number)
-        patterns.append(fields[1])
+        if fields[0] != "skeleton-only":  # never shipped: in a project only its own file sits there
+            patterns.append(fields[1])
     return patterns
 
 

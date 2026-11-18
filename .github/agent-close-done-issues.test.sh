@@ -304,8 +304,11 @@ def problems(text, gate_text):
         out.append("the job runs on a closed issue or a merge into the default branch, and nothing else")
     if j.get("permissions") != {"contents": "read", "issues": "write"}:
         out.append("the job holds contents: read and issues: write, nothing more")
-    if not isinstance(j.get("timeout-minutes"), int):
-        out.append("the job has a timeout")
+    if j.get("runs-on") != "ubuntu-slim":
+        out.append("the job runs on ubuntu-slim")
+    timeout = j.get("timeout-minutes")
+    if type(timeout) is not int or not 1 <= timeout <= 15:
+        out.append("its timeout is an integer from 1 to 15 (the slim runner's limit)")
     st = j.get("steps") or []
     if len(st) != 2:
         return out + ["two steps: the checkout and the close"]
@@ -340,7 +343,10 @@ if mode == "real":
 old, new = sys.argv[4], sys.argv[5]
 if old not in real:
     sys.exit("mutant does not apply: %r" % old)
-sys.exit(0 if problems(real.replace(old, new, 1), gate) else 1)
+found = problems(real.replace(old, new, 1), gate)
+if mode == "allowed":  # the substitution must leave no problem
+    sys.exit(1 if found else 0)
+sys.exit(0 if found else 1)
 PY
 # The skeleton's own checkout pin is read off the owned gate template, never the
 # rendered gate.yml: a project's .skeleton/project.json may add steps that check
@@ -384,6 +390,9 @@ mutant "a checkout pin not the skeleton's" "3d3c42e5aac5ba805825da76410c181273ba
 mutant "the skeleton's SHA under another tag comment" "# v7.0.1" "# v6"
 mutant "the pull request body in the run text" 'printf '"'"'%s'"'"' "$PR_BODY"' 'printf '"'"'%s'"'"' "${{ github.event.pull_request.body }}"'
 mutant "a secret in the step" "GH_TOKEN: \${{ github.token }}" "GH_TOKEN: \${{ secrets.PAT }}"
+mutant "a runner that is not ubuntu-slim" "runs-on: ubuntu-slim" "runs-on: ubuntu-latest"
+mutant "a timeout past the slim runner's 15 minutes" "timeout-minutes: 5" "timeout-minutes: 16"
+check "a timeout of 15 minutes, the slim runner's limit, stays allowed" structure allowed "timeout-minutes: 5" "timeout-minutes: 15"
 mutant "the script run without -I" "python3 -I .github/agent-close-done-issues close" "python3 .github/agent-close-done-issues close"
 fi
 
