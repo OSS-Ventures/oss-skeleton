@@ -11,9 +11,18 @@
 #                        and TAG_PINS must each be exactly `success`, then `make -s gate-ready` must exit 0.
 #                        One line goes to $GITHUB_STEP_SUMMARY when it is set. stdout stays empty.
 #
+#   ci-tag green <kind> <sha>
+#                        exit 0 when a live tag of that kind peels to the sha, the sha is on main's first-parent
+#                        chain, and at least one such tag has every `checks` entry of origin/main's declaration
+#                        green on its own push runs, job by job. A tag of another kind, or any other tag, counts
+#                        for nothing. Speaks only to github.com (gh with --hostname); never reads the work tree's
+#                        declaration. Needs a token with contents: read and actions: read, or gh's own login.
+#                        stdout stays empty.
+#
 # Inputs, from the environment only: GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_REF, GITHUB_REF_NAME,
 # GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_RUN_ID, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY; for verdict alone
-# TAG_HARNESS, TAG_MAKE_ALL, TAG_PINS. No other variable is read, and none of them is fetched over a network:
+# TAG_HARNESS, TAG_MAKE_ALL, TAG_PINS; for green alone GITHUB_REPOSITORY (else the origin URL), GITHUB_RUN_ID (a run
+# it excludes) and GH_TOKEN (else gh's login). No other variable is read, and none of them is fetched over a network:
 # the job's own checkout (fetch-depth: 0) is the fetch of main this reads.
 # Exit: 0 means yes; 1 means everything else, a usage error included. Each cause goes to stderr as
 # `::error::<cause>`, or as `  note: <cause>` while QUIET is non-empty. A pushed name appears in a message only
@@ -37,7 +46,12 @@ READER=$ROOT/.skeleton/render_tags.py
 HEX40='^([0-9a-f]{40}|[0-9a-f]{64})$'
 SAFE_RE='^[A-Za-z0-9 ._/()-]{1,64}$'
 MAIN_REF=refs/remotes/origin/main
-USAGE="usage: ci-tag kind <name> | verify | verdict"
+USAGE="usage: ci-tag kind <name> | verify | verdict | green <kind> <sha>"
+SHA1_RE='^[0-9a-f]{40}$'
+REPO_RE='^[A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$'
+RUN_ID_RE='^[0-9]+$'
+WORKFLOW_BASE_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.ya?ml$'
+GH_HOSTNAME=github.com
 
 # why prints a cause; under QUIET it is a plain note, not an annotation.
 why() {
@@ -55,19 +69,32 @@ kind_of() {
   case $k in staging | preprod | production) echo "$k" ;; *) return 1 ;; esac
 }
 
-# load_declaration work: sets DECL from the work tree's project.json.
+# load_declaration [main]: sets DECL from the work tree's project.json, or with `main` from the project.json of
+# refs/remotes/origin/main (never the work tree).
 load_declaration() {
-  local top errf rc line
-  top=$(git rev-parse --show-toplevel 2> /dev/null) || { why "not in a git work tree"; return 1; }
+  local mode=${1:-work} top errf src rc line what=""
   errf=$(mktemp) || { why "cannot make a temporary file"; return 1; }
-  DECL=$(python3 -I "$READER" --declaration "$top/.skeleton/project.json" 2> "$errf")
+  if [[ $mode == main ]]; then
+    src=$(mktemp) || { rm -f "$errf"; why "cannot make a temporary file"; return 1; }
+    if ! git show "$MAIN_REF:.skeleton/project.json" > "$src" 2> /dev/null; then
+      rm -f "$errf" "$src"
+      why "origin/main declares no release_tags"
+      return 1
+    fi
+    what="origin/main "
+  else
+    top=$(git rev-parse --show-toplevel 2> /dev/null) || { rm -f "$errf"; why "not in a git work tree"; return 1; }
+    src=$top/.skeleton/project.json
+  fi
+  DECL=$(python3 -I "$READER" --declaration "$src" 2> "$errf")
   rc=$?
   line=$(sed -n 1p "$errf")
   rm -f "$errf"
+  [[ $mode != main ]] || rm -f "$src"
   case $rc in
     0) return 0 ;;
-    1) why "no release_tags block is declared"; return 1 ;;
-    *) why "the release_tags declaration is invalid: $(safe "$line")"; return 1 ;;
+    1) why "${what:-no release_tags block is declared}${what:+declares no release_tags}"; return 1 ;;
+    *) why "the ${what}release_tags declaration is invalid: $(safe "$line")"; return 1 ;;
   esac
 }
 
@@ -161,6 +188,153 @@ cmd_verdict() {
   return 1
 }
 
+# ---- green: one tag at a time, on GitHub's own answers ----
+
+# get <path>: one API answer, captured whole, from github.com only; a failed call fails.
+get() {
+  local ans
+  ans=$(gh api --hostname "$GH_HOSTNAME" "$1" 2> /dev/null) || return 1
+  printf '%s\n' "$ans"
+}
+
+# get_pages <path>: every page of a paginated answer as one JSON array of pages; a failed later page fails the call.
+get_pages() {
+  local ans
+  ans=$(gh api --hostname "$GH_HOSTNAME" --paginate "$1" 2> /dev/null) || return 1
+  jq -s '.' <<< "$ans" 2> /dev/null
+}
+
+repo_ok() { [[ $1 =~ $REPO_RE && ${1#*/} != . && ${1#*/} != .. ]]; }
+
+# repo_from_origin: prints owner/name from the origin URL, in one of exactly four github.com forms.
+repo_from_origin() {
+  local url re_https re_user re_scp re_ssh slug
+  url=$(git config --get remote.origin.url 2> /dev/null) || return 1
+  url=${url%/}
+  url=${url%.git}
+  re_https='^https://github\.com/([^/]+/[^/]+)$'
+  re_user='^https://[A-Za-z0-9._~-]+@github\.com/([^/]+/[^/]+)$'
+  re_scp='^git@github\.com:([^/]+/[^/]+)$'
+  re_ssh='^ssh://git@github\.com/([^/]+/[^/]+)$'
+  if [[ $url =~ $re_https || $url =~ $re_user || $url =~ $re_scp || $url =~ $re_ssh ]]; then slug=${BASH_REMATCH[1]}; else return 1; fi
+  repo_ok "$slug" || return 1
+  printf '%s\n' "$slug"
+}
+
+# resolve_repo sets REPO, then checks there is a login to call GitHub with.
+resolve_repo() {
+  if [[ -n ${GITHUB_RUN_ID:-} && ! ${GITHUB_RUN_ID} =~ $RUN_ID_RE ]]; then why "GITHUB_RUN_ID is not a run id"; return 1; fi
+  if [[ -n ${GITHUB_REPOSITORY:-} ]]; then
+    repo_ok "$GITHUB_REPOSITORY" || { why "GITHUB_REPOSITORY is not owner/name"; return 1; }
+    REPO=$GITHUB_REPOSITORY
+  else
+    REPO=$(repo_from_origin) || { REPO=""; why "the origin remote is not a github.com repository"; return 1; }
+  fi
+  [[ -n ${GH_TOKEN:-} ]] && return 0
+  gh auth status --hostname "$GH_HOSTNAME" > /dev/null 2>&1 || { why "no GH_TOKEN and gh is not logged in to $GH_HOSTNAME"; return 1; }
+}
+
+# main_fresh: GitHub's main is the checkout's refs/remotes/origin/main. The caller fetches; this proves it did.
+main_fresh() {
+  local ans tip
+  tip=$(git rev-parse --verify -q "$MAIN_REF^{commit}" 2> /dev/null) || { why "refs/remotes/origin/main is missing: fetch it"; return 1; }
+  ans=$(get "repos/$REPO/git/ref/heads/main") || { why "cannot read GitHub's main"; return 1; }
+  [[ $tip =~ $SHA1_RE ]] || { why "refs/remotes/origin/main is not a commit id"; return 1; }
+  jq -e --arg t "$tip" '.ref == "refs/heads/main" and .object.type == "commit" and .object.sha == $t' <<< "$ans" > /dev/null 2>&1 \
+    || { why "refs/remotes/origin/main is not GitHub's main: fetch it (git fetch origin main)"; return 1; }
+}
+
+# list_tags <kind>: prints "<sha> <name>" for each live tag of the kind, in listing order.
+list_tags() {
+  local pages names sel selj
+  pages=$(get_pages "repos/$REPO/tags?per_page=100") || { why "cannot read the tag listing"; return 1; }
+  jq -e 'length >= 1 and all(.[]; type == "array" and all(.[]; type == "object" and (.name | type) == "string"
+      and (.name | contains("\n") | not) and (.commit | type) == "object" and (.commit.sha | type) == "string"
+      and (.commit.sha | test("^[0-9a-f]{40}$"))))' <<< "$pages" > /dev/null 2>&1 \
+    || { why "the tag listing is not a list of tags with commits"; return 1; }
+  names=$(jq -r '.[][] | .name' <<< "$pages") || { why "cannot read the tag listing"; return 1; }
+  sel=$(python3 -I "$READER" --select="$1" <<< "$names" 2> /dev/null) || { why "cannot classify the tag names"; return 1; }
+  selj=$(jq -R -s -c 'split("\n") | map(select(length > 0))' <<< "$sel") || return 1
+  jq -r --argjson sel "$selj" '[.[][] | select(.name as $n | $sel | index($n))] as $t
+    | if ($t | group_by(.name) | any(.[]; (map(.commit.sha) | unique | length) > 1)) then error("two commits") else
+      [$t[] | "\(.commit.sha) \(.name)"] | reduce .[] as $l ([]; if any(.[]; . == $l) then . else . + [$l] end) | .[] end' \
+    <<< "$pages" 2> /dev/null || { why "a tag is listed with two commits"; return 1; }
+}
+
+# run_green <workflow> <jobs-json> <tag> <sha>: the tag's own push run of the workflow, and its latest jobs.
+run_green() {
+  local wf=$1 jobs=$2 tag=$3 sha=$4 base pages runs id att jpages
+  base=${wf##*/}
+  [[ $base =~ $WORKFLOW_BASE_RE ]] || { why "the workflow $(safe "$wf") is not a plain workflow file"; return 1; }
+  pages=$(get_pages "repos/$REPO/actions/workflows/$base/runs?event=push&head_sha=$sha&per_page=100") \
+    || { why "cannot read the runs of $wf for tag $tag"; return 1; }
+  jq -e 'length >= 1 and all(.[]; type == "object" and (.total_count | type) == "number" and (.workflow_runs | type) == "array")
+      and ([.[].workflow_runs[]] | length) == .[0].total_count' <<< "$pages" > /dev/null 2>&1 \
+    || { why "the runs of $wf for tag $tag are not a complete listing"; return 1; }
+  runs=$(jq -c --arg t "$tag" --arg s "$sha" --arg wf "$wf" --arg repo "$REPO" --arg rid "${GITHUB_RUN_ID:-}" \
+    '[.[].workflow_runs[] | select(type == "object" and .event == "push" and .head_sha == $s and .head_branch == $t
+      and .path == $wf and (.repository | objects | .full_name) == $repo and (.head_repository | objects | .full_name) == $repo
+      and ($rid == "" or (.id | tostring) != $rid))]' <<< "$pages") || { why "cannot read the runs of $wf for tag $tag"; return 1; }
+  case $(jq 'length' <<< "$runs") in
+    0) why "no run of $wf for tag $tag"; return 1 ;;
+    1) ;;
+    *) why "ambiguous runs for tag $tag: $wf"; return 1 ;;
+  esac
+  jq -e '.[0] | .status == "completed" and .conclusion == "success" and (.id | type) == "number" and (.run_attempt | type) == "number"
+      and .run_attempt >= 1' <<< "$runs" > /dev/null 2>&1 || { why "the run of $wf for tag $tag is not green"; return 1; }
+  id=$(jq -r '.[0].id | tostring' <<< "$runs")
+  att=$(jq -r '.[0].run_attempt | tostring' <<< "$runs")
+  [[ $id =~ $RUN_ID_RE && $att =~ $RUN_ID_RE ]] || { why "the run of $wf for tag $tag has no usable id"; return 1; }
+  jpages=$(get_pages "repos/$REPO/actions/runs/$id/jobs?filter=latest&per_page=100") || { why "cannot read the jobs of $wf for tag $tag"; return 1; }
+  jq -e --argjson id "$id" --argjson att "$att" 'length >= 1 and all(.[]; type == "object" and (.total_count | type) == "number"
+      and (.jobs | type) == "array") and ([.[].jobs[]] | length) == .[0].total_count
+      and all(.[].jobs[]; type == "object" and .run_id == $id and (.run_attempt | type) == "number" and .run_attempt <= $att
+        and (.name | type) == "string")' <<< "$jpages" > /dev/null 2>&1 \
+    || { why "the jobs of $wf for tag $tag are not a complete listing of that run"; return 1; }
+  jq -e --argjson want "$jobs" '[.[].jobs[]] as $j | all($want[]; . as $n | [$j[] | select(.name == $n)]
+      | length >= 1 and all(.[]; .conclusion == "success"))' <<< "$jpages" > /dev/null 2>&1 \
+    || { why "a required job of $wf is missing or not green for tag $tag"; return 1; }
+}
+
+# tag_green <tag> <sha>: every `checks` entry green on this tag's own runs. DECL and REPO are set; the caller made
+# sure the tag is live, of an accepted kind, and peels to a sha on main's first-parent chain.
+tag_green() {
+  local tag=$1 sha=$2 ans entry wf jobs
+  ans=$(get "repos/$REPO/git/matching-refs/heads/$tag") || { why "cannot read the branches named like tag $tag"; return 1; }
+  jq -e 'type == "array" and all(.[]; type == "object" and (.ref | type) == "string")' <<< "$ans" > /dev/null 2>&1 \
+    || { why "the branch lookup for tag $tag is not a list of refs"; return 1; }
+  jq -e --arg r "refs/heads/$tag" 'all(.[]; .ref != $r)' <<< "$ans" > /dev/null 2>&1 \
+    || { why "a branch has the name of tag $tag"; return 1; }
+  while IFS= read -r entry; do
+    wf=$(jq -r '.[0]' <<< "$entry")
+    jobs=$(jq -c '.[1]' <<< "$entry")
+    run_green "$wf" "$jobs" "$tag" "$sha" || return 1
+  done <<< "$(jq -c '.checks[]' <<< "$DECL")"
+}
+
+cmd_green() {
+  local kind sha tags tsha tname found=""
+  [[ $# -eq 2 ]] || { why "$USAGE"; return 1; }
+  kind=$1
+  sha=$2
+  [[ $sha =~ $SHA1_RE ]] || { why "the commit is not a full 40-character id"; return 1; }
+  python3 -I "$READER" --select="$kind" < /dev/null > /dev/null 2>&1 || { why "the kind is not a release tag kind"; return 1; }
+  main_chain || return 1
+  on_main "$sha" || return 1
+  resolve_repo || return 1
+  main_fresh || return 1
+  load_declaration main || return 1
+  kind_accepted "$kind" || { why "$kind tags are not accepted by origin/main's declaration"; return 1; }
+  tags=$(list_tags "$kind") || return 1
+  while read -r tsha tname; do
+    [[ $tsha == "$sha" && -n $tname ]] || continue
+    found=1
+    if tag_green "$tname" "$sha"; then return 0; fi
+  done <<< "$tags"
+  [[ -n $found ]] || why "no live $kind tag points at $sha"
+  return 1
+}
+
 main() {
   local sub=${1:-}
   [[ $# -eq 0 ]] || shift
@@ -168,6 +342,7 @@ main() {
     kind) cmd_kind "$@" ;;
     verify) cmd_verify "$@" ;;
     verdict) cmd_verdict "$@" ;;
+    green) cmd_green "$@" ;;
     *) why "$USAGE"; return 1 ;;
   esac
 }

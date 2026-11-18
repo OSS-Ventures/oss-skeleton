@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # .github/scripts/ci-tag against a throwaway git repository (with a bare origin), a fake `make` and a logging
 # `gh` on the PATH. No network, no sleep, no PyYAML. Every call runs under `env -i`. Portable to bash 3.2
-# and BSD tools. Later units (green, newest) reuse the helpers below.
+# and BSD tools. Later units (newest) reuse the helpers below.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -16,18 +16,42 @@ mkdir -p "$tmp/bin" "$tmp/home"
 SUMMARY=$tmp/summary
 OUTF=$tmp/gh_output
 
-# A fake make: logs its arguments and directory, exits FAKE_MAKE_RC. A logging gh: any call is a bug.
+# A fake make: logs its arguments and directory, exits FAKE_MAKE_RC.
 cat > "$tmp/bin/make" <<'F'
 #!/bin/sh
 echo "$* dir=$(pwd -P)" >> "$FAKE_MAKE_LOG"
 exit "${FAKE_MAKE_RC:-0}"
 F
+# A fake gh that answers from files under $FX, named after the API path with every non-alphanumeric turned into _.
+# It logs every call with GH_HOST, refuses (exit 2, logged `unpinned`) any call without --hostname github.com, and
+# with --paginate concatenates the path's page files .1, .2, ... (FAKE_FAIL_PAGE=n prints the pages before n, then fails).
 cat > "$tmp/bin/gh" <<'F'
 #!/bin/sh
-echo "$*" >> "$FAKE_GH_LOG"
-exit 1
+echo "host=${GH_HOST:-} $*" >> "$FAKE_GH_LOG"
+case " $* " in *" --hostname github.com "*) ;; *) echo unpinned >> "$FAKE_GH_LOG"; exit 2 ;; esac
+[ -z "${FAKE_GH_FAIL:-}" ] || exit 1
+if [ "$1" = auth ]; then [ -z "${FAKE_GH_LOGGEDOUT:-}" ] || exit 1; exit 0; fi
+[ "$1" = api ] || exit 2
+pag=""
+for a; do [ "$a" = --paginate ] && pag=1; last=$a; done
+case $last in *matching-refs/tags* | *git/ref/tags* | *git/tags*) echo "forbidden $last" >> "$FAKE_GH_LOG"; exit 1 ;; esac
+f="$FX/$(printf %s "$last" | tr -c A-Za-z0-9 _)"
+if [ -z "$pag" ]; then
+  [ -f "$f" ] && { cat "$f"; exit 0; }
+  case $last in */git/matching-refs/heads/*) echo '[]'; exit 0 ;; esac
+  exit 1
+fi
+n=1
+while [ -f "$f.$n" ]; do
+  [ "${FAKE_FAIL_PAGE:-0}" != "$n" ] || exit 1
+  cat "$f.$n"
+  n=$((n + 1))
+done
+[ "$n" -gt 1 ]
 F
 chmod +x "$tmp/bin/make" "$tmp/bin/gh"
+FX=$tmp/fx
+mkdir -p "$FX"
 export PATH="$tmp/bin:$PATH"
 
 # ---- the repository: main = c1, c2, merge m1 (second parent f1), c3; side holds s1 ----
@@ -86,7 +110,7 @@ fail() { fails=$((fails + 1)); echo "FAIL: $1" >&2; }
 # event_fx <ref> <created> <deleted> <forced>: the push event payload, at $tmp/event.json.
 event_fx() { printf '{"ref": "%s", "created": %s, "deleted": %s, "forced": %s}\n' "$1" "$2" "$3" "$4" > "$tmp/event.json"; }
 
-BASE=(GITHUB_EVENT_NAME=push "GITHUB_EVENT_PATH=$tmp/event.json" "FAKE_GH_LOG=$tmp/ghlog" "FAKE_MAKE_LOG=$tmp/makelog")
+BASE=(GITHUB_EVENT_NAME=push "GITHUB_EVENT_PATH=$tmp/event.json" "FAKE_GH_LOG=$tmp/ghlog" "FAKE_MAKE_LOG=$tmp/makelog" "FX=$FX")
 # cienv VAR=val... -- args: the script in the work tree (or $CIDIR) with a clean environment.
 cienv() {
   local e=()
@@ -136,6 +160,7 @@ portability() {
     fail "ci-tag uses a bash 4 construct"
   fi
   python3 -I "$root/.github/scripts/pipefail-pipes" "$f" > /dev/null 2>&1 || fail "pipefail-pipes refuses ci-tag"
+  if grep -nE 'matching-refs/tags|git/ref/tags|git/tags' "$f" > /dev/null; then fail "ci-tag names a tag ref endpoint"; fi
 }
 
 cases() {
@@ -328,10 +353,363 @@ x" ""; do
   done
 }
 
+# ---- green: the fake GitHub ----
+GBASE=("${BASE[@]}" GITHUB_REPOSITORY=acme/app GH_TOKEN=x)
+RUNS=$tmp/runs
+PRE='"version": 3, "toolchain": {"profiles": {"base": []}}'
+DECL3="{$PRE, \"release_tags\": {\"workflow\": \".github/workflows/ci.yml\", \"kinds\": [\"staging\", \"preprod\", \"production\"], \"required_jobs\": [\"build\", \"shard (rest)\"]}}"
+CIWF=.github/workflows/ci.yml
+GATEWF=.github/workflows/gate.yml
+
+fname() { printf '%s' "$1" | tr -c 'A-Za-z0-9' _; }
+fx() { printf '%s' "$2" > "$FX/$(fname "$1")"; }
+fx_page() { printf '%s' "$3" > "$FX/$(fname "$1").$2"; }
+serve_main() {
+  fx repos/acme/app/git/ref/heads/main "{\"ref\": \"refs/heads/main\", \"object\": {\"type\": \"commit\", \"sha\": \"$(g rev-parse "refs/remotes/origin/main^{commit}")\"}}"
+}
+# reset: a clean fake GitHub, main's declaration back to the work tree's, GitHub's main served as origin/main.
+reset() {
+  rm -rf "$FX" "$RUNS"
+  mkdir -p "$FX" "$RUNS"
+  : > "$tmp/ghlog"
+  g update-ref refs/remotes/origin/main "$c3"
+  serve_main
+}
+# decl_commit <json>: a commit on top of c3 whose project.json is <json>; prints its id.
+decl_commit() {
+  local blob tree idx=$tmp/idx
+  printf '%s\n' "$1" > "$tmp/decl.json"
+  blob=$(g hash-object -w "$tmp/decl.json")
+  rm -f "$idx"
+  GIT_INDEX_FILE=$idx g read-tree "$c3"
+  GIT_INDEX_FILE=$idx g update-index --add --cacheinfo "100644,$blob,.skeleton/project.json"
+  tree=$(GIT_INDEX_FILE=$idx g write-tree)
+  g commit-tree -p "$c3" -m decl "$tree"
+}
+# decl_main <json>: main's project.json becomes <json> (refs/remotes/origin/main moves one commit up from c3).
+decl_main() { g update-ref refs/remotes/origin/main "$(decl_commit "$1")"; serve_main; }
+
+tags_fx() { # page name:sha...
+  local page=$1 body="" t
+  shift
+  for t in "$@"; do body=$body${body:+, }"{\"name\": \"${t%%:*}\", \"commit\": {\"sha\": \"${t#*:}\"}}"; done
+  fx_page "repos/acme/app/tags?per_page=100" "$page" "[$body]"
+}
+heads_fx() { # tag ref...
+  local tag=$1 body="" r
+  shift
+  for r; do body=$body${body:+, }"{\"ref\": \"$r\"}"; done
+  fx "repos/acme/app/git/matching-refs/heads/$tag" "[$body]"
+}
+# runobj id tag sha [path= event= status= conclusion= repo= hrepo= attempt=]
+runobj() {
+  local id=$1 tag=$2 sha=$3 path=$CIWF ev=push st=completed co=success repo=acme/app hrepo=acme/app att=1 a
+  shift 3
+  for a; do
+    case $a in
+      path=*) path=${a#path=} ;; event=*) ev=${a#event=} ;; status=*) st=${a#status=} ;; conclusion=*) co=${a#conclusion=} ;;
+      repo=*) repo=${a#repo=} ;; hrepo=*) hrepo=${a#hrepo=} ;; attempt=*) att=${a#attempt=} ;;
+    esac
+  done
+  printf '{"id": %s, "head_branch": "%s", "head_sha": "%s", "path": "%s", "event": "%s", "status": "%s", "conclusion": "%s", "run_attempt": %s, "repository": {"full_name": "%s"}, "head_repository": {"full_name": "%s"}}' \
+    "$id" "$tag" "$sha" "$path" "$ev" "$st" "$co" "$att" "$repo" "$hrepo"
+}
+runs_fx() { # basename sha runjson... (RUNS_TOTAL overrides total_count)
+  local bn=$1 sha=$2 body="" n=0 r
+  shift 2
+  for r; do body=$body${body:+, }$r; n=$((n + 1)); done
+  fx_page "repos/acme/app/actions/workflows/$bn/runs?event=push&head_sha=$sha&per_page=100" 1 "{\"total_count\": ${RUNS_TOTAL:-$n}, \"workflow_runs\": [$body]}"
+}
+jobobj() { printf '{"name": "%s", "run_id": %s, "run_attempt": %s, "status": "completed", "conclusion": "%s"}' "$1" "$2" "$3" "$4"; }
+# jobs_fx runid name... [skip=n] [conclude=n:c] [attempt=n] [jobattempt=n:a] [jobrun=id] [filler=n] [total=n]
+jobs_fx() {
+  local id=$1 skip="" conc="" att=1 jatt="" jrun=$1 filler=0 total="" a i c ja n start p body all=() names=()
+  shift
+  for a; do
+    case $a in
+      skip=*) skip=${a#skip=} ;; conclude=*) conc=${a#conclude=} ;; attempt=*) att=${a#attempt=} ;; jobattempt=*) jatt=${a#jobattempt=} ;;
+      jobrun=*) jrun=${a#jobrun=} ;; filler=*) filler=${a#filler=} ;; total=*) total=${a#total=} ;; *) names+=("$a") ;;
+    esac
+  done
+  for ((i = 1; i <= filler; i++)); do all+=("$(jobobj "filler $i" "$jrun" "$att" success)"); done
+  for a in "${names[@]}"; do
+    c=success
+    [[ $a != "$skip" ]] || c=skipped
+    [[ $a != "${conc%%:*}" ]] || c=${conc#*:}
+    ja=$att
+    [[ $a != "${jatt%%:*}" ]] || ja=${jatt#*:}
+    all+=("$(jobobj "$a" "$jrun" "$ja" "$c")")
+  done
+  n=${#all[@]}
+  start=0; p=1
+  while [[ $start -lt $n ]]; do
+    body=""
+    for ((i = start; i < start + 100 && i < n; i++)); do body=$body${body:+, }${all[$i]}; done
+    fx_page "repos/acme/app/actions/runs/$id/jobs?filter=latest&per_page=100" "$p" "{\"total_count\": ${total:-$n}, \"jobs\": [$body]}"
+    p=$((p + 1)); start=$((start + 100))
+  done
+}
+runs_acc() { # basename sha: serve the accumulated runs of that listing
+  local list=() r
+  while IFS= read -r r; do list+=("$r"); done < "$RUNS/$1.$2"
+  runs_fx "$1" "$2" "${list[@]}"
+}
+# good_tag tag sha ciid gateid [red]: the tag's push runs join that sha's listings; both job listings are served.
+good_tag() {
+  local tag=$1 sha=$2 ci=$3 gate=$4 red=${5:-}
+  printf '%s\n' "$(runobj "$ci" "$tag" "$sha")" >> "$RUNS/ci.yml.$sha"
+  printf '%s\n' "$(runobj "$gate" "$tag" "$sha" "path=$GATEWF")" >> "$RUNS/gate.yml.$sha"
+  runs_acc ci.yml "$sha"
+  runs_acc gate.yml "$sha"
+  jobs_fx "$ci" build "shard (rest)"
+  if [[ -n $red ]]; then jobs_fx "$gate" "tag verdict" "conclude=tag verdict:failure"; else jobs_fx "$gate" "tag verdict"; fi
+}
+# one_tag: v1.0.0 on c3, green.
+one_tag() { reset; tags_fx 1 "v1.0.0:$c3"; good_tag v1.0.0 "$c3" 101 102; }
+
+gr() { local k=$1 s=$2; shift 2; cienv "${GBASE[@]}" "$@" -- green "$k" "$s"; }
+gok() {
+  local n=$1 o rc
+  shift
+  o=$(gr "$@" 2> "$tmp/gerr"); rc=$?
+  [[ $rc -eq 0 ]] || fail "green $n: expected exit 0 ($(cat "$tmp/gerr"))"
+  [[ -z $o ]] || fail "green $n: stdout not empty"
+}
+gno() {
+  local n=$1 rc
+  shift
+  gr "$@" > "$tmp/gout" 2> "$tmp/gerr"; rc=$?
+  [[ $rc -eq 1 ]] || fail "green $n: expected exit 1 (got $rc)"
+  [[ ! -s $tmp/gout ]] || fail "green $n: stdout not empty"
+}
+gwhy() { [[ $(cat "$tmp/gerr") == *"$2"* ]] || fail "green $1: stderr lacks '$2': $(cat "$tmp/gerr")"; }
+nocalls() { [[ ! -s $tmp/ghlog ]] || fail "$1: a gh call was made: $(cat "$tmp/ghlog")"; }
+clean_log() {
+  ! grep -qE 'forbidden|unpinned|host=evil' "$tmp/ghlog" || fail "$1: a forbidden, unpinned or rerouted call: $(cat "$tmp/ghlog")"
+}
+
+green_cases() {
+  local a i url suf bad o
+
+  # ---- per tag, never across tags ----
+  reset; decl_main "$DECL3"
+  tags_fx 1 "v1.0.0:$c3" "staging-20261118-1:$c3"
+  good_tag v1.0.0 "$c3" 101 102 red; good_tag staging-20261118-1 "$c3" 103 104
+  gno "red production beside green staging" production "$c3"
+  gok "staging beside a red production" staging "$c3"
+  reset; decl_main "$DECL3"
+  tags_fx 1 "v1.0.0:$c3" "staging-20261118-1:$c3"
+  good_tag v1.0.0 "$c3" 101 102; good_tag staging-20261118-1 "$c3" 103 104
+  runs_fx gate.yml "$c3" "$(runobj 102 v1.0.0 "$c3" "path=$GATEWF" status=in_progress conclusion=null)" "$(runobj 104 staging-20261118-1 "$c3" "path=$GATEWF")"
+  gno "production gate run in progress beside green staging" production "$c3"
+  gok "staging with its own runs" staging "$c3"
+  reset; decl_main "$DECL3"
+  tags_fx 1 "v1.0.0:$c3" "staging-20261118-1:$c3"
+  good_tag staging-20261118-1 "$c3" 103 104
+  gno "production without runs beside green staging" production "$c3"
+  gwhy "production without runs" "no run of $CIWF for tag v1.0.0"
+  reset; decl_main "$DECL3"
+  tags_fx 1 "v1.0.0:$c3" "v1.0.0-rc1:$c3"
+  good_tag v1.0.0 "$c3" 101 102 red; good_tag v1.0.0-rc1 "$c3" 103 104
+  gno "red production beside green rc" production "$c3"
+  gok "rc beside a red production" preprod "$c3"
+  reset; decl_main "$DECL3"
+  tags_fx 1 "v1.0.0:$c3" "v1.0.1:$c3"
+  good_tag v1.0.0 "$c3" 101 102 red; good_tag v1.0.1 "$c3" 103 104
+  gok "second production tag green" production "$c3"
+  reset; decl_main "$DECL3"
+  tags_fx 1 "v1.0.0:$c3" "v1.0.1:$c3"
+  good_tag v1.0.0 "$c3" 101 102 red; good_tag v1.0.1 "$c3" 103 104 red
+  gno "both production tags red" production "$c3"
+  reset; decl_main "$DECL3"
+  tags_fx 1 "v1.0.0:$c3" "v1.0.1:$c3"
+  runs_fx ci.yml "$c3" "$(runobj 101 v1.0.0 "$c3")"
+  runs_fx gate.yml "$c3" "$(runobj 102 v1.0.1 "$c3" "path=$GATEWF")"
+  jobs_fx 101 build "shard (rest)"; jobs_fx 102 "tag verdict"
+  gno "ci run is A's and gate run is B's" production "$c3"
+  reset; decl_main "$DECL3"
+  tags_fx 1 "v1.0.0:$c3" "v1.0.1:$c3"
+  good_tag v1.0.0 "$c3" 101 102
+  gok "both runs are A's" production "$c3"
+
+  # ---- allowed ----
+  one_tag
+  gok "live production tag, two green runs" production "$c3"
+  clean_log "allowed"
+  [[ $(sed -n 1p "$tmp/ghlog") == "host= api --hostname github.com repos/acme/app/git/ref/heads/main" ]] || fail "first call: $(sed -n 1p "$tmp/ghlog")"
+  one_tag; tags_fx 1 "v1.0.0:$c3" "v1.0.0:$c3"
+  gok "a name listed twice with one commit" production "$c3"
+  one_tag
+  gok "annotated tag peeled by the listing" production "$c3"
+  ! grep -qE 'git/tags|git/ref/tags' "$tmp/ghlog" || fail "annotated: a tag object was fetched"
+  reset; decl_main "{$PRE, \"release_tags\": {\"workflow\": \"$GATEWF\", \"kinds\": [\"production\"], \"required_jobs\": [\"tag verdict\"]}}"
+  tags_fx 1 "v1.0.0:$c3"; good_tag v1.0.0 "$c3" 101 102
+  gok "gate.yml itself is declared" production "$c3"
+  [[ $(grep -c '/runs?' "$tmp/ghlog") == 1 ]] || fail "gate.yml declared: not one runs listing read"
+  reset; a=()
+  for ((i = 1; i <= 100; i++)); do a+=("v9.$i.0:$c1"); done
+  tags_fx 1 "${a[@]}"; a=()
+  for ((i = 1; i <= 29; i++)); do a+=("v8.$i.0:$c1"); done
+  tags_fx 2 "${a[@]}" "v1.0.0:$c3"; good_tag v1.0.0 "$c3" 101 102
+  gok "130 tags over two pages" production "$c3"
+  one_tag; jobs_fx 101 build "shard (rest)" filler=128
+  gok "130 jobs over two pages" production "$c3"
+  one_tag
+  runs_fx ci.yml "$c3" "$(runobj 101 v1.0.0 "$c3" attempt=2)"
+  jobs_fx 101 build "shard (rest)" attempt=2 jobattempt=build:1
+  gok "run_attempt 2 with a carried-over job" production "$c3"
+  one_tag; heads_fx v1.0.0 refs/heads/v1.0.0-hotfix
+  gok "a prefix branch is not the name" production "$c3"
+
+  # ---- where it runs ----
+  reset; tags_fx 1 "v1.0.0:$c2"; good_tag v1.0.0 "$c2" 101 102
+  gok "workflow_run on main" production "$c2" GITHUB_EVENT_NAME=workflow_run GITHUB_REF=refs/heads/main "GITHUB_SHA=$c3"
+  gok "schedule" production "$c2" GITHUB_EVENT_NAME=schedule
+  gok "GITHUB_RUN_ID unset" production "$c2"
+  gok "another run's id" production "$c2" GITHUB_RUN_ID=999
+  rm -f "$cfgpath"
+  gok "no declaration in the work tree" production "$c2"
+  cp "$tmp/good.json" "$cfgpath"
+
+  # ---- the runs, refused ----
+  one_tag
+  runs_fx ci.yml "$c3" "$(runobj 101 v1.0.0 "$c3")" "$(runobj 201 v1.0.0 "$c3")"
+  gno "a branch run beside the tag's run" production "$c3"; gwhy "branch run" ambiguous
+  one_tag; heads_fx v1.0.0 refs/heads/v1.0.0
+  gno "a branch of the tag's name exists" production "$c3"
+  one_tag; jobs_fx 101 build
+  gno "required job missing" production "$c3"
+  one_tag; jobs_fx 101 build "shard (rest)" "skip=shard (rest)"
+  gno "required job skipped" production "$c3"
+  one_tag; jobs_fx 101 build "shard (rest)" conclude=build:failure
+  gno "required job failed" production "$c3"
+  one_tag; jobs_fx 102 "tag verdict" "skip=tag verdict"
+  gno "tag verdict skipped" production "$c3"
+  one_tag; jobs_fx 101 build "shard (rest)" attempt=2
+  gno "a job newer than the run" production "$c3"
+  one_tag; jobs_fx 101 build "shard (rest)" jobrun=999
+  gno "a job of another run" production "$c3"
+  one_tag; fx_page "repos/acme/app/actions/runs/101/jobs?filter=latest&per_page=100" 1 '[]'
+  gno "jobs page is not an object" production "$c3"
+  one_tag; jobs_fx 101 build "shard (rest)" total=5
+  gno "fewer jobs than total_count" production "$c3"
+  for bad in "path=.github/workflows/other.yml" "repo=evil/app" "hrepo=fork/app" "event=workflow_dispatch" "conclusion=failure" "status=in_progress"; do
+    one_tag
+    runs_fx ci.yml "$c3" "$(runobj 101 v1.0.0 "$c3" "$bad")"
+    gno "run with $bad" production "$c3"
+  done
+  one_tag
+  gno "the only run is GITHUB_RUN_ID" production "$c3" GITHUB_RUN_ID=101
+  one_tag; RUNS_TOTAL=3 runs_fx ci.yml "$c3" "$(runobj 101 v1.0.0 "$c3")"
+  gno "fewer runs than total_count" production "$c3"
+  one_tag; runs_fx ci.yml "$c3" "$(runobj 101 v1.0.0 "$c1")"
+  gno "run of another sha" production "$c3"
+
+  # ---- the tags, refused ----
+  reset; tags_fx 1 "v1.0.0:$c2"; good_tag v1.0.0 "$c3" 101 102
+  gno "tag points at c2" production "$c3"; gwhy "tag at c2" "no live production tag points at $c3"
+  reset; tags_fx 1 "v1.5.0:$c1"
+  gno "tag absent from the listing" production "$c3"
+  reset; tags_fx 1 "v1.0.0:$c3"; tags_fx 2 "v1.1.0:$c1"; good_tag v1.0.0 "$c3" 101 102
+  gno "second page fails" production "$c3" FAKE_FAIL_PAGE=2
+  gok "both pages served" production "$c3"
+  one_tag; fx_page "repos/acme/app/tags?per_page=100" 1 '{}'
+  gno "tag page is not a list" production "$c3"
+  one_tag; rm -f "$FX"/repos_acme_app_tags_per_page_100.*
+  gno "no listing" production "$c3"
+  one_tag; fx_page "repos/acme/app/tags?per_page=100" 1 '[{"name": "v1.0.0", "commit": {}}]'
+  gno "element without a commit sha" production "$c3"
+  one_tag; tags_fx 1 "v1.0.0:$c3" "v1.0.0:$c2"
+  gno "one name with two commits" production "$c3"
+
+  # ---- before any API call ----
+  one_tag
+  for bad in prod Production ""; do
+    : > "$tmp/ghlog"; gno "kind '$bad'" "$bad" "$c3"; nocalls "kind '$bad'"
+  done
+  : > "$tmp/ghlog"; gno "short sha" production "${c3:0:12}"; nocalls "short sha"
+  gno "uppercase sha" production "$(printf '%s' "$c3" | tr a-f A-F)"; nocalls "uppercase sha"
+  cienv "${GBASE[@]}" -- green production > /dev/null 2>&1 && fail "green with one argument: expected exit 1"
+  cienv "${GBASE[@]}" -- green production "$c3" extra > /dev/null 2>&1 && fail "green with three arguments: expected exit 1"
+  nocalls "argument count"
+  reset; tags_fx 1 "v1.2.0:$f1"; good_tag v1.2.0 "$f1" 101 102
+  gno "inner commit of a merge with a green tag" production "$f1"; nocalls "inner commit"
+  rm -rf "$tmp/gnomain" "$tmp/gshallow"
+  git clone -q "$origin" "$tmp/gnomain" 2> /dev/null && git -C "$tmp/gnomain" update-ref -d refs/remotes/origin/main
+  git clone -q --depth 1 "file://$origin" "$tmp/gshallow" 2> /dev/null
+  CIDIR=$tmp/gnomain
+  gno "no origin/main" production "$c3"; gwhy "no origin/main" fetch; nocalls "no origin/main"
+  CIDIR=$tmp/gshallow
+  gno "shallow clone" production "$c3"; nocalls "shallow clone"
+  CIDIR=""
+
+  # ---- main's copy only ----
+  one_tag; fx repos/acme/app/git/ref/heads/main "{\"ref\": \"refs/heads/main\", \"object\": {\"type\": \"commit\", \"sha\": \"$c2\"}}"
+  gno "GitHub's main is c2" production "$c3"; gwhy "stale main" "fetch it"
+  one_tag; decl_main "{$PRE}"
+  gno "main declares no block" production "$c3"; gwhy "no block" "declares no release_tags"
+  one_tag; decl_main "{$PRE, \"release_tags\": {\"workflow\": \"$CIWF\", \"kinds\": [\"production\"], \"required_jobs\": [\"a\"], \"x\": 1}}"
+  gno "main's block is invalid" production "$c3"; gwhy "invalid block" invalid
+  reset; tags_fx 1 "staging-20261118-1:$c3"; good_tag staging-20261118-1 "$c3" 101 102
+  gno "a kind main does not accept" staging "$c3"
+  printf '%s\n' "$DECL3" > "$cfgpath"
+  gno "work-tree declaration adds staging" staging "$c3"
+  gno "TAG_KIND=staging" staging "$c3" TAG_KIND=staging
+  cp "$tmp/good.json" "$cfgpath"
+  reset; tags_fx 1 "staging-20261118-1:$c3" "v1.0.0:$c3"
+  good_tag staging-20261118-1 "$c3" 101 102; good_tag v1.0.0 "$c3" 103 104
+  g tag origin/main "$(decl_commit "$DECL3")" 2> /dev/null
+  gno "tag named origin/main adds staging" staging "$c3"
+  gok "tag named origin/main: production" production "$c3"
+  g tag -d origin/main > /dev/null
+  g branch origin/main "$(decl_commit "$DECL3")" 2> /dev/null
+  gno "branch named origin/main adds staging" staging "$c3"
+  gok "branch named origin/main: production" production "$c3"
+  g branch -D origin/main > /dev/null 2>&1
+
+  # ---- rerouting ----
+  one_tag
+  gok "hostile environment" production "$c3" GH_HOST=evil GH_REPO=evil/x GH_ENTERPRISE_TOKEN=x GITHUB_ENTERPRISE_TOKEN=x \
+    "GIT_DIR=$tmp/nowhere" "GIT_WORK_TREE=$tmp/nowhere" "GIT_COMMON_DIR=$tmp/nowhere" GIT_NAMESPACE=evil \
+    "GIT_CONFIG_GLOBAL=$tmp/nowhere" "GIT_CONFIG_SYSTEM=$tmp/nowhere" "GIT_OBJECT_DIRECTORY=$tmp/nowhere"
+  clean_log "hostile environment"
+  while IFS= read -r a; do
+    [[ $a == *"--hostname github.com"* ]] || fail "a call without --hostname github.com: $a"
+  done < "$tmp/ghlog"
+
+  # ---- workstation ----
+  one_tag
+  for url in https://github.com/acme/app https://me@github.com/acme/app git@github.com:acme/app ssh://git@github.com/acme/app; do
+    for suf in "" .git / .git/; do
+      g remote set-url origin "$url$suf"
+      : > "$tmp/ghlog"
+      o=$(cienv "${BASE[@]}" -- green production "$c3" 2>&1) || fail "workstation $url$suf: expected exit 0 ($o)"
+      grep -qF 'auth status --hostname github.com' "$tmp/ghlog" || fail "workstation $url$suf: no gh auth status"
+    done
+  done
+  for url in https://example.com/acme/app https://github.com:acme/app ssh://git@github.com:22/acme/app "$origin"; do
+    g remote set-url origin "$url"
+    : > "$tmp/ghlog"
+    cienv "${BASE[@]}" -- green production "$c3" > /dev/null 2>&1 && fail "workstation $url: expected exit 1"
+    nocalls "workstation $url"
+  done
+  g config --unset remote.origin.url
+  cienv "${BASE[@]}" -- green production "$c3" > /dev/null 2>&1 && fail "workstation without origin: expected exit 1"
+  nocalls "workstation without origin"
+  g remote set-url origin https://github.com/acme/app
+  cienv "${BASE[@]}" FAKE_GH_LOGGEDOUT=1 -- green production "$c3" > /dev/null 2>&1 && fail "workstation logged out: expected exit 1"
+  g remote set-url origin "$origin"
+  gno "GITHUB_RUN_ID is not digits" production "$c3" GITHUB_RUN_ID=12x
+  gno "GITHUB_REPOSITORY is not owner/name" production "$c3" GITHUB_REPOSITORY=acme
+  reset
+}
+
 CI_TAG_BASH=${CI_TAG_BASH} cases
+green_cases
 portability
 if [[ $CI_TAG_BASH == bash ]] && [[ -x /bin/bash ]] && [[ $(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"') == 3 ]]; then
   CI_TAG_BASH=/bin/bash cases
+  CI_TAG_BASH=/bin/bash green_cases
 else
   echo "note: /bin/bash is not bash 3.x here: the 3.2 pass is static (portability grep only)"
 fi
