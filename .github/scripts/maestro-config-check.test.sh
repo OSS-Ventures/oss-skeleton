@@ -378,11 +378,11 @@ check "a queue with a malformed project.json reads as unset and passes (must rem
 d=$(tagsonly tagsonly-bytes "$QUEUE" ''); mkdir -p "$d/.skeleton"; printf '\xe9' > "$d/.skeleton/project.json"
 out=$(run "$d"); rc=$?
 check "a queue with an unreadable project.json is a problem naming it, other checks kept" \
-    '[ $rc = 1 ] && grep -q "project.json" <<<"$out" && ! grep -q "nothing was checked" <<<"$out"'
+    '[ $rc = 1 ] && grep -q "project.json" <<<"$out" && grep -q "cannot tell whether release_tags.skip_pull_requests is set" <<<"$out" && ! grep -q "nothing was checked" <<<"$out"'
 d=$(tagsonly tagsonly-bytes-more '{"mode": "queue", "required_checks": ["make all"]}' ''); mkdir -p "$d/.skeleton"; printf '\xe9' > "$d/.skeleton/project.json"
 out=$(run "$d"); rc=$?
 check "…and the other merge problem is still reported beside it" \
-    '[ $rc = 1 ] && grep -q "project.json" <<<"$out" && grep -q "but not .make harness." <<<"$out"'
+    '[ $rc = 1 ] && grep -q "project.json" <<<"$out" && grep -q "cannot tell whether release_tags.skip_pull_requests is set" <<<"$out" && grep -q "but not .make harness." <<<"$out"'
 
 # --- version and the all-at-once report ----------------------------------
 d=$(fixture version); fill "$d" 'c["version"] = True'
