@@ -269,7 +269,7 @@ wait for a deploy (`.claude/skills/land/SKILL.md` § After a deploy).
 <!-- /module -->
 <!-- module:release-tags -->
 
-**Push a release tag only on the human's explicit instruction for that tag; never move or delete one.** A red tag is fixed forward on `main` with a new tag (`docs/release-tags.md`).
+**Push a release tag only on the human's explicit instruction for that tag; never move or delete one.** A red tag is fixed forward on `main` with a new tag (`docs/release-tags.md`). With `release_tags.skip_pull_requests`, CI runs on tags alone; a merge needs the `skeleton/local-gate` status (`docs/release-tags.md`).
 <!-- /module -->
 
 ## Gate
@@ -289,7 +289,7 @@ it printed, coverage included; never report a gate you did not run.
 
 **`PARALLEL` is the project's whole say over `make all`**: plain target names, at least one, never `all`, none that contends for a real resource; what the gate needs goes in `PARALLEL`, never in an extension of `all`.
 
-**`make all` runs the guard suites under Linux; native `make harness` is a diagnostic, never the gate.** Where it cannot run (a Mac with no Docker), CI is the gate at ready.
+**`make all` runs the guard suites under Linux; native `make harness` is a diagnostic, never the gate.** Where it cannot run (a Mac with no Docker), CI is the gate at ready (`land` says how).
 
 **CI calls `make all` too**, never a re-listing of its steps, and hands the guard suites to its required `make harness` job; shards partition `PARALLEL` exactly (`docs/sync.md` § Runners and shards). It does not live in a Git hook: if discipline fails, the fix is a CI job that blocks the merge.
 

@@ -411,10 +411,10 @@
     },
     "release-tags": {
       "rev": 1,
-      "meaning": "25717caaae175f087f49aa6ca049202f9623b143728882e781eb4ab58921df8d",
+      "meaning": "dd54d82d41cae5dc8bbf572db8ac659d336d4b51a161114337ec9331917c5751",
       "name_fr": "Tags de release",
       "accroche": "la CI complète une fois, sur un tag",
-      "c_est_quoi": "un « tag » est une étiquette posée à la main sur un commit de main pour dire « cette version part en staging, en préprod ou en production ». Ce module fait tourner la CI complète une seule fois, sur ce tag, et donne au déploiement du projet une commande qui dit si les runs de ce tag précis sont verts, job par job.",
+      "c_est_quoi": "un « tag » est une étiquette posée à la main sur un commit de main pour dire « cette version part en staging, en préprod ou en production ». Ce module fait tourner la CI complète une seule fois, sur ce tag, et donne au déploiement du projet une commande qui dit si les runs de ce tag précis sont verts, job par job. En option, plus aucune CI GitHub sur les PR ni sur main : le gate complet tourne en local avant la fusion, ou à la demande dans GitHub pour une PR qui ne peut pas le lancer en local, et la marque qu'il pose sur le commit est exigée pour fusionner.",
       "installe": "le script `.github/scripts/ci-tag`, une règle dans `AGENTS.md` et la doc `docs/release-tags.md`. Rien ne change dans la CI tant que `.skeleton/project.json` ne déclare pas de bloc `release_tags`.",
       "quotidien": "vous dites à l'agent quel tag poser ; la CI complète tourne sur ce commit, et le déploiement ne part que si elle est verte. Un tag rouge ne se déplace pas : on corrige sur main et on pose un nouveau tag. Exemple : « pose v0.1.0 ».",
       "si_non": "la CI tourne comme aujourd'hui, sur les PR et sur main, et aucune règle ne cadre les tags.",

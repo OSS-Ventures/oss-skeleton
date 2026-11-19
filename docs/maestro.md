@@ -349,12 +349,28 @@ ships no value.
   head whose change touches one (`.github/`, `.skeleton/`, `.claude/`, a make
   file, …), so a pull request editing the gate itself always runs it.
 
+**Beside the tags-only mode** (`release_tags.skip_pull_requests`, `docs/release-tags.md`
+§ Tags only, with a merge lock), no pull request has a check run, so a project
+does not set `gate.skip_when_checked_by` for Maestro there, and
+`maestro-config-check` refuses `merge.mode: queue`: the queue lands only on
+check runs, by a merge commit no `skeleton/local-gate` status covers. What
+Maestro's session reported, not verified here: its publisher posts that status
+after its own gate, on a head it still finds to be the pull request's, and a
+direct merge mode exists on its side (with `maestro:go` and `maestro:merge`
+both given); neither is in this skeleton's contract yet, and both reach it at a
+later contract sync. Until then a human merges a Maestro pull request, by the
+administrator bypass.
+
 ### 2. The GitHub App
 
 Add the repository to the `oss-agent-lane` installation: organisation
 settings → Installations → `oss-agent-lane` → Configure → select the
 repository. **Maestro receives no webhook and mints no token for a repository
 until it is selected there.**
+
+In the tags-only mode (`docs/release-tags.md` § Tags only, with a merge lock)
+the installation also needs "Commit statuses: write", granted by hand and
+accepted per installation; until then a post gets a 403.
 
 ### 3. Cloud Build
 
