@@ -29,6 +29,17 @@ NAMED = ("node", "shards-profiles", "packages", "packages-shards", "gate-proofs-
 GUARD = "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
 READY = "steps.targets.outputs.filled == 'true'"
 PACKAGES_LINE = 'not_ready="private packages need a token this job never holds"'
+SHA_EXPR = "${{ needs.resolve.outputs.sha }}"
+STATUS_FN = re.compile(r"\b(always|success|failure|cancelled)\s*\(")
+# The one fixture action whose name holds "cache" and is no cache (.skeleton/render-fixtures/allowed/cache-action-in-gate.json):
+# a fixture that proves the renderer allows an unrelated name, so exactly this name is excused, never a pattern.
+NOT_A_CACHE = "actions/cachet"
+POST_ENV = {"RESOLVE_RESULT": "${{ needs.resolve.result }}", "HARNESS_RESULT": "${{ needs.harness.result }}",
+            "MAKE_ALL_RESULT": "${{ needs.gate.result }}", "TESTED_SHA": SHA_EXPR,
+            "PR_NUMBER": "${{ needs.resolve.outputs.number }}",
+            "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}", "GH_TOKEN": "${{ github.token }}"}
+AGGREGATOR_STEP = {"name": "Every shard passed", "env": {"SHARDS_RESULT": "${{ needs.gate-shard.result }}"},
+                   "run": 'if [ "$SHARDS_RESULT" != success ]; then\n  echo "gate-shard finished as $SHARDS_RESULT" >&2\n  exit 1\nfi\n'}
 SHA_USE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}")
 passed = failed = 0
 
@@ -48,6 +59,10 @@ TEMPLATE_TEXT = TEMPLATE.read_text(encoding="utf-8")
 PINNED_CHECKOUT = re.search(r"actions/checkout@[0-9a-f]{40}", (ROOT / ".skeleton/templates/.github/workflows/gate.yml").read_text()).group(0)
 
 
+GATE_TEXT = (ROOT / ".skeleton/templates/.github/workflows/gate.yml").read_text()
+RUFF_PIN = re.compile(r"ruff==[0-9][0-9.]*")
+
+
 def render_with(config_path, text=TEMPLATE_TEXT):
     return render.render_text(REL, text, render.load_config(str(config_path)))
 
@@ -60,14 +75,18 @@ def steps(job):
     return job.get("steps", [])
 
 
-def guarded(doc, jid, seen=()):
-    """The guard is in the job's own `if`, or in a `needs` ancestor's."""
+def guarded(doc, jid):
+    """The guard is in the job's own `if`, or in a `needs` ancestor's; a status function in the job's own `if`
+    (`always()` and its kin) makes the job run whatever it needs concluded, so it must hold the guard itself."""
     job = jobs_of(doc)[jid]
-    if GUARD in str(job.get("if", "")):
+    own = str(job.get("if", ""))
+    if GUARD in own:
         return True
+    if STATUS_FN.search(own):
+        return False
     needs = job.get("needs", [])
     needs = [needs] if isinstance(needs, str) else needs
-    return bool(needs) and all(guarded(doc, n) for n in needs if n not in seen)
+    return bool(needs) and all(guarded(doc, n) for n in needs)
 
 
 def problems(text, config):
@@ -131,12 +150,18 @@ def problems(text, config):
         out.append("post does not need resolve, harness and gate")
     for jid in ("harness", "gate-shard" if sharded else "gate"):
         out.extend(candidate_problems(jid, jobs[jid]))
+    for jid in ("harness", "gate") + (("gate-shard",) if sharded else ()):
+        out.extend(candidate_shape_problems(jid, jobs[jid]))
+    if sharded:
+        if jobs["gate"].get("needs") != "gate-shard" or steps(jobs["gate"]) != [AGGREGATOR_STEP]:
+            out.append("the aggregator is not the pinned step reading gate-shard's result")
     for jid, job in jobs.items():
         for step in steps(job):
             uses = str(step.get("uses", ""))
             # `cache: "false"` turns a default cache off, which the renderer allows (render_cache.py).
             caching = [k for k, v in (step.get("with") or {}).items() if "cache" in str(k).lower() and str(v).lower() != "false"]
-            if re.match(r"actions/(cache(/|@)|(upload|download)-artifact)", uses, re.I) or caching:
+            action = uses.split("@")[0].lower()
+            if (re.search("cache|artifact", action) and action != NOT_A_CACHE) or caching:
                 out.append("job %s has a cache or artifact step" % jid)
             if uses and not SHA_USE.fullmatch(uses):
                 out.append("job %s uses %s without a full SHA" % (jid, uses))
@@ -145,6 +170,12 @@ def problems(text, config):
                     out.append("job %s checkout is not gate.yml's pin" % jid)
                 if (step.get("with") or {}).get("persist-credentials") is not False:
                     out.append("job %s has a checkout that persists credentials" % jid)
+                ref = (step.get("with") or {}).get("ref")
+                if jid in ("resolve", "post"):
+                    if "ref" in (step.get("with") or {}):
+                        out.append("job %s checkout takes a ref, so candidate code could run with its token" % jid)
+                elif ref != SHA_EXPR:
+                    out.append("job %s checkout ref is not the resolved sha" % jid)
             if "${{" in str(step.get("run", "")):
                 out.append("job %s has an expression inside a run" % jid)
     dumped = json.dumps(doc)
@@ -166,8 +197,6 @@ def candidate_problems(jid, job):
             out.append("candidate job %s holds %s" % (jid, bad))
     if "packages" in (job.get("permissions") or {}):
         out.append("candidate job %s holds packages permission" % jid)
-    if "env" in job:
-        out.append("candidate job %s has a job-level env" % jid)
     st = steps(job)
     if st[0].get("uses") != PINNED_CHECKOUT or (st[0].get("with") or {}).get("ref") != "${{ needs.resolve.outputs.sha }}":
         out.append("candidate job %s does not check out the resolved sha first" % jid)
@@ -194,6 +223,14 @@ def candidate_problems(jid, job):
     return out
 
 
+def candidate_shape_problems(jid, job):
+    """A candidate job hands nothing to another job, never masks a failure and sets no shared default."""
+    out = ["candidate job %s declares %s" % (jid, key) for key in ("outputs", "env", "defaults", "continue-on-error") if key in job]
+    if any("continue-on-error" in step for step in steps(job)):
+        out.append("candidate job %s has a step with continue-on-error" % jid)
+    return out
+
+
 def resolve_post_problems(jobs):
     out = []
     resolve, post = jobs["resolve"], jobs["post"]
@@ -205,9 +242,8 @@ def resolve_post_problems(jobs):
         out.append("resolve does not run the script by its fixed name")
     if set(resolve.get("outputs", {})) != {"number", "sha"}:
         out.append("resolve does not output number and sha")
-    penv = steps(post)[1].get("env", {})
-    if set(penv) != {"RESOLVE_RESULT", "HARNESS_RESULT", "MAKE_ALL_RESULT", "TESTED_SHA", "PR_NUMBER", "DEFAULT_BRANCH", "GH_TOKEN"}:
-        out.append("post env names are not the brief's")
+    if steps(post)[1].get("env") != POST_ENV:
+        out.append("post env is not the brief's names and values")
     if steps(post)[1].get("run") != "bash .github/scripts/gate-on-demand post":
         out.append("post does not run the script by its fixed name")
     return out
@@ -279,6 +315,55 @@ mutant("id-token on a job", "      pull-requests: read\n    runs-on", "      pul
 mutant("the SHA check made inert", 'if [ "$(git rev-parse HEAD)" != "$TESTED_SHA" ]; then', "if false; then", "SHA check")
 mutant("an unpinned checkout", PINNED_CHECKOUT, "actions/checkout@v7", "without a full SHA")
 mutant("the guard dropped from resolve", "    if: ${{ " + GUARD + " }}\n", "", "holds no guard")
+
+print("the trust boundary, one refused mutant each, on the unsharded render and on a sharded one")
+SHARDED_PATH = FX / "configs" / "gate-proofs-all-shards.json"
+SHARDED_CONFIG = render.load_config(str(SHARDED_PATH))
+SHARDED = render_with(SHARDED_PATH)
+check(bool(SHARDED_CONFIG["shards"]) and not problems(SHARDED, SHARDED_CONFIG), "the unmutated sharded render holds every rule (control)")
+SHAPES = (("unsharded", BASE, BASE_CONFIG), ("sharded", SHARDED, SHARDED_CONFIG))
+
+
+def both(label, old, new, expect):
+    """One mutant on each shape: refused on both, so the rule is not an accident of one render."""
+    for shape, text, config in SHAPES:
+        mutant("%s (%s)" % (label, shape), old, new, expect, text, config)
+
+
+HARNESS_NEEDS = 'make harness"\n    needs: resolve\n'
+POST_TESTED_SHA = "          TESTED_SHA: ${{ needs.resolve.outputs.sha }}\n          PR_NUMBER:"
+both("a: post takes its SHA from a candidate job", POST_TESTED_SHA, "          TESTED_SHA: ${{ needs.gate.outputs.sha }}\n          PR_NUMBER:", "post env")
+both("a: post takes a result from a candidate job", "MAKE_ALL_RESULT: ${{ needs.gate.result }}", "MAKE_ALL_RESULT: ${{ needs.gate.outputs.result }}", "post env")
+both("a: post's harness result hardcoded", "HARNESS_RESULT: ${{ needs.harness.result }}", "HARNESS_RESULT: success", "post env")
+both("b: the checkout of resolve takes a ref", "          persist-credentials: false\n          sparse-checkout: |\n",
+     "          ref: refs/pull/1/head\n          persist-credentials: false\n          sparse-checkout: |\n", "resolve checkout takes a ref")
+both("b: the checkout of post takes a ref", "          sparse-checkout: .github/scripts\n",
+     "          ref: ${{ needs.resolve.outputs.sha }}\n          sparse-checkout: .github/scripts\n", "post checkout takes a ref")
+both("b: a later candidate checkout at another ref", HARNESS_RUN,
+     "      - uses: " + PINNED_CHECKOUT + " # v7.0.1\n        with:\n          ref: refs/heads/main\n          persist-credentials: false\n" + HARNESS_RUN,
+     "checkout ref is not the resolved sha")
+EXIT_FAIL = "            exit 1\n          fi\n        env:\n          SHARDS_RESULT"
+mutant("c: the aggregator tests = failure, not != success (sharded)", 'if [ "$SHARDS_RESULT" != success ]; then', 'if [ "$SHARDS_RESULT" = failure ]; then', "aggregator", SHARDED, SHARDED_CONFIG)
+mutant("c: the aggregator exits 0 (sharded)", EXIT_FAIL, EXIT_FAIL.replace("exit 1", "exit 0"), "aggregator", SHARDED, SHARDED_CONFIG)
+both("d: a candidate job declares outputs", HARNESS_NEEDS, HARNESS_NEEDS + "    outputs:\n      sha: ${{ steps.x.outputs.sha }}\n", "declares outputs")
+both("d: a candidate job continues on error", HARNESS_NEEDS, HARNESS_NEEDS + "    continue-on-error: true\n", "continue-on-error")
+both("d: a candidate step continues on error", HARNESS_RUN, HARNESS_RUN + "        continue-on-error: true\n", "step with continue-on-error")
+both("d: a candidate job carries env", HARNESS_NEEDS, HARNESS_NEEDS + "    env:\n      X: y\n", "declares env")
+both("d: a candidate job carries defaults", HARNESS_NEEDS, HARNESS_NEEDS + "    defaults:\n      run:\n        shell: bash\n", "declares defaults")
+LEG_NEEDS = 'gate-shard (${{ matrix.shard }})"\n    needs: resolve\n'
+mutant("d: a gate-shard leg declares outputs (sharded)", LEG_NEEDS, LEG_NEEDS + "    outputs:\n      x: y\n", "declares outputs", SHARDED, SHARDED_CONFIG)
+mutant("d: the aggregator declares outputs (sharded)", "    needs: gate-shard\n", "    needs: gate-shard\n    outputs:\n      x: y\n", "declares outputs", SHARDED, SHARDED_CONFIG)
+mutant("d: the aggregator continues on error (sharded)", "    needs: gate-shard\n", "    needs: gate-shard\n    continue-on-error: true\n", "continue-on-error", SHARDED, SHARDED_CONFIG)
+both("e: a third-party cache action", HARNESS_RUN, "      - uses: acme/fast-cache@3d3c42e5aac5ba805825da76410c181273ba90b1 # v1\n" + HARNESS_RUN, "cache or artifact")
+both("e: a third-party artifact action", HARNESS_RUN, "      - uses: acme/share-Artifacts@3d3c42e5aac5ba805825da76410c181273ba90b1 # v1\n" + HARNESS_RUN, "cache or artifact")
+both("f: always() on a candidate job", HARNESS_NEEDS, HARNESS_NEEDS + "    if: ${{ always() }}\n", "holds no guard")
+both("f: failure() on a candidate job", HARNESS_NEEDS, HARNESS_NEEDS + "    if: ${{ failure() || cancelled() }}\n", "holds no guard")
+mutant("f: always() on a gate-shard leg (sharded)", LEG_NEEDS, LEG_NEEDS + "    if: always()\n", "holds no guard", SHARDED, SHARDED_CONFIG)
+
+print("the pins this file copies")
+check(PINNED_CHECKOUT in TEMPLATE_TEXT, "the template pins the checkout of gate.yml's template")
+gate_ruff, demand_ruff = RUFF_PIN.findall(GATE_TEXT), RUFF_PIN.findall(TEMPLATE_TEXT)
+check(len(gate_ruff) == 1 and demand_ruff == gate_ruff, "the ruff pin of the harness job equals gate.yml's template's (%s, %s)" % (demand_ruff, gate_ruff))
 
 print("the checked-in copy and the banner")
 checked_in = (ROOT / REL).read_text(encoding="utf-8")

@@ -18,12 +18,14 @@
 # never reaches a job: documented by GitHub, not observed here. A cache write
 # by candidate code is not excluded either: documented, not observed, so a
 # project's own tag and deploy workflows should restore no cache beside this
-# one. The remote check of action pins runs at the tag, never here.
+# one, and gate.yml's own `gate.cache` is refused beside
+# `release_tags.skip_pull_requests` for the same reason. The remote check of
+# action pins runs at the tag, never here.
 #
 # Known limit: a gate that needs secrets or private packages fails closed here,
-# with no status, and keeps the local gate or the administrator bypass (#367).
-# `flake-packages-skip` is reused to fail the readiness step with its text,
-# where gate.yml uses it to skip.
+# with no status, and keeps the local gate or the administrator bypass
+# (OSS-Ventures/oss-skeleton#367). `flake-packages-skip` is reused to fail the
+# readiness step with its text, where gate.yml uses it to skip.
 #
 # A project already holding a hand-kept file of this name is refused at its
 # first sync unless it passes `--adopt-rendered`; withdrawing this file later

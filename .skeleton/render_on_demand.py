@@ -40,18 +40,9 @@ def gate_head_lines(config):
 
 
 def toolchain_lines(config):
-    """base, each shard's profile (on its legs alone), then gate: the make all job's steps under the readiness
-    condition alone, never the skip_paths decision, and never the packages token."""
-    host, gate = _HOST, _HOST["GATE"]
-    condition = host["ROLE_IF"]["gate"]
-    lines = ()
-    for profile in host["ROLE_PROFILES"]["gate"]:
-        lines += host["_steps_lines"](config["profiles"][profile], condition, token=False)
-        if profile == host["BASE_PROFILE"]:
-            for named, shards in config["shard_profiles"]:
-                lines += host["_steps_lines"](config["profiles"][named],
-                                              condition + gate.shard_condition(shards), token=False)
-    return lines
+    """The make all job's steps under the readiness condition alone, never the skip_paths decision, and never
+    the packages token."""
+    return _HOST["gate_toolchain_lines"](config, _HOST["ROLE_IF"]["gate"], token=False)
 
 
 def gate_run_lines(config):

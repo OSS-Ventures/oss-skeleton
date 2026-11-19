@@ -1526,15 +1526,19 @@ spec = importlib.util.spec_from_loader("render", loader)
 mod = importlib.util.module_from_spec(spec)
 loader.exec_module(mod)
 used = set()
-for d, _, files in (entry for root in sys.argv[2:] for entry in os.walk(root)):
-    for f in files:
-        for line in open(os.path.join(d, f), encoding="utf-8"):
-            m = re.fullmatch(r" *# oss-skeleton:insert ([a-z0-9-]+)\n?", line)
-            if m:
-                used.add(m.group(1))
+# Only the four on-demand slots may be exercised by a real template (gate-on-demand.yml has no fixture twin);
+# every other slot must appear in a fixture template.
+REAL_OK = re.compile(r"on-demand-gate-head|toolchain-on-demand|on-demand-gate-run|on-demand-aggregate")
+for roots, only in ((sys.argv[2:4], None), (sys.argv[4:], REAL_OK)):
+    for d, _, files in (entry for root in roots for entry in os.walk(root)):
+        for f in files:
+            for line in open(os.path.join(d, f), encoding="utf-8"):
+                m = re.fullmatch(r" *# oss-skeleton:insert ([a-z0-9-]+)\n?", line)
+                if m and (only is None or only.fullmatch(m.group(1))):
+                    used.add(m.group(1))
 doc = mod.__doc__ or ""
 for slot in sorted(mod.SLOTS):
-    print(("ok   " if slot in used else "FAIL ") + "slot %s is exercised by a template" % slot)
+    print(("ok   " if slot in used else "FAIL ") + "slot %s is exercised by a fixture template (an on-demand slot, by the real one)" % slot)
     print(("ok   " if ("`%s`" % slot) in doc else "FAIL ") + "slot %s is documented in the renderer's header" % slot)
 PY
 while IFS= read -r line; do

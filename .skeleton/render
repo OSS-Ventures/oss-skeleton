@@ -299,6 +299,7 @@ skip instead.
 test, one line when a step carries `packages_token` —
 `not_ready="private packages need a token this job never holds"` — so that job
 skips with that summary line rather than fail its install; nothing otherwise.
+gate-on-demand.yml reuses it to FAIL its readiness step with that text.
 
 The others place the gate job's shape (render_gate.py; render_cache.py for `cache`). Without `shards`
 or `gate` they render exactly today's single job, so a project that sets none keeps its bytes.
@@ -887,17 +888,18 @@ def toolchain_lines(config, role, token=True):
     return _steps_lines(role_steps(config, role), ROLE_IF.get(role), token)
 
 
-def gate_toolchain_lines(config):
+def gate_toolchain_lines(config, condition=None, token=True):
     """The make all job's steps, under its condition: readiness and, with skip_paths, the decision's. With
     shards, each shard's profile follows `base`, its steps also conditioned on the legs of the shards naming it,
-    so every leg installs `base`, its own profile, then `gate`."""
-    condition = GATE.gate_step_if(config)
+    so every leg installs `base`, its own profile, then `gate`. `condition` and `token` are for the job that
+    gates on readiness alone and never holds the packages token (render_on_demand.py)."""
+    condition = GATE.gate_step_if(config) if condition is None else condition
     lines = ()
     for profile in ROLE_PROFILES["gate"]:
-        lines += _steps_lines(config["profiles"][profile], condition)
+        lines += _steps_lines(config["profiles"][profile], condition, token)
         if profile == BASE_PROFILE:
             for named, shards in config["shard_profiles"]:
-                lines += _steps_lines(config["profiles"][named], condition + GATE.shard_condition(shards))
+                lines += _steps_lines(config["profiles"][named], condition + GATE.shard_condition(shards), token)
     return lines
 
 
