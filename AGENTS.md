@@ -279,8 +279,8 @@ first.
 Every target, and which file owns what: `docs/pipeline.md` § Gate.
 
 **Locally, `make all` runs only through `local-gate run`, just before ready**
-(§ 7. Commit): never again on a tree it already recorded, never two at once in
-one clone (`docs/sync.md` § Running the gate locally before ready). Report what
+(§ 7. Commit): never again on a tree it already recorded, up to three per clone by default, one per worktree
+(`docs/sync.md` § Running the gate locally before ready). Report what
 it printed, coverage included; never report a gate you did not run.
 <!-- module:lots -->
 
