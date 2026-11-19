@@ -1,0 +1,77 @@
+"""The four slots of gate-on-demand.yml, the workflow that gates one pull request when started by hand.
+
+`.skeleton/render` loads this module from its own directory and hands over its globals through `bind`; the
+slots are registered in its `_build_slots` and documented in its header. This module keeps the host's mapping
+and reads the helpers it shares at call time, because `_steps_lines` is defined after the siblings load.
+
+The candidate jobs run a pull request's own code: no slot renders a token or a cache. The packages token is
+never rendered (a project needing it fails the readiness step, `flake-packages-skip`).
+"""
+
+_HOST = None
+
+# Mirrored in gate-on-demand.yml's `if` of `resolve` and `post`: the dispatched ref is the default branch.
+GUARD = "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+# The aggregator's and `post`'s own bound, as the template's resolve and post jobs spell it.
+AGGREGATE_TIMEOUT_MINUTES = 10
+
+
+def bind(host):
+    """Keep the renderer's own globals mapping, not a copy: every helper is looked up when a slot runs."""
+    global _HOST
+    _HOST = host
+
+
+def _permissions():
+    return ("  permissions:", "    contents: read")
+
+
+def gate_head_lines(config):
+    """The job head of the make all job, or of each leg with its matrix, up to the template's `runs-on`."""
+    if not config["shards"]:
+        return ("gate:", '  name: "gate on demand: make all"', "  needs: resolve") + _permissions()
+    lines = ["# One leg per shard, each running only its own targets (`make gate-shard`).",
+             "gate-shard:", '  name: "gate on demand: gate-shard (${{ matrix.shard }})"', "  needs: resolve",
+             *_permissions(), "  strategy:", "    fail-fast: false", "    matrix:", "      include:"]
+    for name, targets in config["shards"]:
+        lines.append("        - shard: " + _HOST["yaml_quote"](name))
+        lines.append("          targets: " + _HOST["yaml_quote"](" ".join(targets)))
+    return tuple(lines)
+
+
+def toolchain_lines(config):
+    """base, each shard's profile (on its legs alone), then gate: the make all job's steps under the readiness
+    condition alone, never the skip_paths decision, and never the packages token."""
+    host, gate = _HOST, _HOST["GATE"]
+    condition = host["ROLE_IF"]["gate"]
+    lines = ()
+    for profile in host["ROLE_PROFILES"]["gate"]:
+        lines += host["_steps_lines"](config["profiles"][profile], condition, token=False)
+        if profile == host["BASE_PROFILE"]:
+            for named, shards in config["shard_profiles"]:
+                lines += host["_steps_lines"](config["profiles"][named],
+                                              condition + gate.shard_condition(shards), token=False)
+    return lines
+
+
+def gate_run_lines(config):
+    """The step that runs the gate: `make all`, or a leg's own targets, handed through `env`."""
+    condition = _HOST["ROLE_IF"]["gate"]
+    if not config["shards"]:
+        return ("- if: " + condition, "  run: make all")
+    return ("- if: " + condition, "  run: make gate-shard", "  env:", "    SKELETON_GATE_TARGETS: ${{ matrix.targets }}")
+
+
+def gate_aggregate_lines(config):
+    """With shards, the job that keeps the name `make all` and fails unless every leg succeeded; nothing otherwise."""
+    if not config["shards"]:
+        return ()
+    runs_on = _HOST["GATE"].runs_on_lines(config)
+    return ("", "# The one name `post` reads: it fails unless every leg succeeded, and its own guard holds",
+            "# because it runs whatever the legs concluded.",
+            "gate:", '  name: "gate on demand: make all"', "  needs: gate-shard",
+            "  if: ${{ always() && %s }}" % GUARD, *("  " + line for line in runs_on),
+            "  timeout-minutes: %d" % AGGREGATE_TIMEOUT_MINUTES, "  steps:", "    - name: Every shard passed",
+            "      run: |", '        if [ "$SHARDS_RESULT" != success ]; then',
+            '          echo "gate-shard finished as $SHARDS_RESULT" >&2', "          exit 1", "        fi",
+            "      env:", "        SHARDS_RESULT: ${{ needs.gate-shard.result }}")

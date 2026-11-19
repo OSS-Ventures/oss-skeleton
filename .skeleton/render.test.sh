@@ -1518,7 +1518,7 @@ else
 fi
 
 # --- every slot is exercised and documented ------------------------------------
-python3 - "$RENDER" "$FX/templates" "$FX/templates-proof" <<'PY' > "$TMP/slots.out" 2>&1
+python3 - "$RENDER" "$FX/templates" "$FX/templates-proof" "$ROOT/.skeleton/templates" <<'PY' > "$TMP/slots.out" 2>&1
 import importlib.machinery, importlib.util, os, re, sys
 sys.dont_write_bytecode = True  # never leave a .pyc beside the renderer
 loader = importlib.machinery.SourceFileLoader("render", sys.argv[1])
@@ -1534,7 +1534,7 @@ for d, _, files in (entry for root in sys.argv[2:] for entry in os.walk(root)):
                 used.add(m.group(1))
 doc = mod.__doc__ or ""
 for slot in sorted(mod.SLOTS):
-    print(("ok   " if slot in used else "FAIL ") + "slot %s is exercised by a fixture template" % slot)
+    print(("ok   " if slot in used else "FAIL ") + "slot %s is exercised by a template" % slot)
     print(("ok   " if ("`%s`" % slot) in doc else "FAIL ") + "slot %s is documented in the renderer's header" % slot)
 PY
 while IFS= read -r line; do
