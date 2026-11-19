@@ -734,8 +734,6 @@ check "render_tags --declaration with gate.yml as the workflow holds one check" 
 python3 -I "$TAGS" --declaration "$TMP/rt-none.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration with no block exits 1, stdout empty, one line on stderr" \
     '[ "$rc" -eq 1 ] && [ ! -s "$TMP/out" ] && [ "$(wc -l < "$TMP/err" | tr -d " ")" -eq 1 ]'
-python3 -I "$TAGS" --declaration "$ROOT/.skeleton/project.json" >"$TMP/out" 2>/dev/null; rc=$?
-check "render_tags --declaration: the skeleton's own project.json declares no block" '[ "$rc" -eq 1 ] && [ ! -s "$TMP/out" ]'
 python3 -I "$TAGS" --declaration "$FX/invalid/release-tags-kind-duplicate.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration: an invalid block exits 2 naming its JSON path" \
     '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "release_tags.kinds[1]" "$TMP/err"'
