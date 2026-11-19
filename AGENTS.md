@@ -269,7 +269,7 @@ wait for a deploy (`.claude/skills/land/SKILL.md` § After a deploy).
 <!-- /module -->
 <!-- module:release-tags -->
 
-**Push a release tag only on the human's explicit instruction for that tag; never move or delete one.** A red tag is fixed forward on `main` with a new tag (`docs/release-tags.md`). With `release_tags.skip_pull_requests`, `gate.yml` runs on tags alone; a merge needs the `skeleton/local-gate` status (`docs/release-tags.md`).
+**Push a release tag only on the human's explicit instruction for that tag; never move or delete one.** A red tag is fixed forward on `main` with a new tag (`docs/release-tags.md`). With `release_tags.skip_pull_requests`, `gate.yml` runs on tags alone; a merge needs the `skeleton/local-gate` status.
 <!-- /module -->
 
 ## Gate

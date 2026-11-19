@@ -411,7 +411,7 @@
     },
     "release-tags": {
       "rev": 1,
-      "meaning": "984f2b04623a012c72e9ce592cdd98158783be29b5b68b99841e34d16a4fccdf",
+      "meaning": "9f19898e78e23892c3ae7e3d8c007d7c786186f0b2d34637f68d3ea4569adebd",
       "name_fr": "Tags de release",
       "accroche": "la CI complète une fois, sur un tag",
       "c_est_quoi": "un « tag » est une étiquette posée à la main sur un commit de main pour dire « cette version part en staging, en préprod ou en production ». Ce module fait tourner la CI complète une seule fois, sur ce tag, et donne au déploiement du projet une commande qui dit si les runs de ce tag précis sont verts, job par job. En option, plus aucune CI GitHub sur les PR ni sur main : le gate complet tourne en local avant la fusion, ou à la demande dans GitHub pour une PR qui ne peut pas le lancer en local, et la marque qu'il pose sur le commit est exigée pour fusionner.",

@@ -678,7 +678,7 @@ fixture od || exit 1; OD=$TMP/od; wt "$OD" odw2 || exit 1
 open_fifos
 LG_FIXTURE=block bg "$OD" oa run; wait_ready
 LG_FIXTURE=pass lg "$TMP/odw2" run
-check "outside the mode, contention: S9's line with no token (must remain allowed)" \
+check "outside the mode, contention: the busy line, with no token (must remain allowed)" \
     '[ "$rc" = 1 ] && grep -qF "skip: another local-gate run holds" <<<"$out" && ! grep -qF "$TOKEN" <<<"$out"'
 LGSET=GITHUB_ACTIONS=true lg "$TMP/m" check
 check "mode, GITHUB_ACTIONS=true: today's line, no token" '[ "$rc" = 1 ] && [ "$out" = "skip: running in GitHub Actions: CI'"'"'s own run is the evidence" ]'

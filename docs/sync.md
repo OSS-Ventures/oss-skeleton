@@ -817,7 +817,8 @@ runs it once, just before a pull request is marked ready
   on one worktree, and at most N at once in one clone. A failed run is run again once fixed, exit 4 leaves
   the tree runnable, a changed tree is a new tree, and a default branch that
   moves after the run is left to CI, whose verdict refuses a stale base
-  (condition 4b above), and is never chased with a second run. It does not check
+  (condition 4b above; in the tags-only mode no pull request run exists, and the
+  tag's run is the net), and is never chased with a second run. It does not check
   the local toolchain against CI's pins.
 
 #### Jobs a project does not run in CI
