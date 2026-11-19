@@ -46,11 +46,20 @@ def toolchain_lines(config):
 
 
 def gate_run_lines(config):
-    """The step that runs the gate: `make all`, or a leg's own targets, handed through `env`."""
+    """The step that runs the gate: `make all`, or a leg's own targets, handed through `env`, after a step that
+    fails the leg unless the candidate's `PARALLEL` is the union of every leg's targets: the dispatched file is the
+    default branch's, so a pull request that adds a target would otherwise be posted green without it running."""
     condition = _HOST["ROLE_IF"]["gate"]
     if not config["shards"]:
         return ("- if: " + condition, "  run: make all")
-    return ("- if: " + condition, "  run: make gate-shard", "  env:", "    SKELETON_GATE_TARGETS: ${{ matrix.targets }}")
+    union = " ".join(dict.fromkeys(target for _, targets in config["shards"] for target in targets))
+    return ("- if: " + condition, "  name: Do the default branch's shards cover this pull request?",
+            "  env:", "    SHARD_TARGETS: " + _HOST["yaml_quote"](union), "  run: |",
+            '    SKELETON_GATE_OUT="$RUNNER_TEMP/targets" make -s --no-print-directory gate-targets',
+            '    if [ "$(tr " " "\\n" <<<"$SHARD_TARGETS" | sort -u)" != "$(sort -u "$RUNNER_TEMP/targets")" ]; then',
+            '      echo "::error::this pull request changes the gate\'s targets, so the default branch\'s shards do not cover it: it needs the local gate" >&2',
+            "      exit 1", "    fi",
+            "- if: " + condition, "  run: make gate-shard", "  env:", "    SKELETON_GATE_TARGETS: ${{ matrix.targets }}")
 
 
 def gate_aggregate_lines(config):

@@ -40,6 +40,7 @@ POST_ENV = {"RESOLVE_RESULT": "${{ needs.resolve.result }}", "HARNESS_RESULT": "
             "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}", "GH_TOKEN": "${{ github.token }}"}
 AGGREGATOR_STEP = {"name": "Every shard passed", "env": {"SHARDS_RESULT": "${{ needs.gate-shard.result }}"},
                    "run": 'if [ "$SHARDS_RESULT" != success ]; then\n  echo "gate-shard finished as $SHARDS_RESULT" >&2\n  exit 1\nfi\n'}
+COVER_ENV = "SHARD_TARGETS"
 SHA_USE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}")
 passed = failed = 0
 
@@ -152,6 +153,7 @@ def problems(text, config):
         out.extend(candidate_problems(jid, jobs[jid]))
     for jid in ("harness", "gate") + (("gate-shard",) if sharded else ()):
         out.extend(candidate_shape_problems(jid, jobs[jid]))
+    out.extend(coverage_problems(jobs, config))
     if sharded:
         if jobs["gate"].get("needs") != "gate-shard" or steps(jobs["gate"]) != [AGGREGATOR_STEP]:
             out.append("the aggregator is not the pinned step reading gate-shard's result")
@@ -186,6 +188,31 @@ def problems(text, config):
     if re.findall(r"inputs\.", dumped) != ["inputs."] or "decide" in dumped:
         out.append("`inputs.` is read more than once, or a gate decision leaked in")
     out.extend(resolve_post_problems(jobs))
+    return out
+
+
+def shard_union(config):
+    """Every shard's targets once, in the order the shards list them: what the default branch's legs run between them."""
+    return " ".join(dict.fromkeys(t for _, targets in config["shards"] for t in targets))
+
+
+def coverage_problems(jobs, config):
+    """Each leg of a sharded render compares the union of all the matrix's targets, handed through `env`, with the
+    candidate's own `make gate-targets`, before its run; the unsharded `make all` runs the candidate's whole PARALLEL."""
+    if not config["shards"]:
+        return ["the unsharded gate job carries the shard coverage step"] if any(COVER_ENV in json.dumps(s) for s in steps(jobs["gate"])) else []
+    st = steps(jobs["gate-shard"])
+    cover = [i for i, s in enumerate(st) if COVER_ENV in json.dumps(s.get("env", {}))]
+    if len(cover) != 1:
+        return ["a gate-shard leg has no single step comparing every shard's targets with the candidate's"]
+    step, out = st[cover[0]], []
+    if step.get("env") != {COVER_ENV: shard_union(config)}:
+        out.append("the coverage step's union is not every shard's targets: %r" % (step.get("env"),))
+    run = step.get("run", "")
+    if "make -s --no-print-directory gate-targets" not in run or "::error::" not in run or "exit 1" not in run or "local gate" not in run:
+        out.append("the coverage step does not run gate-targets and fail with an ::error:: naming the local gate")
+    if cover[0] != len(st) - 2 or st[-1].get("run") != "make gate-shard":
+        out.append("the coverage step is not the one just before the leg's gate run")
     return out
 
 
@@ -359,6 +386,18 @@ both("e: a third-party artifact action", HARNESS_RUN, "      - uses: acme/share-
 both("f: always() on a candidate job", HARNESS_NEEDS, HARNESS_NEEDS + "    if: ${{ always() }}\n", "holds no guard")
 both("f: failure() on a candidate job", HARNESS_NEEDS, HARNESS_NEEDS + "    if: ${{ failure() || cancelled() }}\n", "holds no guard")
 mutant("f: always() on a gate-shard leg (sharded)", LEG_NEEDS, LEG_NEEDS + "    if: always()\n", "holds no guard", SHARDED, SHARDED_CONFIG)
+
+print("the sharded legs check the candidate's targets against the default branch's shards")
+COVER_UNION_LINE = re.search(r"SHARD_TARGETS: .*", SHARDED).group(0)
+check(SHARDED.count(COVER_UNION_LINE) == 1, "the union %r is rendered once, in the one leg definition" % shard_union(SHARDED_CONFIG))
+check(COVER_ENV not in BASE, "the unsharded render carries no coverage step: it runs make all, the candidate's whole PARALLEL (must remain allowed)")
+COVER_STEP = re.search(r"      - if: [^\n]*\n        name: [^\n]*\n        env:\n          SHARD_TARGETS: [^\n]*\n        run: \|\n(?:          [^\n]*\n)+", SHARDED)
+check(COVER_STEP is not None, "the sharded render's coverage step is found for the mutants")
+if COVER_STEP:
+    mutant("the coverage step removed (sharded)", COVER_STEP.group(0), "", "no single step comparing", SHARDED, SHARDED_CONFIG)
+    mutant("a wrong union in the coverage step (sharded)", COVER_UNION_LINE, 'SHARD_TARGETS: "lint"', "union is not every shard's targets", SHARDED, SHARDED_CONFIG)
+UNSHARDED_RUN = "      - if: %s\n        run: make all\n" % READY
+mutant("a coverage step on the unsharded gate job", UNSHARDED_RUN, "      - env:\n          SHARD_TARGETS: lint\n        run: echo\n" + UNSHARDED_RUN, "carries the shard coverage step", BASE, BASE_CONFIG)
 
 print("the pins this file copies")
 check(PINNED_CHECKOUT in TEMPLATE_TEXT, "the template pins the checkout of gate.yml's template")
