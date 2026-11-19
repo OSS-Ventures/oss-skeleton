@@ -152,7 +152,8 @@ behaviour, not a setting to copy:
   refuses while the issue, its parent or an epic listing it carries the label,
   and says how to proceed: wait for the run, or `/maestro stop`.
 - **A running ticket is changed by cancel and relaunch, never by a follow-up
-  issue**, and only once the human approves it:
+  issue**, and only once the human approves it. This is the **live run** case,
+  and the branch is never touched while a run is live. The steps:
   1. `/maestro stop`, a comment on the issue the run belongs to (the epic, for
      a lot). The run ends `stopped` and its status comment then reads
      **Stopped** by `/maestro stop`; until the stop reaches the step in flight,
@@ -184,6 +185,18 @@ behaviour, not a setting to copy:
      request builds.
   5. Re-audit (`make spec-check issue=<n>`), then put `maestro:go` back only on
      the human's go.
+- **A finished run is not relaunched for a code finding.** A run is finished
+  when the newest status comment on the issue reads neither **Running.** nor
+  **Stopped**, and its pull request is open with `maestro:pr-open`; a stopped
+  run is not finished, it waits up to 7 days for `/maestro retry`. A targeted
+  review finding on the pull request's code is then fixed on the pull
+  request's branch, by the reviewer or the integrator, under `AGENTS.md`
+  § Review cycle, and the human merges. Relaunch stays for a finding that
+  changes the unit's scope or design, or a product decision. Two cautions: a
+  human commit on the branch makes Maestro skip that pull request's resync, so
+  conflicts with the default branch are the human's from then on; and never
+  `/maestro retry` a pull request carrying a fix, because a retry publishes the
+  same result again and whether it overwrites the fix is unverified.
 - **A lot of an open epic labelled on its own is refused**, with a comment
   pointing at the epic; `epic.allow_lone_lot: true` admits it.
 - **`gate.ready`, optional**: one command run before the first step, on the
@@ -209,7 +222,7 @@ behaviour, not a setting to copy:
   a path outside `write_paths`, a bad config or credential. The retry
   publishes the same result again, with no machine and no seat, so it lifts
   only what changed outside the work — `write_paths` widened on the default
-  branch, a repaired config, a deployed fix. To change the work, close the
+  branch, a repaired config, a deployed fix. To change the scope, close the
   pull request and label the issue again. A refusal whose check named added
   integrator files (`::maestro-refused::<path>`) can be lifted by dropping them
   with `/maestro retry drop`.

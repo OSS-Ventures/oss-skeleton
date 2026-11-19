@@ -234,6 +234,7 @@ reset; pr982; run 967 --body-file b.md
 check "maestro:go gone, the epic's PR open and Refs the lot: refused" [ "$CODE" = 1 ]
 check "  …and nothing edited" not_edited
 check "  …pointing to --relaunch" has "issue-edit --relaunch 967"
+check "  …naming the branch fix for a code finding" has "fixed on its branch"
 reset; echo '{"labels":[{"name":"maestro:pr-open"}],"comments":[]}' > "$FIX/12.view"; run 12 --add-label x
 check "maestro:pr-open on the issue: an ordinary edit is refused" [ "$CODE" = 1 ]
 check "  …and nothing edited" not_edited
