@@ -570,6 +570,22 @@ check "mode, harness-linux check fails: 2, no-docker" '[ "$rc" = 2 ] && grep -q 
 LG_FIXTURE=pass lg "$TMP/md" run
 check "mode, no-docker: run exits 2 too and make all never ran" '[ "$rc" = 2 ] && grep -q "^cannot tell: $TOKEN no-docker: " <<<"$out"'
 
+# A record outranks Docker: the tree is already gated, so a stopped daemon changes nothing for land (post the record).
+MDCD=$(common_dir "$TMP/md"); mkdir -p "$MDCD/skeleton-gate-attest"
+printf 'tree=x\n' > "$MDCD/skeleton-gate-attest/$(tree_of "$TMP/md")"
+lg "$TMP/md" check
+check "mode, a record for HEAD's tree and a harness-linux check that fails: 1, recorded, never no-docker" \
+    '[ "$rc" = 1 ] && grep -q "^skip: $TOKEN recorded: " <<<"$out" && ! grep -q "no-docker" <<<"$out"'
+LG_FIXTURE=pass lg "$TMP/md" run
+check "mode, run on that recorded tree with Docker stopped: 1, recorded, make all never ran" '[ "$rc" = 1 ] && grep -q "^skip: $TOKEN recorded: " <<<"$out"'
+rm -f "$MDCD/skeleton-gate-attest/$(tree_of "$TMP/md")"
+lg "$TMP/md" check
+check "mode, no record and a harness-linux check that fails: still 2, no-docker (must remain allowed)" '[ "$rc" = 2 ] && grep -q "^cannot tell: $TOKEN no-docker: " <<<"$out"'
+echo x >> "$TMP/md/tracked.txt"
+lg "$TMP/md" check
+check "mode, a dirty tree is read before Docker: 1, dirty" '[ "$rc" = 1 ] && grep -q "^skip: $TOKEN dirty: " <<<"$out"'
+git -C "$TMP/md" checkout -q tracked.txt
+
 modefix mp || exit 1
 makefile "$TMP/mp" 'PARALLEL = ok ph harness-linux'; save "$TMP/mp" ph
 lg "$TMP/mp" check

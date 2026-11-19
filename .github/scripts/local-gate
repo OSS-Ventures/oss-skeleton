@@ -42,14 +42,16 @@
 #   locked            skip:, run 1             a slot, or the worktree lock, is held
 #   red               local-gate:, run 3       make all failed
 #   unrecorded        local-gate:, run 4       it passed and recorded nothing
-#   no-docker         cannot tell:, 2          harness-linux check fails
+#   no-docker         cannot tell:, 2          no record for HEAD's tree, and harness-linux check fails
 #   no-linux-harness  cannot tell:, 2          PARALLEL names no harness-linux, nor harness on Linux
 #   not-ready         cannot tell:, 2          make gate-ready refuses, or PARALLEL cannot be read
 #   config            cannot tell:, 2          a raw true the declaration refuses; an invalid slots key
 #   git               cannot tell:, 2          no HEAD, no common dir, no git dir, a lock that cannot
 #                                              be opened or taken, gate-attest tree refuses
-# In the mode PARALLEL must name harness-linux (its check must pass) or, on Linux
-# only (HARNESS_LINUX_UNAME stands in for uname -s), harness.
+# In the mode PARALLEL must name harness-linux or, on Linux only (HARNESS_LINUX_UNAME
+# stands in for uname -s), harness. The order of the answers: gate-ready, that rule,
+# the dirty tree, the record for HEAD's tree, and only then harness-linux check (which
+# must pass before `fresh`): a tree already recorded never reads no-docker.
 # Needs bash 3.2 or later, git, python3 and make.
 set -u
 
@@ -114,20 +116,24 @@ parallel_has_harness() {
 }
 
 # The tags-only mode's PARALLEL rule. 0 fine; 1 no-linux-harness; 2 PARALLEL
-# unreadable; 3 harness-linux check fails (its reason on stdout).
+# unreadable; 4 fine, and PARALLEL names harness-linux, whose check is owed
+# (docker_problem) once no record for HEAD's tree answers first.
 LINUX=Linux
 parallel_linux_harness() {
-    local words w hl=0 h=0 why
+    local words w hl=0 h=0
     words=$(SKELETON_GATE_OUT=/dev/stdout make -s --no-print-directory gate-targets 2>/dev/null) || return 2
     for w in $words; do
         case $w in harness-linux) hl=1 ;; harness) h=1 ;; esac
     done
-    if [ "$hl" = 1 ]; then
-        why=$(bash "$TOP/.github/scripts/harness-linux" check 2>&1) || { printf '%s\n' "$why" | head -n 1; return 3; }
-        return 0
-    fi
+    if [ "$hl" = 1 ]; then return 4; fi
     if [ "$h" = 1 ] && [ "${HARNESS_LINUX_UNAME:-$(uname -s)}" = "$LINUX" ]; then return 0; fi
     return 1
+}
+
+# docker_problem: the first line of harness-linux check's refusal, status 1; 0 when it passes.
+docker_problem() {
+    local why
+    why=$(bash "$TOP/.github/scripts/harness-linux" check 2>&1) || { printf '%s\n' "$why" | head -n 1; return 1; }
 }
 
 # MODE: off (today's lines), on (tags-only) or config (a raw true refused). Set once
@@ -158,7 +164,7 @@ refuse() { printf '%s\n' "$(tag_line "$1" "$2")"; }
 
 # The first condition that answers decides; the answer is in LINE.
 cmd_check() {
-    local rc why out headtree rec attested nojob=0
+    local rc why out headtree rec attested nojob=0 owes_docker=0
     LINE=
     if [ "${GITHUB_ACTIONS:-}" = true ]; then
         LINE="skip: running in GitHub Actions: CI's own run is the evidence"; return 1
@@ -186,8 +192,8 @@ cmd_check() {
         why=$(parallel_linux_harness); rc=$?
         case $rc in
             0) ;;
+            4) owes_docker=1 ;;
             1) LINE=$(tag_line no-linux-harness "cannot tell: PARALLEL names no harness-linux, nor harness on Linux, so no guard suite runs under Linux here: add harness-linux to PARALLEL"); return 2 ;;
-            3) LINE=$(tag_line no-docker "cannot tell: harness-linux check fails: $why"); return 2 ;;
             *) LINE=$(tag_line not-ready "cannot tell: make gate-targets could not read PARALLEL"); return 2 ;;
         esac
     elif [ "$attested" = 1 ]; then
@@ -221,6 +227,9 @@ cmd_check() {
             LINE=$(tag_line recorded "skip: make all already passed on this tree ($rec): it never runs again on a tree it already recorded: HEAD $HEADSHA"); return 1
         fi
         LINE="skip: make all already passed on this tree ($rec): it never runs again on a tree it already recorded"; return 1
+    fi
+    if [ "$owes_docker" = 1 ]; then
+        why=$(docker_problem) || { LINE=$(tag_line no-docker "cannot tell: harness-linux check fails: $why"); return 2; }
     fi
     LINE=$(tag_line fresh "run: HEAD $(printf '%s' "$HEADSHA" | cut -c1-$SHORT), tree $(printf '%s' "$TREE" | cut -c1-$SHORT), no record yet")
     return 0
