@@ -1296,7 +1296,7 @@ given ref, write `git show <ref>:.skeleton/project.json` to a file and pass it.
 It rewrites `.github/workflows/gate.yml` and `.github/workflows/gate-on-demand.yml`
 in full, each from its template in `.skeleton/templates/` and this file. A hand
 edit of either is lost the next time it runs, and fails `make harness` until then. The change goes in `project.json`,
-followed by `make skeleton-render`, and the two files are committed together.
+followed by `make skeleton-render`, and `project.json` and the rendered workflows are committed together.
 A project whose `Makefile` does not include `skeleton.mk` has no
 `skeleton-render` target of its own: run `make -f skeleton.mk skeleton-render`.
 

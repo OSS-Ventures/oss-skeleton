@@ -3099,7 +3099,7 @@ for shape in (TO, TOS):
 # gate.yml without the mode: flake-check is still a job of the gate (must remain allowed).
 check(not tag_problems("release-tags-push-off"), "tags-only, the push-off render still passes with its pull_request trigger and flake-check (must remain allowed)")
 
-# S8, the coupling: the mode removes every pull request run, so each way of posting the merge lock's status must
+# The tags-only coupling: the mode removes every pull request run, so each way of posting the merge lock's status must
 # exist. Each check runs on the real tree and on a temporary copy missing its producer, where it must fail.
 def lock_line(local_gate_text):
     """local-gate check, outside Actions, in a temporary repository holding the tags-only fixture's project.json."""
@@ -3117,11 +3117,11 @@ def lock_line(local_gate_text):
 
 LOCAL_GATE_TEXT = (ROOT / ".github/scripts/local-gate").read_text()
 LOCK_SWITCH = "release_tags.skip_pull_requests"
-S8A_SWITCH = "TAGS_ONLY_SWITCH=" + LOCK_SWITCH + "\n"
-assert S8A_SWITCH in LOCAL_GATE_TEXT, "local-gate no longer defines TAGS_ONLY_SWITCH"
-check(LOCK_SWITCH in lock_line(LOCAL_GATE_TEXT), "S8 (a): local-gate check prints a line naming release_tags.skip_pull_requests in the tags-only fixture")
-check(LOCK_SWITCH not in lock_line(LOCAL_GATE_TEXT.replace(S8A_SWITCH, "TAGS_ONLY_SWITCH=\n")),
-      "S8 (a): a local-gate without the token prints no such line, so the check fails (must fail)")
+TAGS_ONLY_SWITCH_LINE = "TAGS_ONLY_SWITCH=" + LOCK_SWITCH + "\n"
+assert TAGS_ONLY_SWITCH_LINE in LOCAL_GATE_TEXT, "local-gate no longer defines TAGS_ONLY_SWITCH"
+check(LOCK_SWITCH in lock_line(LOCAL_GATE_TEXT), "the tags-only coupling, local producer: local-gate check prints a line naming release_tags.skip_pull_requests in the tags-only fixture")
+check(LOCK_SWITCH not in lock_line(LOCAL_GATE_TEXT.replace(TAGS_ONLY_SWITCH_LINE, "TAGS_ONLY_SWITCH=\n")),
+      "the tags-only coupling, local producer: a local-gate without the token prints no such line, so the check fails (must fail)")
 
 ON_DEMAND_TEMPLATE = ".skeleton/templates/.github/workflows/gate-on-demand.yml"
 ON_DEMAND_SCRIPT = ".github/scripts/gate-on-demand"
@@ -3134,7 +3134,7 @@ def on_demand_ready(root):
             and script.is_file() and os.access(script, os.X_OK))
 
 def producer_copy(name, skip=()):
-    """A temporary root holding the files S8 reads, minus those named in `skip`."""
+    """A temporary root holding the files the coupling checks read, minus those named in `skip`."""
     copy = TMP / ("s8-" + name)
     for rel in (ON_DEMAND_TEMPLATE, ON_DEMAND_SCRIPT, ".skeleton/manifest", ".claude/skills/land/SKILL.md", ".agents/skills/land/SKILL.md"):
         if rel not in skip:
@@ -3142,25 +3142,25 @@ def producer_copy(name, skip=()):
             shutil.copy2(ROOT / rel, copy / rel)
     return copy
 
-check(on_demand_ready(ROOT), "S8 (b): gate-on-demand.yml exists, the manifest lists it as rendered, and gate-on-demand is executable")
-check(not on_demand_ready(producer_copy("no-template", skip=(ON_DEMAND_TEMPLATE,))), "S8 (b): without the template the check fails (must fail)")
-check(not on_demand_ready(producer_copy("no-manifest-line", skip=(".skeleton/manifest",))), "S8 (b): without the manifest the check fails (must fail)")
+check(on_demand_ready(ROOT), "the tags-only coupling, on-demand producer: gate-on-demand.yml exists, the manifest lists it as rendered, and gate-on-demand is executable")
+check(not on_demand_ready(producer_copy("no-template", skip=(ON_DEMAND_TEMPLATE,))), "the tags-only coupling, on-demand producer: without the template the check fails (must fail)")
+check(not on_demand_ready(producer_copy("no-manifest-line", skip=(".skeleton/manifest",))), "the tags-only coupling, on-demand producer: without the manifest the check fails (must fail)")
 unlisted = producer_copy("unlisted")
 (unlisted / ".skeleton/manifest").write_text(ON_DEMAND_MANIFEST.sub("", (ROOT / ".skeleton/manifest").read_text()))
-check(not on_demand_ready(unlisted), "S8 (b): with the manifest line removed the check fails (must fail)")
+check(not on_demand_ready(unlisted), "the tags-only coupling, on-demand producer: with the manifest line removed the check fails (must fail)")
 not_executable = producer_copy("not-executable")
 os.chmod(not_executable / ON_DEMAND_SCRIPT, 0o644)
-check(not on_demand_ready(not_executable), "S8 (b): with the script not executable the check fails (must fail)")
+check(not on_demand_ready(not_executable), "the tags-only coupling, on-demand producer: with the script not executable the check fails (must fail)")
 
 LAND_SKILLS = (".claude/skills/land/SKILL.md", ".agents/skills/land/SKILL.md")
 def lands_hold_switch(root):
     return all(LOCK_SWITCH in (Path(root) / rel).read_text() for rel in LAND_SKILLS if (Path(root) / rel).is_file()) \
         and all((Path(root) / rel).is_file() for rel in LAND_SKILLS)
-check(lands_hold_switch(ROOT), "S8 (c): both land SKILL.md files hold release_tags.skip_pull_requests")
+check(lands_hold_switch(ROOT), "the tags-only coupling, land skills: both land SKILL.md files hold release_tags.skip_pull_requests")
 for rel in LAND_SKILLS:
     without = producer_copy("land-" + rel.split("/")[0].strip("."))
     (without / rel).write_text((ROOT / rel).read_text().replace(LOCK_SWITCH, "the switch"))
-    check(not lands_hold_switch(without), "S8 (c): %s without the key fails the check (must fail)" % rel)
+    check(not lands_hold_switch(without), "the tags-only coupling, land skills: %s without the key fails the check (must fail)" % rel)
 
 TAG_TREE = TMP / "tag-tree"
 (TAG_TREE / ".skeleton").mkdir(parents=True)

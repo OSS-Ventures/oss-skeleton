@@ -752,7 +752,7 @@ check "skip_pull_requests false renders today's gate.yml: the pull_request trigg
 sed 's/, "skip_pull_requests": false//' "$TMP/rt-tags-off.json" > "$TMP/rt-tags-absent.json"
 TEMPLATES="$ROOT/.skeleton/templates" render_to "$TMP/rt-tags-absent.json" "$TMP/rt-tags-absent-out"
 check "skip_pull_requests false renders what the key's absence renders (must remain allowed)" \
-    '[ "$rc" -eq 0 ] && diff -r "$TMP/rt-tags-absent-out" "$TMP/rt-tags-off-out" >/dev/null'
+    '[ "$rc" -eq 0 ] && ! grep -q skip_pull_requests "$TMP/rt-tags-absent.json" && diff -r "$TMP/rt-tags-absent-out" "$TMP/rt-tags-off-out" >/dev/null'
 python3 -I "$TAGS" --declaration "$TMP/rt-none.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration with no block exits 1, stdout empty, one line on stderr" \
     '[ "$rc" -eq 1 ] && [ ! -s "$TMP/out" ] && [ "$(wc -l < "$TMP/err" | tr -d " ")" -eq 1 ]'
