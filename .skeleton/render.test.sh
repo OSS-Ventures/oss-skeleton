@@ -738,10 +738,13 @@ check "render_tags --declaration prints skip_pull_requests true after skip_defau
 python3 -I "$TAGS" --declaration "$FX/invalid/release-tags-skip-prs-beside-cache.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration: skip_pull_requests beside gate.cache exits 2" \
     '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "refused beside \`gate.cache\`" "$TMP/err"'
-render_to "$TMP/rt-tags-only.json" "$TMP/rt-tags-only-out"
+# The real templates, not the fixture ones: only they hold the slots release_tags renders into.
+TEMPLATES="$ROOT/.skeleton/templates" render_to "$TMP/rt-tags-only.json" "$TMP/rt-tags-only-out"
 sed 's/"skip_pull_requests": true/"skip_pull_requests": false/' "$TMP/rt-tags-only.json" > "$TMP/rt-tags-off.json"
-render_to "$TMP/rt-tags-off.json" "$TMP/rt-tags-off-out"
-check "skip_pull_requests renders nothing yet: true and false give the same templates" \
+TEMPLATES="$ROOT/.skeleton/templates" render_to "$TMP/rt-tags-off.json" "$TMP/rt-tags-off-out"
+check "…that render holds what release_tags renders, so the comparison below is not empty-handed" \
+    'grep -qF "tag verdict" "$TMP/rt-tags-only-out/.github/workflows/gate.yml"'
+check "skip_pull_requests renders nothing yet: true and false give the same gate.yml" \
     'diff -r "$TMP/rt-tags-only-out" "$TMP/rt-tags-off-out" >/dev/null'
 python3 -I "$TAGS" --declaration "$TMP/rt-none.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration with no block exits 1, stdout empty, one line on stderr" \
