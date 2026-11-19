@@ -3,16 +3,16 @@
 # head, and the status that run earns. Called by .github/workflows/gate-on-demand.yml.
 #
 #   gate-on-demand resolve   turn the dispatched pull request number into one head SHA. Requires, in this order:
-#                            GITHUB_REF is refs/heads/$DEFAULT_BRANCH; GATE_ON_DEMAND_PR matches ^[1-9][0-9]{0,9}$;
-#                            .skeleton/project.json (the default branch's, the one checked out) declares
-#                            `skip_pull_requests: true` through .skeleton/render_tags.py; GITHUB_SHA (the default
-#                            branch's commit) is 40 lowercase hex; the pull request is open, its base is this
+#                            GITHUB_REPOSITORY is owner/name and GITHUB_SHA (the default branch's commit) is 40
+#                            lowercase hex; GITHUB_REF is refs/heads/$DEFAULT_BRANCH; GATE_ON_DEMAND_PR matches
+#                            ^[1-9][0-9]{0,9}$; .skeleton/project.json (the default branch's, the one checked out)
+#                            declares `skip_pull_requests: true` through .skeleton/render_tags.py; the pull request is open, its base is this
 #                            repository's $DEFAULT_BRANCH, and its head.sha is 40 lowercase hex; the git blob of
 #                            the on-demand workflow (WORKFLOW) is the same at GITHUB_SHA and at the head, read as
 #                            data from the contents API, never executed. The run installs what the default
 #                            branch's file says (toolchain, runner, shards, pins), so a head that changes that file
 #                            was never tested under its own configuration: refused, it needs the local gate. No gh
-#                            call happens before the first three pass, and none of the two contents reads before
+#                            call happens before the declaration is read, and none of the two contents reads before
 #                            the pull request read has passed. Appends number= and sha= to $GITHUB_OUTPUT, once
 #                            each.
 #   gate-on-demand post      post $CONTEXT as `success` on TESTED_SHA, only when RESOLVE_RESULT, HARNESS_RESULT and
