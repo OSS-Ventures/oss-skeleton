@@ -103,7 +103,18 @@ check "a Makefile with both is neither flagged nor listed for a hand diff" \
     '! grep -q "PARALLEL" "$TMP/out" && ! grep -q "Makefile" "$TMP/out"'
 printf '{"project": true}\n' > "$TMP/proj/tools/config.json" && commit_all "$TMP/proj"
 SYNC "$TMP/proj"
-check "another edited seeded file is still listed beside it (must remain allowed)" 'grep -q "tools/config.json" "$TMP/out"'
+check "a seeded file only the project edited is not listed: its own edits are not news" '! grep -q "tools/config.json" "$TMP/out"'
+commit_all "$TMP/proj"
+old_cfg=$(git -C "$TMP/skel" rev-parse HEAD)
+printf '{"upstream": true}\n' > "$TMP/skel/tools/config.json" && commit_all "$TMP/skel"
+new_cfg=$(git -C "$TMP/skel" rev-parse HEAD)
+SYNC "$TMP/proj"
+check "a seeded file the skeleton changed since the last sync is listed with that change, not the whole-file diff" \
+    'grep -qF "diff $old_cfg..$new_cfg -- '"'"'tools/config.json'"'"'" "$TMP/out" && ! grep -qF "show $new_cfg:'"'"'tools/config.json'"'"'" "$TMP/out"'
+commit_all "$TMP/proj"
+printf 'tweak\n' >> "$TMP/skel/tools/hook.sh" && commit_all "$TMP/skel"
+SYNC "$TMP/proj"
+check "and not listed again once the skeleton has not changed it since (must remain allowed)" '! grep -q "tools/config.json" "$TMP/out"'
 for form in 'override PARALLEL = lint' 'export PARALLEL := lint' 'PARALLEL ::= lint'; do
     printf 'include skeleton.mk\n%s\n' "$form" > "$TMP/proj/Makefile" && commit_all "$TMP/proj"
     SYNC "$TMP/proj"
@@ -466,6 +477,8 @@ outside "$TMP/proj/AGENTS.md" > "$TMP/outside.before"
 SYNC "$TMP/proj"; rc=$?
 check "a field the skeleton added to § Project is listed with its line" \
     '[ $rc -eq 0 ] && grep -q "$FIELDS_NOTICE" "$TMP/out" && grep -qxF "      - **Registry**: <npm | PyPI>" "$TMP/out"'
+check "the notice says fields are matched by name: one kept under another name counts as missing" \
+    'grep -qF "matched by name; a field kept under another name counts as missing — rename the line to the skeleton'"'"'s field name" "$TMP/out"'
 check "a field the project filled in is not (must remain allowed)" '! grep -q "Stack" "$TMP/out"'
 outside "$TMP/proj/AGENTS.md" > "$TMP/outside.after"
 check "and § Project itself is never written" 'cmp -s "$TMP/outside.before" "$TMP/outside.after"'
