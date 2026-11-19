@@ -199,14 +199,21 @@ def validate_release_tags(block, path, switches):
                                    "skip_default_branch_push": skip_push, SKIP_PULL_REQUESTS: skip_prs})
 
 
+def tags_only(config):
+    """Whether the block is declared with skip_pull_requests: gate.yml then runs on a tag alone."""
+    declaration = config[BLOCK]
+    return declaration is not None and declaration[SKIP_PULL_REQUESTS]
+
+
 def push_trigger_lines(config):
     """The `push` trigger under `on:`: main alone without the block, so today's bytes; with it, the declared
     kinds' tag filters too, and under skip_default_branch_push no push of main."""
     declaration = config[BLOCK]
     if declaration is None:
         return ("push:", "  branches: [main]")
+    run = ", its only run" if tags_only(config) else " once more"
     lines = ["# release_tags (.skeleton/project.json, docs/release-tags.md): a tag of an accepted kind, pushed by",
-             "# hand on a commit of main, runs every job of this workflow once more; `tag verdict` is its verdict.",
+             "# hand on a commit of main, runs every job of this workflow%s; `tag verdict` is its verdict." % run,
              "push:"]
     lines.append("  # release_tags.skip_default_branch_push: no run on a push of main."
                  if declaration["skip_default_branch_push"] else "  branches: [main]")

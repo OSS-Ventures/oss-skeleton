@@ -8,13 +8,14 @@ derivation of a refusal's shape and of a quoted scalar, never a second copy here
 import re
 
 _fail = _require_list = _require_object = _refuse_unknown = _yaml_quote = _role_if = None
-_role_profiles = _retired_profiles = None
+_role_profiles = _retired_profiles = _host = None
 
 
 def bind(host):
     """Take the renderer's shared helpers; called once, before anything here is used."""
     global _fail, _require_list, _require_object, _refuse_unknown, _yaml_quote, _role_if
-    global _role_profiles, _retired_profiles
+    global _role_profiles, _retired_profiles, _host
+    _host = host
     _fail = host["_fail"]
     _require_list = host["_require_list"]
     _require_object = host["_require_object"]
@@ -447,10 +448,27 @@ def gate_concurrency_lines(config):
     return ("concurrency:", "  group: " + group, "  cancel-in-progress: " + CONCURRENCY_CANCEL)
 
 
-def pull_request_types_lines(config):
+def tags_only(config):
+    """Whether release_tags.skip_pull_requests is on (render_tags.py owns the key). Read through the host at call
+    time: render_tags.py loads after this module."""
+    return _host["TAGS"].tags_only(config)
+
+
+# release_tags.skip_pull_requests: the whole `pull_request` key is replaced by this note, which also says what
+# a merge waits for instead.
+TAGS_ONLY_NOTE = (
+    "# release_tags.skip_pull_requests (.skeleton/project.json, docs/release-tags.md): no run on a pull",
+    "# request; a merge waits for the commit status skeleton/local-gate (land, or gate-on-demand.yml).")
+
+
+def pull_request_trigger_lines(config):
+    """The `pull_request` trigger under `on:`, key included: the bare key, with skip_draft_gate its `types`, and
+    under release_tags.skip_pull_requests no key at all, only TAGS_ONLY_NOTE."""
+    if tags_only(config):
+        return TAGS_ONLY_NOTE
     if not config["gate"][SKIP_DRAFT]:
-        return ()
-    return ("types: [%s]" % ", ".join(PULL_REQUEST_TYPES),)
+        return ("pull_request:",)
+    return ("pull_request:", "  types: [%s]" % ", ".join(PULL_REQUEST_TYPES))
 
 
 def gate_step_if(config):
@@ -739,9 +757,9 @@ FLAKE_RUN = ("    - if: steps.targets.outputs.filled == 'true'",
 
 
 def flake_check_job_lines(config, toolchain):
-    """The flake check job and the blank line after it, or nothing under skip_flake_check_job. `toolchain` is the
+    """The flake check job and the blank line after it, or nothing under skip_flake_check_job or the tags-only mode. `toolchain` is the
     toolchain-flake slot's lines (the gate's own toolchain, never the packages token), placed after readiness."""
-    if config["gate"][SKIP_FLAKE_CHECK_JOB]:
+    if config["gate"][SKIP_FLAKE_CHECK_JOB] or tags_only(config):
         return ()
     flake_if = FLAKE_DRAFT_IF if config["gate"][SKIP_DRAFT] else FLAKE_IF
     head = FLAKE_COMMENT + ("flake-check:", "  name: flake check", "  if: " + flake_if, "  " + runs_on_lines(config)[0])
