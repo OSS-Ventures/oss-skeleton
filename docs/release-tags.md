@@ -356,6 +356,8 @@ The on-demand workflow stays, inert.
 
 ### Known limits
 - A gate that needs a secret or private packages cannot use the on-demand run. Its candidate jobs hold no secret, packages token or OIDC, so the run fails and posts nothing. Such a project keeps the local gate or the administrator bypass; the follow-up is `OSS-Ventures/oss-skeleton#367`.
+- A gate that needs a submodule's files fails in the on-demand run as it does in `gate.yml`, and posts nothing: neither workflow's checkouts initialise a submodule. A tree that merely holds a gitlink the gate does not read is gated on demand, although `gate-attest` refuses it for the local gate.
+- A pull request that changes `gate-on-demand.yml` (its toolchain, runner, shards or pins) is refused by the on-demand run and needs the local gate: the dispatched file is the default branch's, so the head would otherwise be posted for a configuration it never ran under. `gate-on-demand resolve` compares the file's git blob at the default branch's commit and at the head.
 - The project's own caches: prerequisite 7 is a default, documented and not observed.
 - GitHub behaviours read from its documentation, not observed:
   - who may dispatch, and which file a dispatch runs;
