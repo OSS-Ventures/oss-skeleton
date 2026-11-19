@@ -349,6 +349,41 @@ d=$(fixture queue-own); fill "$d" 'c["merge"] = {"mode": "queue", "required_chec
 out=$(run "$d"); rc=$?
 check "a queue on the project's own job names, no make all, passes (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
 
+# --- merge.mode queue beside release_tags.skip_pull_requests -------------
+# A scratch repository with merge $2 and .skeleton/project.json holding $3 verbatim (none when empty).
+tagsonly() {
+    local d; d=$(fixture "$1"); fill "$d" "c[\"merge\"] = $2"
+    if [ -n "$3" ]; then mkdir -p "$d/.skeleton"; printf '%s\n' "$3" > "$d/.skeleton/project.json"; fi
+    echo "$d"
+}
+QUEUE='{"mode": "queue"}'
+TAGSON='{"version": 3, "release_tags": {"skip_default_branch_push": true, "skip_pull_requests": true}}'
+d=$(tagsonly tagsonly-queue "$QUEUE" "$TAGSON"); out=$(run "$d"); rc=$?
+check "a queue beside release_tags.skip_pull_requests true is refused" \
+    '[ $rc = 1 ] && grep -q "merge.mode is queue, but .skeleton/project.json sets release_tags.skip_pull_requests" <<<"$out"'
+check "…says why and both ways out" \
+    'grep -q "no skeleton/local-gate status covers" <<<"$out" && grep -q "Set merge.mode off in .maestro.yml" <<<"$out" && grep -q "docs/release-tags.md § Tags only, with a merge lock" <<<"$out"'
+d=$(tagsonly tagsonly-false "$QUEUE" '{"version": 3, "release_tags": {"skip_pull_requests": false}}'); out=$(run "$d"); rc=$?
+check "a queue with skip_pull_requests false passes (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
+for raw in '"true"' '1' 'null'; do
+    d=$(tagsonly tagsonly-raw "$QUEUE" "{\"version\": 3, \"release_tags\": {\"skip_pull_requests\": $raw}}"); out=$(run "$d"); rc=$?
+    check "a queue with skip_pull_requests $raw (not raw JSON true) passes (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
+done
+d=$(tagsonly tagsonly-nofile "$QUEUE" ''); out=$(run "$d"); rc=$?
+check "a queue with no project.json passes (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
+d=$(tagsonly tagsonly-off '{"mode": "off"}' "$TAGSON"); out=$(run "$d"); rc=$?
+check "merge.mode off with skip_pull_requests true passes (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
+d=$(tagsonly tagsonly-badjson "$QUEUE" '{not json'); out=$(run "$d"); rc=$?
+check "a queue with a malformed project.json reads as unset and passes (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
+d=$(tagsonly tagsonly-bytes "$QUEUE" ''); mkdir -p "$d/.skeleton"; printf '\xe9' > "$d/.skeleton/project.json"
+out=$(run "$d"); rc=$?
+check "a queue with an unreadable project.json is a problem naming it, other checks kept" \
+    '[ $rc = 1 ] && grep -q "project.json" <<<"$out" && grep -q "cannot tell whether release_tags.skip_pull_requests is set" <<<"$out" && ! grep -q "nothing was checked" <<<"$out"'
+d=$(tagsonly tagsonly-bytes-more '{"mode": "queue", "required_checks": ["make all"]}' ''); mkdir -p "$d/.skeleton"; printf '\xe9' > "$d/.skeleton/project.json"
+out=$(run "$d"); rc=$?
+check "…and the other merge problem is still reported beside it" \
+    '[ $rc = 1 ] && grep -q "project.json" <<<"$out" && grep -q "cannot tell whether release_tags.skip_pull_requests is set" <<<"$out" && grep -q "but not .make harness." <<<"$out"'
+
 # --- version and the all-at-once report ----------------------------------
 d=$(fixture version); fill "$d" 'c["version"] = True'
 out=$(run "$d"); rc=$?

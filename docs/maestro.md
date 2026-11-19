@@ -145,8 +145,8 @@ behaviour, not a setting to copy:
   default, `now`, a clean run is marked ready at once and the queue lands it
   with no `maestro:merge`, so a project in queue mode sets `on_consent` for
   the rule of `AGENTS.md` § Autonomous agent to hold. A direct mode
-  is being built in Maestro and reaches this skeleton at a later contract sync
-  of `.skeleton/maestro`. In it, `maestro:go` and `maestro:merge` given
+  is built on Maestro's side, as its session reported and not verified here,
+  and reaches this skeleton at a later contract sync of `.skeleton/maestro`. In it, `maestro:go` and `maestro:merge` given
   together merge the pull request through GitHub's merge API once its gate is
   green and `skeleton/local-gate` is on the final head. Until then, a project
   with no queue merges Maestro's pull request by hand. `merge.human_paths`
@@ -349,12 +349,31 @@ ships no value.
   head whose change touches one (`.github/`, `.skeleton/`, `.claude/`, a make
   file, …), so a pull request editing the gate itself always runs it.
 
+**Beside the tags-only mode** (`release_tags.skip_pull_requests`, `docs/release-tags.md`
+§ Tags only, with a merge lock), `gate.yml` runs on no pull request, so the
+renderer refuses `gate.skip_when_checked_by` beside the key, and
+`maestro-config-check` refuses `merge.mode: queue`: the queue lands only on
+check runs, by a merge commit no `skeleton/local-gate` status covers. What
+Maestro's session reported, not verified here: its publisher posts that status
+after its own gate, on a head it still finds to be the pull request's, and a
+direct merge mode exists on its side (with `maestro:go` and `maestro:merge`
+both given); neither is in this skeleton's contract yet, and both reach it at a
+later contract sync. Until Maestro posts the status, a Maestro pull request
+nobody pushed to merges by the administrator bypass; one a human pushed to
+goes to the on-demand run (`docs/release-tags.md`, § Tags only, with a merge
+lock).
+
 ### 2. The GitHub App
 
 Add the repository to the `oss-agent-lane` installation: organisation
 settings → Installations → `oss-agent-lane` → Configure → select the
 repository. **Maestro receives no webhook and mints no token for a repository
 until it is selected there.**
+
+In the tags-only mode (`docs/release-tags.md` § Tags only, with a merge lock)
+the installation also needs "Commit statuses: write", granted by hand and
+accepted per installation; until then a post gets a 403 (documented, not
+observed).
 
 ### 3. Cloud Build
 

@@ -6,6 +6,7 @@ The opt-in module `release-tags`, rev 1, off by default. The rules live in `.ske
 
 - A pull request runs what the project's gate switches say; this module changes nothing there. With `skip_draft_gate`, `make all` runs when a draft is marked ready. What is light on a pull request is the project's `PARALLEL` (`docs/sync.md` § Cheaper pull request runs). Heavy suites that need services live in the project's own workflow, on tags only.
 - With `skip_default_branch_push`, a push of `main` runs nothing in `gate.yml`.
+- With `skip_pull_requests` as well, a pull request runs nothing in `gate.yml` either, and a merge waits for a commit status instead (§ Tags only, with a merge lock).
 - A tag of an accepted kind is pushed by hand on a commit of `main`, on the human's explicit instruction for that tag, and is never moved or deleted.
 - That tag's own run of `gate.yml` reruns every job, and the project's workflow runs its tag jobs on the same tag. Nothing from a pull request's run, from `main`'s run or from another tag's run counts.
 - When both are green, `ci-tag green` answers yes and that environment's deploy starts. A red tag is fixed forward on `main` with a new tag.
@@ -26,7 +27,7 @@ The opt-in module `release-tags`, rev 1, off by default. The rules live in `.ske
 
 ## The `release_tags` block
 
-The block is declared in `.skeleton/project.json`, with five keys and their bounds as in the `docs/sync.md` § `project.json`, field by field rows: `workflow`, `kinds`, `required_jobs`, `skip_default_branch_push` and `skip_pull_requests`. `skip_pull_requests` needs `skip_default_branch_push: true` and is refused beside `gate.skip_when_attested`, `skip_when_checked_by`, `route_harness`, `skip_paths`, `skip_flake_check_job`, `cancel_superseded_pr_runs`, `skip_draft_gate` and `cache`, each named with its reason; it renders nothing yet, so `gate.yml` renders as with `false` and still holds the flake check and the pull request runs. A project leaves it `false` until this document carries the adoption steps, which land with the tags-only trigger: set earlier, the sync that later brings the tags-only trigger would drop the pull request runs while the repository still requires `make all`, `make harness` and `action pins`, and every pull request would stay pending. The block is refused beside `gate.skip_make_all_job` and beside `gate.skip_tested_tree`, because the module has no nightly run. It is validated whatever the module's answer.
+The block is declared in `.skeleton/project.json`, with five keys and their bounds as in the `docs/sync.md` § `project.json`, field by field rows: `workflow`, `kinds`, `required_jobs`, `skip_default_branch_push` and `skip_pull_requests`. `skip_pull_requests` needs `skip_default_branch_push: true` and is refused beside `gate.skip_when_attested`, `skip_when_checked_by`, `route_harness`, `skip_paths`, `skip_flake_check_job`, `cancel_superseded_pr_runs`, `skip_draft_gate` and `cache`, each named with its reason; with `true`, `gate.yml` runs on a release tag alone and renders no flake check (§ Tags only, with a merge lock). **Set it only by the steps of that section**: set earlier, the sync that brings the mode drops the pull request runs while the repository still requires `make all`, `make harness` and `action pins`, and every pull request stays pending. The block is refused beside `gate.skip_make_all_job` and beside `gate.skip_tested_tree`, because the module has no nightly run. It is validated whatever the module's answer.
 
 `python3 -I .skeleton/render_tags.py --declaration .skeleton/project.json` prints the declaration as one JSON line. It exits 0 for a valid block, 1 when the block is absent and 2 when it is invalid or unreadable.
 
@@ -95,7 +96,7 @@ The jobs of `gate.yml` and their names as it reports them on a tag:
 
 - `make harness` runs the whole harness: a tag routes `full`, whatever `before` is.
 - `make all` runs, or the legs `gate-shard (<shard>)` and their aggregator `make all` run. On a tag an unfilled gate fails them instead of skipping.
-- `flake check` is rendered unless `gate.skip_flake_check_job`, and is skipped on a tag.
+- `flake check` is rendered unless `gate.skip_flake_check_job` or `skip_pull_requests` (the mode renders none), and is skipped on a tag.
 - `action pins` runs.
 - `tag verdict` runs last, whatever the other three concluded, and runs `ci-tag verdict`.
 - `gate decision` is rendered only with `gate.skip_when_checked_by` or `gate.skip_when_attested`, and is skipped on a tag.
@@ -105,12 +106,13 @@ For the `release-tags` fixture config the render holds exactly `make harness`, `
 
 - No switch skips a job on a tag (`skip_draft_gate`, `skip_paths`, `skip_when_checked_by` and `skip_when_attested` act on pull requests only).
 - Tag runs are never cancelled. Without `cancel_superseded_pr_runs` there is no concurrency; with it, a push's group is `run-<run id>`.
-- The project's own workflow puts its tag-only jobs under `push: tags:` with the same filters, copied from the rendered `gate.yml`, and triggers on those filters only (or a branch ruleset forbids tag-shaped branch names). Optionally its first step is `bash .github/scripts/ci-tag verify`, with `fetch-depth: 0`. Its pull-request-only jobs, such as a flake guard, stay as they are and stay its required checks.
-- Required checks do not change. `tag verdict` is never a required check: it is skipped on a pull request, which a required check reads as passing.
+- The project's own workflow puts its tag-only jobs under `push: tags:` with the same filters, copied from the rendered `gate.yml`, and triggers on those filters only (or a branch ruleset forbids tag-shaped branch names). Optionally its first step is `bash .github/scripts/ci-tag verify`, with `fetch-depth: 0`. Its pull-request-only jobs, such as a flake guard, stay as they are and stay its required checks, except in the tags-only mode, where the project strips them and takes them off the required list (§ Tags only, with a merge lock).
+- Required checks do not change, except in the tags-only mode, which takes the checks of `gate.yml` off the required list (§ Tags only, with a merge lock). `tag verdict` is never a required check: it is skipped on a pull request, which a required check reads as passing.
 - The project updates `AGENTS.md` § Project's "What CI gates" field. A template line: pull requests as the gate switches say plus the project's pull-request jobs; a push of `main`, nothing; a tag of an accepted kind, every `gate.yml` job ending in `tag verdict` plus the project's tag jobs; a deploy waits for `ci-tag green`.
 
 ## The cache on a tag, and warming it
 
+- In the tags-only mode the project's own tag and deploy workflows restore no cache (§ Tags only, with a merge lock, prerequisite 7) and `gate.cache` is refused, so the warming below does not apply there.
 - A tag's run restores like any run, from its own scope (empty) and the default branch's.
 - It never saves. The save's `if` is the job's condition `&& github.event_name == 'push' && github.ref_type == 'branch'`, so an entry saved on a tag would sit in that tag's scope, which no pull request and no other tag reads.
 - With `skip_default_branch_push`, `gate.yml` saves nothing at all. The module adds no scheduled save: a project that sets `gate.cache` and drops the push of `main` warms the cache itself, in its own workflow on the default branch. This extends `docs/sync.md` § Restoring a toolchain cache in the gate.
@@ -281,6 +283,91 @@ Steps, in order:
 
 Lesson: a project whose release or deploy tooling hands control to the target commit's own scripts verifies the green tag with the current helper (`ci-tag green`) before handing over, because a commit older than the adoption carries the old rule.
 
+## Tags only, with a merge lock
+
+An option of this module: `"skip_pull_requests": true` in the `release_tags` block, valid only with `skip_default_branch_push: true`. **Set the key only by the install order below**: a key set before install step 2 makes the sync that brings the mode drop the pull request runs while the old required checks still wait.
+
+- `gate.yml` runs on a release tag only: nothing on a pull request, nothing on a push of `main` (`.skeleton/render-fixtures/expected/release-tags-tags-only/gate-proof.yml`). The tag's run, `tag verdict` and `ci-tag green` stay the release verdict.
+- GitHub refuses a merge until the commit status `skeleton/local-gate` is on the pull request's head. The lock guards against forgetting, not against cheating: anyone with write access can post it.
+- Every pull request needs the status, docs-only included: a required status has no exemption.
+- The key is refused beside the `gate` switches that shape pull request runs only, and beside `gate.cache`; `TAGS_ONLY_REFUSED` in `.skeleton/render_tags.py` lists them with their reasons.
+
+### Prerequisites, each checked
+1. The module is on, the block declares `skip_default_branch_push: true`, both tag rulesets exist (§ The tag rulesets, before any deploy), and a tag of each declared kind passed `ci-tag green`.
+2. Every `required_jobs` entry reports on a tag, read off the last tag's run (§ Job names in `required_jobs`). Check again after install step 2.
+3. `make gate-ready` passes, and `PARALLEL` names `harness-linux` (`harness` counts on a Linux machine only).
+4. No step sets `packages_token`, and the gate needs no secret; otherwise the team accepts that the on-demand run refuses (§ Known limits below).
+5. No merge queue: GitHub's is off on the default branch, and `.maestro.yml` `merge.mode` is not `queue` (`maestro-config-check` refuses it). The tag's full run is what tests the merged combination.
+6. Local gates at once: three per clone by default, one per worktree. Set `git config --global skeleton.localGateSlots <n>` (1 to 16, read from the global scope only) only to change that number; a value that cannot be read or is out of range is refused as `config` (header of `.github/scripts/local-gate`). The limit is per clone, so two projects open on one machine each run their own. Whatever the number, the project's gate targets must not contend across worktrees for a real resource: a fixed port, a shared database or schema, a Docker container, volume or network name, or a fixed path outside the worktree (the lot env file's offsets, `docs/lots.md` § The lot env file).
+7. The project's own tag and deploy workflows restore no Actions cache (a default the human may overturn). The on-demand run executes a pull request's code in the default branch's cache scope; if that code can write the cache with no cache step (documented, not observed), a workflow that restores it on a tag or at a deploy would read what it wrote. `gate.cache` is refused for the same reason and covers `gate.yml` alone (see also § The cache on a tag, and warming it).
+
+### Install order
+1. Sync the skeleton release that carries the mode through an ordinary pull request. `gate-on-demand.yml` lands inert.
+2. On a branch:
+   - set the key, remove every refused `gate` key, run `make skeleton-render`, and commit `.skeleton/project.json` and `.github/workflows/gate.yml` together;
+   - remove the pull request and push-of-`main` triggers from the project's own workflows;
+   - fill `AGENTS.md` § Project "What CI gates": a pull request runs nothing in Actions (the local gate, or the on-demand run); a push of `main` runs nothing; a tag of an accepted kind runs every `gate.yml` job, ending in `tag verdict`, plus the project's tag jobs; a deploy waits for `ci-tag green`.
+3. Open it as a draft and run `land` (`.claude/skills/land/SKILL.md` § Ready for review). It runs the local gate and posts `skeleton/local-gate`.
+4. A human administrator, in every ruleset and branch protection of the default branch:
+   - removes `make all`, `make harness`, `action pins`, the `gate-shard (…)` legs and the project's pull request jobs from the required checks, because a required check that no run reports stays pending forever;
+   - keeps "Require branches to be up to date" off;
+   - keeps the bypass list to the Repository admin role, never Maestro's App or any bot: an App in the list merges with no status (documented, not observed);
+   - does not require the status yet;
+   - from here on, merge only pull requests that carry the status: the old checks no longer guard anything.
+5. Merge it.
+6. On the next pull request, someone with write access runs `gh workflow run gate-on-demand.yml --ref <default branch> -f pull_request=<n>`. The run goes green, and the status shows from `github-actions[bot]`.
+7. Require `skeleton/local-gate`, with the source "any source".
+8. Check:
+   - the next pull request has no `gate.yml` run (`gh run list --workflow gate.yml --commit <head> --json databaseId --jq length` prints 0), and it stays blocked until the status arrives;
+   - the next tag runs every job, and `ci-tag green` answers.
+
+### Who posts the status, and the administrator bypass
+- **`land`, the local gate:** for work on a machine that runs `make all` (Docker, or Linux), by an author with write access. `local-gate` prints a code; `land` posts only after a `recorded` result for that head, once the project's own pull request workflows have shown their runs and the head is still the pull request's. The codes and the steps are `land`'s (`.claude/skills/land/SKILL.md` § Ready for review), and `docs/sync.md` § Running the gate locally before ready.
+- **The on-demand run, `gate-on-demand.yml`:** for a pull request of a robot other than Maestro, a head changed on GitHub's site ("Update branch", an accepted suggestion), a machine with no Docker, an author without write access, `land`'s codes `unrecorded`, `no-docker` or `git` (a tree `gate-attest` refuses), or a Maestro pull request a human pushed to. Someone with write access starts it for one pull request. It runs `make harness` and `make all` on that head with no secret and no write token, posts only when both are green, on the exact SHA it resolved, and never posts a failure. What it checks and when it withholds: the header of `.github/scripts/gate-on-demand`.
+- **Maestro, once it posts the status** (as Maestro's session reported, not verified here)**:** its publisher posts after its gate, when the head it checked is still the pull request's. Drafts with a green gate and docs-only runs carry the status. Its App needs "Commit statuses: write" (`docs/maestro.md` § 2. The GitHub App). With `maestro:go` and `maestro:merge` both given, a direct merge mode exists on Maestro's side and reaches this skeleton's contract at a later sync (as reported, not verified here); until then a human merges.
+- **The administrator bypass:**
+  - Maestro pull requests nobody pushed to, until Maestro posts the status;
+  - after that, as Maestro's session reported: a Maestro gate excused because `main`'s own tip is red, and a stacked pull request;
+  - a pull request of a `packages_token` or secrets project that cannot run locally.
+  - Outside Maestro's own pull requests while Maestro posts no status, it is never the routine path.
+
+### What still runs outside `gate.yml`
+- `close-done-issues.yml`, when a pull request or an issue is closed: it closes issues, on `ubuntu-slim`, and runs no test.
+- `gate-on-demand.yml`, by hand only.
+- The previews module's workflows, governed by that module (`docs/previews.md`).
+- The project's own workflows, until it strips them (install step 2).
+
+The mode is not a kill switch for Actions.
+
+### Turning it off
+1. On a branch, in one pull request: remove the key, run `make skeleton-render`, restore the project's own pull-request and push-of-`main` triggers that install step 2 removed, and refill `AGENTS.md` § Project "What CI gates" for pull requests that run `gate.yml` again. Open it: its merge ref runs `gate.yml` again.
+2. That pull request still needs the status, and `land` will not post it: the head's `project.json` no longer holds the key, so `local-gate` is out of the mode. Either someone with write access starts the on-demand run for it (`gh workflow run gate-on-demand.yml --ref <default branch> -f pull_request=<n>`; it reads the default branch's file, which still declares the mode), or a human administrator drops the required `skeleton/local-gate` before the merge.
+3. Merge it, on the human's instruction.
+4. A human administrator restores the required checks (`make all`, `make harness`, `action pins`, the `gate-shard (…)` legs and the project's pull request jobs), only once they have reported on a pull request: read the names off that pull request's runs, because a required check that no run reports stays pending forever.
+5. Drop the required `skeleton/local-gate` if step 2 did not.
+6. Re-enable a merge queue if wanted.
+
+The on-demand workflow stays, inert.
+
+### What the lock does not prove
+- The merge result: the status proves that the head's tree passed, not what `main` becomes with what it gained since. The tag's full run is the net, and a red tag is fixed forward.
+- The action pins' remote resolution, which now happens at the tag's `action pins`.
+- Honesty: anyone with write access can post the status.
+
+### Known limits
+- A gate that needs a secret or private packages cannot use the on-demand run. Its candidate jobs hold no secret, packages token or OIDC, so the run fails and posts nothing. Such a project keeps the local gate or the administrator bypass; the follow-up is `OSS-Ventures/oss-skeleton#367`.
+- The project's own caches: prerequisite 7 is a default, documented and not observed.
+- GitHub behaviours read from its documentation, not observed:
+  - who may dispatch, and which file a dispatch runs;
+  - the base token posting a status on a fork's or a robot's head;
+  - "any source" accepting both a user and `github-actions[bot]`;
+  - the admin role's bypass;
+  - an App in a bypass list merging with no status;
+  - the adoption pull request's merge ref;
+  - a merge queue waiting on its own commit.
+- Maestro's status and its direct merge mode are built in Maestro's own repository, and reach this skeleton at a later contract sync.
+- `gate.yml`'s fixed header still describes pull request runs, and nothing checks that the GitHub lock is set.
+
 ## Moving from a hand-built form
 
 - The declaration moves from a separate file (such as `.github/ci-tag.json`) to `release_tags`, which adds `skip_default_branch_push`. Delete the old file once the deploy calls the new script.
@@ -316,8 +403,9 @@ Lesson: a project whose release or deploy tooling hands control to the target co
   - that `gh api --paginate` exits non-zero on a failed later page;
   - that a tag creation's `before` is forty zeros (the router's `full` routing of the first tag depends on it only when the tag's commit predates the new router);
   - a `branches:` filter on the `workflow_run` trigger in place.
+- The tags-only mode and its on-demand run are not observed on any run; § Tags only, with a merge lock, Known limits, lists what is read from GitHub's documentation.
 - One downstream project has run a real tag; this repository has not. The first tag of each other declaring project is still the canary.
 
 ## Turning the module off
 
-Remove the block, then re-render, then answer off. Otherwise `gate.yml` keeps a `tag verdict` that calls a script the sync withheld, and every tag is red. That fails closed and is never a false green; the renderer does not refuse it. A deploy calling `ci-tag` stops deploying.
+If `skip_pull_requests` is set, remove it first, following § Tags only, with a merge lock (Turning it off), so that pull requests run `gate.yml` again. Then remove the block, then re-render, then answer off. Otherwise `gate.yml` keeps a `tag verdict` that calls a script the sync withheld, and every tag is red. That fails closed and is never a false green; the renderer does not refuse it. A deploy calling `ci-tag` stops deploying.

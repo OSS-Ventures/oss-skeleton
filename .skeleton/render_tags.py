@@ -1,4 +1,4 @@
-"""The optional `release_tags` block of .skeleton/project.json: validated here, rendered by a later unit.
+"""The optional `release_tags` block of .skeleton/project.json: validated and rendered here.
 
     "release_tags": {"workflow": ".github/workflows/<file>.yml", "kinds": ["staging", "preprod", "production"],
                      "required_jobs": ["<job name>", ...], "skip_default_branch_push": <bool>,
@@ -11,9 +11,8 @@ rest of the schema through `bind`. `workflow`, `kinds` and `required_jobs` are r
 job list must hold VERDICT_JOB. The block is refused beside `gate.skip_make_all_job` (a tag's run must run
 make all) and beside `gate.skip_tested_tree` (that switch's nightly and skipped pushes have no place here).
 `skip_pull_requests` needs `skip_default_branch_push` (the mode runs gate.yml on a tag alone) and is refused beside
-the eight gate keys of TAGS_ONLY_REFUSED, each named with its reason; it renders nothing yet, so while only this
-validation is on main gate.yml still renders the flake check and the pull request runs, and the reasons describe
-the mode once it is whole.
+the eight gate keys of TAGS_ONLY_REFUSED, each named with its reason; with it true, gate.yml renders no
+`pull_request` trigger and no flake check, and runs on a release tag alone.
 A staging tag's eight digits are checked for their shape only, not as a calendar date. Schema v3 only.
 
 The reader, one flag of three:
