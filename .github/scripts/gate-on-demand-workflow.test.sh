@@ -399,6 +399,62 @@ if COVER_STEP:
 UNSHARDED_RUN = "      - if: %s\n        run: make all\n" % READY
 mutant("a coverage step on the unsharded gate job", UNSHARDED_RUN, "      - env:\n          SHARD_TARGETS: lint\n        run: echo\n" + UNSHARDED_RUN, "carries the shard coverage step", BASE, BASE_CONFIG)
 
+print("the coverage step's run body, executed under bash -e against a stub gate-targets")
+# The stub writes the lines STUB_TARGETS names (as skeleton.mk's gate-targets does: printf '%s\n' $(PARALLEL), to the
+# file SKELETON_GATE_OUT names), or fails first when STUB_FAIL is set.
+STUB_MAKEFILE = (".PHONY: gate-targets\ngate-targets:\n\t@test -z \"$$STUB_FAIL\" || { echo gate-targets failed >&2; exit 1; }\n"
+                 "\t@printf '%s\\n' $$STUB_TARGETS > \"$$SKELETON_GATE_OUT\"\n")
+
+
+def cover_run_body(text):
+    """The `run` of the one step of the first gate-shard leg that carries SHARD_TARGETS in its env."""
+    leg = yaml.safe_load(text)["jobs"]["gate-shard"]["steps"]
+    return [st for st in leg if COVER_ENV in (st.get("env") or {})][0]["run"]
+
+
+def run_cover(body, shard_targets, stub_targets, fail=False):
+    """Execute `body` as GitHub does (bash -e) in a scratch directory: (exit code, combined output)."""
+    with tempfile.TemporaryDirectory() as work:
+        Path(work, "Makefile").write_text(STUB_MAKEFILE)
+        env = {"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "RUNNER_TEMP": work,
+               "SHARD_TARGETS": shard_targets, "STUB_TARGETS": stub_targets, "STUB_FAIL": "1" if fail else ""}
+        done = subprocess.run(["bash", "-e", "-c", body], cwd=work, env=env, capture_output=True, text=True)
+        return done.returncode, done.stdout + done.stderr
+
+
+def cover_failures(body):
+    """Each case of the coverage rule the `body` gets wrong, as a label."""
+    wrong = []
+    cases = (("a target added in the candidate", "lint test", "lint test build", False, True),
+             ("a target removed in the candidate", "lint test build", "lint test", False, True),
+             ("an empty candidate", "lint test", "", False, True),
+             ("gate-targets failing", "lint test", "lint test", True, True),
+             ("the same set in another order", "lint test build", "build lint test", False, False),
+             ("the exact union", "lint test build", "lint test build", False, False),
+             ("a duplicate on the candidate's side", "lint test", "lint test lint", False, False),
+             ("a duplicate on the union's side", "lint test lint", "lint test", False, False))
+    for label, union, candidate, fail, refused in cases:
+        code, out = run_cover(body, union, candidate, fail)
+        ok = (code != 0) if refused else (code == 0)
+        if refused and not fail:
+            ok = ok and "::error::" in out and "local gate" in out
+        if fail:
+            ok = ok and "::error::" not in out  # it stopped before the comparison
+        if not ok:
+            wrong.append("%s (exit %s)" % (label, code))
+    return wrong
+
+
+cover_body = cover_run_body(SHARDED)
+wrong = cover_failures(cover_body)
+check(not wrong, "the rendered coverage step refuses a target added or removed or a failing gate-targets and allows another order, the exact union and duplicates%s" % ((": " + "; ".join(wrong)) if wrong else ""))
+ALWAYS_EQUAL = cover_body.replace('"$(sort -u "$RUNNER_TEMP/targets")"', '"$(tr " " "\\n" <<<"$SHARD_TARGETS" | sort -u)"')
+check(ALWAYS_EQUAL != cover_body, "the always-equal mutant's anchor is in the run body")
+mutant_wrong = cover_failures(ALWAYS_EQUAL)
+check(len(mutant_wrong) > 0, "a coverage step comparing SHARD_TARGETS with itself fails the executed cases (%s)" % "; ".join(mutant_wrong))
+NO_EXIT = cover_body.replace("  exit 1\n", "  true\n")
+check(NO_EXIT != cover_body and len(cover_failures(NO_EXIT)) > 0, "a coverage step that no longer exits non-zero on a difference fails the executed cases")
+
 print("the pins this file copies")
 check(PINNED_CHECKOUT in TEMPLATE_TEXT, "the template pins the checkout of gate.yml's template")
 gate_ruff, demand_ruff = RUFF_PIN.findall(GATE_TEXT), RUFF_PIN.findall(TEMPLATE_TEXT)
