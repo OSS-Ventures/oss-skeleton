@@ -771,21 +771,39 @@ runs it once, just before a pull request is marked ready
   nothing, and the first full feedback on a pull request is CI's run when it is
   marked ready. That is intended. A project turns `skip_when_attested` on, with
   the `skip_draft_gate` it needs, to gain from a local run.
-- **`local-gate run`** takes one lock per clone: a `flock` on
-  `<git common dir>/skeleton-local-gate.lock`, held on a file descriptor the
-  script keeps open and `make all` inherits. Every linked worktree of the clone
-  shares it; two separate clones have two. The kernel drops it when the last
-  process holding that descriptor exits, so a killed run frees it with no
-  reclaim step; nothing is written to the file or deleted. A process `make all`
-  started that outlives it keeps the lock until it exits. Held, it says skip.
-  Under the lock it checks again, then runs plain `make all`, no variable and no
+- **`local-gate run`** takes one of its clone's slots, then its worktree's lock,
+  and never waits for either. A clone has N slots, 3 by default; a machine sets
+  N once with `git config --global skeleton.localGateSlots <n>`, a whole number
+  from 1 to 16, read from the global scope only (a value in a clone's, a
+  worktree's or the system config is ignored). Any other value, the empty one
+  included, or a global config git cannot read, says `cannot tell` and exits 2
+  before any lock and before `make all`. Slot 1 is a `flock` on
+  `<git common dir>/skeleton-local-gate.lock` and slot k on
+  `skeleton-local-gate.<k>.lock`, held on a file descriptor the script keeps
+  open and `make all` inherits; the first free slot wins, and with none free it
+  says skip. The worktree lock is a `flock` on
+  `<git dir>/skeleton-local-gate.worktree.lock`, also inherited, so two runs
+  never gate one worktree. Every linked worktree of a clone shares its slots;
+  two separate clones have their own, so the total across clones and projects on
+  one machine is not bounded. The kernel drops each lock when the last process
+  holding its descriptor exits, so a killed run frees both with no reclaim step;
+  nothing is written to the lock files or deleted. A process `make all` started
+  that outlives it keeps both locks until it exits. Two worktrees at one tree can
+  both run: that wastes a run but is safe, records are keyed by tree.
+  **The condition, now every machine's by default**: a project's gate targets
+  must not contend across worktrees for a real resource (a fixed port, a shared
+  database or schema, a Docker container, volume or network name, or a fixed
+  path outside the worktree). The skeleton's own targets meet it, and nothing
+  checks it: a machine where it fails sets `skeleton.localGateSlots` to 1. The
+  decision is docs/decisions/2026-11-19-local-gate-slots.md.
+  Under its locks it checks again, then runs plain `make all`, no variable and no
   flag, which records the tree through `ATTEST_WHOLE_GATE` and `gate-attest`, and
   reports whether that record exists: 0 recorded (post it), 1 skip, 2 cannot
   tell, 3 `make all` failed, 4 it passed and recorded nothing (the tree or `HEAD`
   moved during the run, or a variable or `-i` reached `make` through
   `MAKEFLAGS`).
-- **What it guarantees**: never again on a tree it already recorded, and never
-  two at once in one clone. A failed run is run again once fixed, exit 4 leaves
+- **What it guarantees**: never again on a tree it already recorded, never two
+  on one worktree, and at most N at once in one clone. A failed run is run again once fixed, exit 4 leaves
   the tree runnable, a changed tree is a new tree, and a default branch that
   moves after the run is left to CI, whose verdict refuses a stale base
   (condition 4b above), and is never chased with a second run. It does not check

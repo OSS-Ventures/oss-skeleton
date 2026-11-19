@@ -15,6 +15,15 @@ passed=0; failed=0; skipped=0
 BOUND_SECONDS=90
 # Every git call in this suite: no signing, no hooks, whatever the host configures.
 git() { command git -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
+# A real ~/.gitconfig never reaches a case: every git call reads this file instead
+# (GIT_CONFIG_GLOBAL needs git 2.32 or later), empty unless a case writes it.
+export GIT_CONFIG_GLOBAL=$TMP/gitconfig
+: > "$GIT_CONFIG_GLOBAL"
+GIT_VERSION=$(command git version | sed 's/[^0-9]*\([0-9]*\)\.\([0-9]*\).*/\1 \2/')
+set -- $GIT_VERSION
+if [ "$1" -lt 2 ] || { [ "$1" = 2 ] && [ "$2" -lt 32 ]; }; then
+    echo "local-gate.test.sh needs git 2.32 or later (GIT_CONFIG_GLOBAL), found $(command git version)"; exit 1
+fi
 check() {
     if eval "$2"; then echo "  ok   $1"; passed=$((passed + 1)); else echo "  FAIL $1"; failed=$((failed + 1)); fi
 }
@@ -63,18 +72,28 @@ with open(sys.argv[1], "a") as f:
 # Cases pass LGSET="NAME=value" for one extra variable, LGBASH for another bash.
 lgenv() {
     env -u MAKEFLAGS -u MFLAGS -u GNUMAKEFLAGS -u MAKELEVEL -u MAKEOVERRIDES -u PARALLEL \
-        -u SKELETON_HARNESS_JOB -u GITHUB_ACTIONS ${LGSET:+"$LGSET"} PATH="$TMP/bin:$PATH" "$@"
+        -u SKELETON_HARNESS_JOB -u GITHUB_ACTIONS ${LGSET:+"$LGSET"} GIT_CONFIG_GLOBAL="$TMP/gitconfig" \
+        PATH="$TMP/bin:$PATH" "$@"
 }
 # lg <dir> <args…>: local-gate in <dir>; sets out (stdout and stderr) and rc.
 lg() {
     local dir=$1; shift
     out=$(cd "$dir" && python3 -c "$BOUND" "$BOUND_SECONDS" env -u MAKEFLAGS -u MFLAGS -u GNUMAKEFLAGS -u MAKELEVEL \
         -u MAKEOVERRIDES -u PARALLEL -u SKELETON_HARNESS_JOB -u GITHUB_ACTIONS ${LGSET:+"$LGSET"} \
-        PATH="$TMP/bin:$PATH" "${LGBASH:-bash}" "$SCRIPT" "$@" 2>&1)
+        GIT_CONFIG_GLOBAL="$TMP/gitconfig" PATH="$TMP/bin:$PATH" "${LGBASH:-bash}" "$SCRIPT" "$@" 2>&1)
     rc=$?
 }
 log_lines() { wc -l < "$LG_LOG" | tr -d ' '; }
 lock_free() { python3 -c "$LOCK_FREE" "$1/skeleton-local-gate.lock" 60; }
+# set_slots <value>: the machine's global key; no_slots clears it.
+set_slots() { git config --file "$TMP/gitconfig" skeleton.localGateSlots "$1"; }
+no_slots() { : > "$TMP/gitconfig"; }
+# wt <repo> <name>: a linked worktree at $TMP/<name> with a committed file of its own,
+# so no two worktrees share a tree (a recorded tree makes the next run say already passed).
+wt() {
+    git -C "$1" worktree add -q -b "$2" "$TMP/$2" >/dev/null 2>&1 || return 1
+    echo "$2" > "$TMP/$2/own.txt" && save "$TMP/$2" "own $2"
+}
 common_dir() { git -C "$1" rev-parse --path-format=absolute --git-common-dir; }
 head_of() { git -C "$1" rev-parse HEAD; }
 tree_of() { git -C "$1" rev-parse 'HEAD^{tree}'; }
@@ -111,14 +130,15 @@ makefile() {
         printf 'ph:\n\t$(call todo,fill me)\n'
     } > "$1/Makefile"
 }
-# The surviving child: holds fd 9 until released. GNU make 3.81 under -j waits for any
-# process still holding its jobserver pipe, so the child lets those descriptors go
-# (the lock is the only thing it must keep); make 4.4 has no such descriptors.
+# The surviving child: holds fds 8 (the worktree lock) and 9 (the slot) until released.
+# GNU make 3.81 under -j waits for any process still holding its jobserver pipe, so the
+# child lets those descriptors go (the locks are the only thing it must keep); make 4.4
+# has no such descriptors.
 cat > "$TMP/child.sh" <<'CHILD'
 jf=${MAKEFLAGS#*--jobserver-fds=}; jf=${jf%% *}
 case $jf in [0-9]*,[0-9]*) eval "exec ${jf%,*}>&- ${jf#*,}>&-" ;; esac
 read go < "$LG_GO"
-exec 9>&-
+exec 8>&- 9>&-
 echo done > "$LG_DONE"
 CHILD
 export LG_CHILD=$TMP/child.sh
@@ -316,6 +336,7 @@ LG_FIXTURE=pass lg "$OFF" run
 check "the switch turned off and committed: exit 1, make all never ran" '[ "$rc" = 1 ] && [ "$(log_lines)" = 0 ]'
 
 echo "run, lock"
+set_slots 1   # the N=1 lines are today's; the default of 3 is under "run, slots"
 fixture l || exit 1; L=$TMP/l; LCD=$(common_dir "$L")
 : > "$LG_LOG"
 open_fifos
@@ -333,6 +354,7 @@ check "a separate clone is not covered, by design: exit 0" '[ "$rc" = 0 ]'
 release; wait_alldone
 check "releasing A through the FIFO: A exits 0" '[ "$(cat "$TMP/a.rc")" = 0 ]'
 close_fifos
+no_slots
 
 # The wrapper killed alone: make still holds fd 9.
 fixture w || exit 1; W=$TMP/w; WCD=$(common_dir "$W")
@@ -341,7 +363,7 @@ LG_FIXTURE=block bg "$W" wa run
 wait_ready
 kill -9 "$(pid_of wa)"; wait_alldone
 LG_FIXTURE=pass lg "$W" run
-check "the wrapper SIGKILLed alone, make still blocked: run B is 1" '[ "$rc" = 1 ] && grep -q "skeleton-local-gate.lock" <<<"$out"'
+check "the wrapper SIGKILLed alone, make still blocked: run B is 1 at the worktree lock make inherited" '[ "$rc" = 1 ] && grep -q "skeleton-local-gate.worktree.lock" <<<"$out"'
 release
 check "make released: the blocking flock returns" 'lock_free "$WCD"'
 echo y >> "$W/tracked.txt"; save "$W" edit2
@@ -370,11 +392,93 @@ LG_FIXTURE=child lg "$K" run
 check "surviving child: run A exits 0" '[ "$rc" = 0 ]'
 echo z >> "$K/tracked.txt"; save "$K" edit3
 LG_FIXTURE=pass lg "$K" run
-check "the child holds the lock: run B is 1" '[ "$rc" = 1 ] && grep -q "skeleton-local-gate.lock" <<<"$out"'
+check "the child holds the locks: run B is 1 at the worktree lock" '[ "$rc" = 1 ] && grep -q "skeleton-local-gate.worktree.lock" <<<"$out"'
 release; wait_done
 LG_FIXTURE=pass lg "$K" run
 check "child released: run C exits 0" '[ "$rc" = 0 ]'
 close_fifos
+
+echo "run, slots"
+# release_n <n>: let n blocked runs go and wait for each to finish.
+release_n() { local i; for i in $(seq 1 "$1"); do release; done; for i in $(seq 1 "$1"); do wait_alldone; done; }
+
+no_slots
+fixture s1 || exit 1; S1=$TMP/s1; wt "$S1" s1w2 && wt "$S1" s1w3 && wt "$S1" s1w4 || exit 1
+: > "$LG_LOG"; open_fifos
+LG_FIXTURE=block bg "$S1" sa run; wait_ready
+LG_FIXTURE=block bg "$TMP/s1w2" sb run; wait_ready
+LG_FIXTURE=block bg "$TMP/s1w3" sc run; wait_ready
+check "unset: three runs in three worktrees all reached make all" '[ "$(log_lines)" = 3 ]'
+LG_FIXTURE=pass lg "$TMP/s1w4" run
+check "unset: the fourth run exits 1, all 3 slots busy" '[ "$rc" = 1 ] && grep -qF "skip: all 3 local-gate slots of this clone are busy" <<<"$out"'
+check "unset: the busy line names the lock glob and the key" 'grep -qF "$(common_dir "$S1")/skeleton-local-gate*.lock, git config --global skeleton.localGateSlots" <<<"$out"'
+check "unset: the fourth run did not run make all" '[ "$(log_lines)" = 3 ]'
+release_n 3
+check "unset: A, B and C exit 0 once released" '[ "$(cat "$TMP/sa.rc")" = 0 ] && [ "$(cat "$TMP/sb.rc")" = 0 ] && [ "$(cat "$TMP/sc.rc")" = 0 ]'
+close_fifos
+
+set_slots 2
+fixture s2 || exit 1; S2=$TMP/s2; wt "$S2" s2w2 && wt "$S2" s2w3 || exit 1
+: > "$LG_LOG"; open_fifos
+LG_FIXTURE=block bg "$S2" ta run; wait_ready
+LG_FIXTURE=block bg "$TMP/s2w2" tb run; wait_ready
+LG_FIXTURE=pass lg "$TMP/s2w3" run
+check "global 2: the third run exits 1 naming all 2 local-gate slots" '[ "$rc" = 1 ] && grep -qF "all 2 local-gate slots" <<<"$out"'
+check "global 2: the third run did not run make all" '[ "$(log_lines)" = 2 ]'
+release_n 2
+check "global 2: A and B exit 0 once released" '[ "$(cat "$TMP/ta.rc")" = 0 ] && [ "$(cat "$TMP/tb.rc")" = 0 ]'
+close_fifos
+
+fixture s3 || exit 1; S3=$TMP/s3
+: > "$LG_LOG"; open_fifos
+LG_FIXTURE=block bg "$S3" ua run; wait_ready
+LG_FIXTURE=pass lg "$S3" run
+check "global 2: a second run on one worktree exits 1 naming the worktree lock" '[ "$rc" = 1 ] && grep -qF "skeleton-local-gate.worktree.lock" <<<"$out" && grep -qF "never two on one worktree" <<<"$out"'
+check "global 2: only A's make all ran" '[ "$(log_lines)" = 1 ]'
+release_n 1
+close_fifos
+
+fixture s4 || exit 1; S4=$TMP/s4; wt "$S4" s4w2 && wt "$S4" s4w3 || exit 1
+: > "$LG_LOG"; open_fifos
+LG_FIXTURE=block bg "$S4" va run; wait_ready
+LG_FIXTURE=block bg "$TMP/s4w2" vb run; wait_ready
+kill -9 -- "-$(pid_of va)"; wait_alldone
+LG_FIXTURE=pass lg "$TMP/s4w3" run
+check "global 2: after A's process group is SIGKILLed, C in worktree 3 exits 0 (A's slot is free)" '[ "$rc" = 0 ]'
+LG_FIXTURE=pass lg "$S4" run
+check "global 2: a run in worktree 1 exits 0 (its worktree lock was freed too)" '[ "$rc" = 0 ]'
+release_n 1
+close_fifos
+
+no_slots
+fixture sv || exit 1; SV=$TMP/sv
+for v in 0 17 abc 2x 01 ""; do
+    set_slots "$v"; : > "$LG_LOG"
+    LG_FIXTURE=pass lg "$SV" run
+    check "value '$v': run exits 2 naming the key, before make all" \
+        '[ "$rc" = 2 ] && grep -qF "cannot tell: git config --global skeleton.localGateSlots is '"'"'$v'"'"': a whole number from 1 to 16" <<<"$out" && [ "$(log_lines)" = 0 ]'
+    lg "$SV" check
+    check "value '$v': check still exits 0 with run:" '[ "$rc" = 0 ] && grep -q "^run: " <<<"$out"'
+done
+set_slots 1
+LG_FIXTURE=pass lg "$SV" run
+check "value 1: run exits 0 (must remain allowed)" '[ "$rc" = 0 ]'
+echo sv >> "$SV/tracked.txt"; save "$SV" sv1
+set_slots 16
+LG_FIXTURE=pass lg "$SV" run
+check "value 16: run exits 0 (must remain allowed)" '[ "$rc" = 0 ]'
+no_slots
+
+set_slots 1
+fixture sl || exit 1; SL=$TMP/sl; wt "$SL" slw2 || exit 1
+git -C "$SL" config skeleton.localGateSlots 2
+: > "$LG_LOG"; open_fifos
+LG_FIXTURE=block bg "$SL" wa run; wait_ready
+LG_FIXTURE=pass lg "$TMP/slw2" run
+check "global 1 with a clone-local 2: the clone's value is ignored, run in worktree 2 exits 1" '[ "$rc" = 1 ] && grep -qF "another local-gate run holds" <<<"$out"'
+release_n 1
+close_fifos
+no_slots
 
 fixture d || exit 1; D=$TMP/d; DCD=$(common_dir "$D")
 mkdir "$DCD/skeleton-local-gate.lock"
@@ -394,10 +498,19 @@ if /bin/bash --version 2>/dev/null | head -1 | grep -q 'version 3\.2'; then
     LGBASH=/bin/bash LG_FIXTURE=block bg "$B" ba run
     wait_ready
     LGBASH=/bin/bash LG_FIXTURE=pass lg "$B" run
-    check "bash 3.2: contention exits 1" '[ "$rc" = 1 ] && grep -q "skeleton-local-gate.lock" <<<"$out"'
+    check "bash 3.2: contention exits 1 at the worktree lock" '[ "$rc" = 1 ] && grep -q "skeleton-local-gate.worktree.lock" <<<"$out"'
     release; wait_alldone
     check "bash 3.2: A exits 0 once released" '[ "$(cat "$TMP/ba.rc")" = 0 ]'
     close_fifos
+    fixture b2 || exit 1; wt "$TMP/b2" b2w2 || exit 1
+    set_slots 2
+    : > "$LG_LOG"; open_fifos
+    LGBASH=/bin/bash LG_FIXTURE=block bg "$TMP/b2" bb run
+    wait_ready
+    LGBASH=/bin/bash LG_FIXTURE=pass lg "$TMP/b2w2" run
+    check "bash 3.2, global 2: A blocks in worktree 1, B in worktree 2 exits 0" '[ "$rc" = 0 ]'
+    release; wait_alldone
+    close_fifos; no_slots
 else
     echo "  skip bash 3.2 cases: /bin/bash is not 3.2"; skipped=$((skipped + 1))
 fi
