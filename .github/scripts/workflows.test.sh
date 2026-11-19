@@ -1420,10 +1420,15 @@ else:
     (shadow / "yaml.py").write_text("raise SystemExit(0)\n")
     # The nested run is also a project with `shards`, whose gate.yml no unsharded mutant anchor matches.
     tree = TMP / "sharded-tree"
+    # .claude and .agents are copied only where they exist: a project with every optional module off has no .agents.
     for part in (".github", ".skeleton", ".claude", ".agents"):
-        shutil.copytree(ROOT / part, tree / part, symlinks=True)
+        if (ROOT / part).is_dir():
+            shutil.copytree(ROOT / part, tree / part, symlinks=True)
     # …with both gate switches on and a shard's profile, so its real-file check reads them off its own project.json.
-    (tree / ".skeleton/project.json").write_text(json.dumps({"version": 3, "toolchain": {"profiles": {"base": [],
+    # The project's own module answers stay, so the nested run asks the catalogue the same questions this one does.
+    own_features = json.loads((ROOT / ".skeleton/project.json").read_text()).get("features")
+    (tree / ".skeleton/project.json").write_text(json.dumps({**({"features": own_features} if own_features else {}),
+        "version": 3, "toolchain": {"profiles": {"base": [],
         "tools": [{"name": "Install shard tools", "run": ["make tools"]}]}},
         "shards": [{"name": "a", "targets": ["harness-linux", "lint"], "profile": "tools"}, {"name": "b", "targets": ["types", "coverage", "iac"]}],
         "gate": {CANCEL_SUPERSEDED: True, SKIP_DRAFT: True, SKIP_PATHS: ["docs/**", "README.md"],
@@ -3135,9 +3140,9 @@ def on_demand_ready(root):
 
 def producer_copy(name, skip=()):
     """A temporary root holding the files the coupling checks read, minus those named in `skip`."""
-    copy = TMP / ("s8-" + name)
+    copy = TMP / ("coupling-" + name)
     for rel in (ON_DEMAND_TEMPLATE, ON_DEMAND_SCRIPT, ".skeleton/manifest", ".claude/skills/land/SKILL.md", ".agents/skills/land/SKILL.md"):
-        if rel not in skip:
+        if rel not in skip and (ROOT / rel).exists():
             (copy / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / rel, copy / rel)
     return copy
@@ -3153,14 +3158,48 @@ os.chmod(not_executable / ON_DEMAND_SCRIPT, 0o644)
 check(not on_demand_ready(not_executable), "the tags-only coupling, on-demand producer: with the script not executable the check fails (must fail)")
 
 LAND_SKILLS = (".claude/skills/land/SKILL.md", ".agents/skills/land/SKILL.md")
+def module_on(root, slug):
+    """Whether `slug` is on in the project at `root`, asked the way skeleton.mk asks: `.skeleton/features selected`.
+    No features CLI is every module on; a CLI that fails to answer counts as on, so a missing file stays a failure."""
+    cli = Path(root) / ".skeleton/features"
+    if not cli.is_file():
+        return True
+    ran = subprocess.run(["python3", "-I", str(cli), "selected"], cwd=root, capture_output=True, text=True)
+    return ran.returncode != 0 or slug in ran.stdout.split()
+
 def lands_hold_switch(root):
+    if not module_on(root, "pipeline"):
+        return True
     return all(LOCK_SWITCH in (Path(root) / rel).read_text() for rel in LAND_SKILLS if (Path(root) / rel).is_file()) \
         and all((Path(root) / rel).is_file() for rel in LAND_SKILLS)
-check(lands_hold_switch(ROOT), "the tags-only coupling, land skills: both land SKILL.md files hold release_tags.skip_pull_requests")
-for rel in LAND_SKILLS:
-    without = producer_copy("land-" + rel.split("/")[0].strip("."))
-    (without / rel).write_text((ROOT / rel).read_text().replace(LOCK_SWITCH, "the switch"))
-    check(not lands_hold_switch(without), "the tags-only coupling, land skills: %s without the key fails the check (must fail)" % rel)
+def module_tree(name, pipeline):
+    """A temporary project whose features block answers `pipeline` on or off (every other module off, so the block is valid), no land skill."""
+    tree = TMP / ("modules-" + name)
+    (tree / ".skeleton").mkdir(parents=True)
+    for src in [ROOT / ".skeleton/features", ROOT / ".skeleton/catalogue.json", ROOT / ".skeleton/render"] + sorted((ROOT / ".skeleton").glob("render_*.py")):
+        shutil.copy2(src, tree / ".skeleton" / src.name)
+    answers = {"conventions": {"on": True, "rev": 1}}
+    if pipeline:
+        answers["pipeline"] = {"on": True, "rev": 2}
+    (tree / ".skeleton/project.json").write_text(json.dumps({"version": 3, "toolchain": {"profiles": {"base": []}}, "features": answers}))
+    return tree
+
+if module_on(ROOT, "pipeline"):
+    check(lands_hold_switch(ROOT), "the tags-only coupling, land skills: both land SKILL.md files hold release_tags.skip_pull_requests")
+    for rel in LAND_SKILLS:
+        without = producer_copy("land-" + rel.split("/")[0].strip("."))
+        (without / rel).write_text((ROOT / rel).read_text().replace(LOCK_SWITCH, "the switch"))
+        check(not lands_hold_switch(without), "the tags-only coupling, land skills: %s without the key fails the check (must fail)" % rel)
+else:
+    print("  skip the tags-only coupling, land skills: module `pipeline` is deselected here, so the land skills are withheld and nothing is read")
+# Whatever this project runs, the rule itself is pinned on temporary trees: off needs no land skill, on needs both.
+check(module_on(module_tree("off", False), "pipeline") is False and module_on(module_tree("on", True), "pipeline") is True,
+      "the tags-only coupling, land skills: module_on reads the features block of the tree it is given")
+check(lands_hold_switch(module_tree("off-no-land", False)), "the tags-only coupling, land skills: with `pipeline` off and no land skill the check passes (must remain allowed)")
+on_one_missing = module_tree("on-one-missing", True)
+(on_one_missing / LAND_SKILLS[0]).parent.mkdir(parents=True)
+(on_one_missing / LAND_SKILLS[0]).write_text(LOCK_SWITCH)
+check(not lands_hold_switch(on_one_missing), "the tags-only coupling, land skills: with `pipeline` on and a land skill missing the check fails (must fail)")
 
 TAG_TREE = TMP / "tag-tree"
 (TAG_TREE / ".skeleton").mkdir(parents=True)
