@@ -927,7 +927,7 @@ fix the variable file, then `git commit`, which runs `pre-commit`.
 
 It is a backstop, not a proof. A password that looks like a word passes it, and
 so does a value it does not scan (a heredoc, a JSON value on the line after its
-key, an unquoted number, a `*.tfvars.example` file, a default in a `*.tf` file).
+key, a JSON escape in a name or in a URL (`pass\u0077ord`, `https:\/\/`), an unquoted number, a `*.tfvars.example` file, a default in a `*.tf` file).
 A commit made where the hooks do not run (a clone with no `core.hooksPath`, the
 host's web editor, a fast-forward merge, a rebase, a cherry-pick, a revert, `git
 am`) skips it, and `--no-verify` skips it as it skips the branch guard. Why
