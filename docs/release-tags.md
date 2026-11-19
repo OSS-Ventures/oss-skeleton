@@ -190,7 +190,7 @@ This is the project's own workflow; the skeleton ships none.
 - The exact tag is the deployment identity, and a repeat must be idempotent: two completions can both see both runs green.
 - Concurrency `deploy-<env>` with `cancel-in-progress: false` (`.claude/rules/skeleton-github.md` § Deploy workflows). One deploy runs, the newest waits, and GitHub drops pending runs in between; that serialises deploys but never orders them by tag age, so the `workflow_run` path also deploys only when its `SHA` equals `ci-tag newest <kind>`: an older tag turned green late (a re-run job) must not roll the environment back. A project that needs every tag runs its own queue.
 - Any dispatch path that is not a deliberate human rollback (a manual or scripted dispatch, the schedule) also keeps "not behind what is serving" (or `sha` equals `ci-tag newest <kind>`) and honours the project's pause switch, the repository variable `DEPLOY_PAUSED_STAGING` in the sketch (set means no deploy). A project that defers a tag by hand must set it, or the scheduled reconciliation deploys that tag at its next run. `green` alone answers "verified", never "should be deployed now": a long-running release dispatching for an older tag after a newer one deployed would roll the environment back.
-- Known cost: the sketch triggers on `workflow_run` of both workflows with no branch filter, so every pull-request completion of either workflow starts a deploy run whose job is skipped by its `if`. Under a queueing concurrency group one pending run is kept and the others are dropped, so a skipped run can take the pending slot and evict a real pending deploy (A is deploying, B's runs complete and B is pending, a pull request's `ci` completes and its skipped run replaces B's). B then waits for the next scheduled reconciliation, which is what recovers it: with the unfiltered trigger, that reconciliation is not optional. A `branches:` filter on the tag patterns is a possible remedy, only once a run of the skeleton's own confirms that a tag-push run's `head_branch` is the tag name (§ Proven and not yet). Whether job-level concurrency avoids the eviction is unverified.
+- Known cost: the sketch triggers on `workflow_run` of both workflows with no branch filter, so every pull-request completion of either workflow starts a deploy run whose job is skipped by its `if`. Under a queueing concurrency group one pending run is kept and the others are dropped, so a skipped run can take the pending slot and evict a real pending deploy (A is deploying, B's runs complete and B is pending, a pull request's `ci` completes and its skipped run replaces B's). B then waits for the next scheduled reconciliation, which is what recovers it: with the unfiltered trigger, that reconciliation is not optional. A `branches:` filter on the tag patterns is a remedy a project may adopt: a downstream first tag showed a tag-push run's `head_branch` is the tag name, but no run with that filter in place has been observed (§ Proven and not yet). Whether job-level concurrency avoids the eviction is unverified.
 - An optional scheduled reconciliation (hourly or other) runs `ci-tag newest <kind>`, then `green` on its output, for a deploy deferred by hand (for example until a migration is applied).
 - A rollback goes only to a sha for which `green <kind> <sha>` exits 0.
 
@@ -294,24 +294,29 @@ Lesson: a project whose release or deploy tooling hands control to the target co
 ## Proven and not yet
 
 - Read from the pinned checkout's source, not observed on a run: a `fetch-depth: 0` checkout holds `refs/remotes/origin/*` and the tags.
-- Reported from a downstream run, not observed here: a tag push run's `head_branch` is the tag name, and its `path` has no `@ref` suffix. One downstream project's reviewer saw it live; the skeleton itself has not observed it.
-- Documented by GitHub, not observed here: `github.ref_type` is `tag`; a tag's cache is readable only from that tag; a concurrency group keeps one pending run.
+- Documented by GitHub, not observed on a run: a tag's cache is readable only from that tag; a concurrency group keeps one pending run.
+- Observed on a downstream project's first real tag (reported by that project's own session, not by a run in this repository), with one annotated tag of one kind, on one project:
+  - the production filter `v[0-9]+.[0-9]+.[0-9]+` started exactly one `gate` run and one project-workflow run on that tag's push, each with `head_branch` the tag name and `head_sha` the commit, and the push of main started none under `skip_default_branch_push`. This says nothing about anchoring or about other kinds;
+  - an annotated tag works: `ci-tag verify` passed in the project workflow's first job on `ubuntu-slim` with `fetch-depth: 0`, and `tag verdict` passed in `gate.yml`. Held per verify passing, not inspected one by one: `GITHUB_SHA` is the commit, the peel, the first-parent test, "created by this push", and the `created`/`deleted`/`forced` fields as such;
+  - on the tag, `gate.yml` ended with action pins, `make harness` and `make all` at success, and `gate decision` skipped;
+  - `github.ref_type` is `tag`: held per `tag verdict` running, whose `if` needs it;
+  - the jobs API names matrix legs `name (value)`, such as `shard (rest)` and `shard (run 1/3)`, and they equaled the declared `required_jobs`;
+  - held per `ci-tag green` passing on the annotated tag, not inspected one by one: `repos/<repo>/tags` returns the commit sha for an annotated tag, `git/matching-refs/heads/<tag>` answers a 200 array and not 404, and a tag-push run's `path` has no `@ref` suffix (`green` selects runs by `path`). The `path` fact was also reported directly by another downstream project's reviewer;
+  - on the consumer side, the deploy workflow's `workflow_run` trigger, on the default branch, started two runs, one per workflow completion. The first, with the gate finished and the other workflow still running, ended green with nothing to do. The second passed `kind`, `newest <kind>` returned the commit and `green <kind> <sha>` passed, on `ubuntu-slim` with `actions: read` and `contents: read`, and then signed in by OIDC and ran `gcloud`, where `setup-gcloud` installs fine on `ubuntu-slim`. The project's build-and-deploy job was skipped there (nothing to build), so it has not run to completion;
+  - both tag rulesets were active on that project's repository, so rulesets on its plan are observed there, and only there.
 - Not observed yet:
-  - that a filter matches the whole name, and a run starts only for accepted kinds;
-  - the `created`/`deleted`/`forced` fields of a tag push;
-  - that `GITHUB_SHA` of an annotated tag push is the commit (`ci-tag` compares peeled values, so the risk is a red tag, never a false green);
+  - that a push filter matches the whole name (anchoring), and that a tag of another kind starts no run; the broader-than-the-rules examples above (`staging-20261118-1x`, `v01.2.3`) remain unobserved;
+  - the build-and-deploy job running to completion;
+  - a red tag, and a second tag on the same commit;
   - `jobs?filter=latest` after a re-run of failed jobs;
+  - the path of `green` and `newest` run from a workstation;
   - `::error::` lines becoming annotations;
-  - the matrix-leg name form in `required_jobs`;
-  - `ci-tag verify` on `ubuntu-slim`;
   - `gate.cache` restored from a project's own warm save;
   - the cache version rule;
-  - rulesets on the repository's plan;
-  - that `repos/<repo>/tags` peels annotated tags;
   - that `gh api --paginate` exits non-zero on a failed later page;
-  - that `git/matching-refs/heads/<name>` answers `[]` and not 404;
-  - that a tag creation's `before` is forty zeros (the router's `full` routing of the first tag depends on it only when the tag's commit predates the new router).
-- Nothing has run on a real tag here. The first tag of a declaring project is the canary.
+  - that a tag creation's `before` is forty zeros (the router's `full` routing of the first tag depends on it only when the tag's commit predates the new router);
+  - a `branches:` filter on the `workflow_run` trigger in place.
+- One downstream project has run a real tag; this repository has not. The first tag of each other declaring project is still the canary.
 
 ## Turning the module off
 

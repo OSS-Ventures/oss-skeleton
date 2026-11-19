@@ -655,7 +655,12 @@ commit's parents, the compare file cap, check runs that list re-runs with their
 app id, statuses newest first with their creator, and the permission endpoint under
 the job token. Each acceptance and each refusal stays unvalidated until a
 downstream canary has seen it on real GitHub; treat both as unproven before
-turning one on.
+turning one on. One partial observation, on one downstream project and reported by its own
+session: after a local `make all`, `gate-attest post` and `gh pr ready`, the
+ready run showed the status `skeleton/local-gate` and `gate decision` green.
+Whether the verdict became `gated=true` (the heavy jobs skipped) was not
+reported, so GitHub's acceptance of the attestation by the verdict stays
+unobserved, as do its refusals and every check-run case.
 
 A pull request whose head already carries a proof that `make all` passed on it
 may skip its own `make harness` and `make all`. Two sources, each its own key,
