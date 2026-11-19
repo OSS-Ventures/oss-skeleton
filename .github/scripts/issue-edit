@@ -19,6 +19,9 @@ An ordinary edit (no --relaunch, no --check) is refused too while #n, its parent
 `## Tasks` lists #n carries `maestro:pr-open`, or while an open pull request on a `maestro/` branch is one of
 theirs — its branch `maestro/<project>-<n>-<attempt>`, or its body saying `Closes`, `Fixes`, `Resolves` or `Refs` for one of
 them: the label is gone while that pull request is open, and the edit is a cancel and relaunch.
+The refusal covers the issue body only: a review finding on the pull request's code is fixed on its branch once the
+run has finished; a stopped run is not finished, and when in doubt an agent asks the human. The definition is owned by
+docs/maestro.md § A finished run is not relaunched for a code finding.
 
 --relaunch refuses on those, and also while the newest Maestro status comment on any of them still reads
 `**Running.**` (the stop has not reached the run, so it is not released), and when its gh arguments add
@@ -211,7 +214,10 @@ def built_refusals(number):
     """An ordinary edit while Maestro's pull request for #number (or its epic) is open: `maestro:go` is gone,
     but the body is still what that pull request builds, so the edit is a cancel and relaunch."""
     return ["issue-edit: refused: %s; the change is a cancel and relaunch: %s, then `issue-edit --relaunch %d`"
-            % (why, RELAUNCH, number) for why in unreleased(number, live=False)]
+            ". This covers the issue body only: a review finding on the pull request's code is fixed on its branch "
+            "once the run has finished; a stopped run is not finished, and when in doubt (a resync may be running, or "
+            "the status belongs to the epic) ask the human; see docs/maestro.md § A finished run is not relaunched "
+            "for a code finding" % (why, RELAUNCH, number) for why in unreleased(number, live=False)]
 
 
 def relabels(args):
