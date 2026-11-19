@@ -5,8 +5,8 @@
 # merge. That script's header is the reference for the status, the mode that switches this run on, and the rules
 # of a moving head: this file holds only the workflow's own rules. With `shards`, each leg first compares every
 # shard's targets with the candidate's own, and fails when they differ (a pull request that changes the gate's
-# targets needs the local gate). This template, its rendered copy and .skeleton/render_on_demand.py stay at or
-# under 400 lines together.
+# targets needs the local gate); a pull request that changes this workflow file is refused and needs it too. This
+# template, its rendered copy and .skeleton/render_on_demand.py stay at or under 400 lines together.
 #
 # Start it by hand, on the default branch, for one pull request number:
 #   gh workflow run gate-on-demand.yml --ref <default branch> -f pull_request=<n>
