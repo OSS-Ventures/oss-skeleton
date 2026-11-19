@@ -766,6 +766,15 @@ runs it once, just before a pull request is marked ready
   runs no guard suite, so an attestation would stand for nothing and `make all`
   would run nowhere. `check` exits 2 and `run` stops there; add `harness-linux`
   to `PARALLEL`, or run `make all` by hand and post nothing.
+- **With `release_tags.skip_pull_requests` true, the mode changes the answers.**
+  GitHub tests no pull request then, so `check` says run on every one, whatever
+  `gate.skip_when_attested` says, and `check`'s one line and `run`'s last line carry
+  `release_tags.skip_pull_requests <code>:` after their word, which `land` acts on:
+  it runs the gate, posts the status `skeleton/local-gate` through `gate-attest
+  post`, or reports the on-demand run. The mode is on only when `render_tags.py
+  --declaration` accepts the block; a raw `true` it refuses is `config`. `PARALLEL`
+  must name `harness-linux` (whose `check` must pass) or, on Linux only,
+  `harness`. The script's header owns the codes and what each means.
 - **With the switch off, it says skip** unless `gate.skip_make_all_job` is
   `true` (it then says run, above). That is the default and this
   skeleton's own setting: CI reads no attestation, so a local run would save
