@@ -186,8 +186,9 @@ behaviour, not a setting to copy:
   5. Re-audit (`make spec-check issue=<n>`), then put `maestro:go` back only on
      the human's go.
 - **A finished run is not relaunched for a code finding.** A run is finished
-  when the newest status comment on the issue reads neither **Running.** nor
-  **Stopped**, and its pull request is open with `maestro:pr-open`; a stopped
+  when the newest status comment on the issue the run belongs to (the epic, for
+  a lot) reads neither **Running.** nor **Stopped**, no resync is running, and
+  its pull request is open with `maestro:pr-open`; a stopped
   run is not finished, it waits up to 7 days for `/maestro retry`. A targeted
   review finding on the pull request's code is then fixed on the pull
   request's branch, by the reviewer or the integrator, under `AGENTS.md`
@@ -196,7 +197,8 @@ behaviour, not a setting to copy:
   human commit on the branch makes Maestro skip that pull request's resync, so
   conflicts with the default branch are the human's from then on; and never
   `/maestro retry` a pull request carrying a fix, because a retry publishes the
-  same result again and whether it overwrites the fix is unverified.
+  same result again and whether it overwrites the fix is unverified. What the
+  status comment reads during a resync is also unverified.
 - **A lot of an open epic labelled on its own is refused**, with a comment
   pointing at the epic; `epic.allow_lone_lot: true` admits it.
 - **`gate.ready`, optional**: one command run before the first step, on the
