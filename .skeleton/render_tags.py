@@ -1,14 +1,18 @@
-"""The optional `release_tags` block of .skeleton/project.json: validated here, rendered by a later unit.
+"""The optional `release_tags` block of .skeleton/project.json: validated and rendered here.
 
     "release_tags": {"workflow": ".github/workflows/<file>.yml", "kinds": ["staging", "preprod", "production"],
-                     "required_jobs": ["<job name>", ...], "skip_default_branch_push": <bool>}
+                     "required_jobs": ["<job name>", ...], "skip_default_branch_push": <bool>,
+                     "skip_pull_requests": <bool>}
 
 The one table of tag kinds (KINDS), the validator of the block, and the one reader the scripts call.
 `.skeleton/render` loads this module from its own directory and hands over the helpers it shares with the
 rest of the schema through `bind`. `workflow`, `kinds` and `required_jobs` are required, in that order;
-`skip_default_branch_push` is false when absent; any other key is refused. When `workflow` is GATE_WORKFLOW the
+`skip_default_branch_push` and `skip_pull_requests` are false when absent; any other key is refused. When `workflow` is GATE_WORKFLOW the
 job list must hold VERDICT_JOB. The block is refused beside `gate.skip_make_all_job` (a tag's run must run
 make all) and beside `gate.skip_tested_tree` (that switch's nightly and skipped pushes have no place here).
+`skip_pull_requests` needs `skip_default_branch_push` (the mode runs gate.yml on a tag alone) and is refused beside
+the eight gate keys of TAGS_ONLY_REFUSED, each named with its reason; with it true, gate.yml renders no
+`pull_request` trigger and no flake check, and runs on a release tag alone.
 A staging tag's eight digits are checked for their shape only, not as a calendar date. Schema v3 only.
 
 The reader, one flag of three:
@@ -18,7 +22,7 @@ The reader, one flag of three:
     python3 -I .skeleton/render_tags.py --select <kind>     (tag names on stdin, one per line)
 
 --declaration loads the whole file with render's own strict loader and prints one JSON line: workflow, kinds
-(in KINDS order), required_jobs, skip_default_branch_push and `checks`, [[workflow, [jobs]]] followed by
+(in KINDS order), required_jobs, skip_default_branch_push, skip_pull_requests and `checks`, [[workflow, [jobs]]] followed by
 [GATE_WORKFLOW, [VERDICT_JOB]] when `workflow` is another file. Exit 0 when valid; 1 when the block is absent
 (nothing on stdout, one line on stderr); 2 for an invalid or unreadable file or block. --kind prints the kind of
 one name and exits 0, or exits 1 with nothing on stdout; it reads no config. --select prints, in input order, the
@@ -60,7 +64,8 @@ KINDS = types.MappingProxyType(collections.OrderedDict((
 )))
 
 BLOCK = "release_tags"
-BLOCK_KEYS = ("workflow", "kinds", "required_jobs", "skip_default_branch_push")
+SKIP_PULL_REQUESTS = "skip_pull_requests"
+BLOCK_KEYS = ("workflow", "kinds", "required_jobs", "skip_default_branch_push", SKIP_PULL_REQUESTS)
 REQUIRED_KEYS = ("workflow", "kinds", "required_jobs")
 GATE_WORKFLOW = ".github/workflows/gate.yml"
 VERDICT_JOB = "tag verdict"
@@ -138,6 +143,36 @@ def _skip_push(block, path):
     return value
 
 
+TAGS_ONLY_REFUSED = (
+    ("skip_when_attested", "its verdict reads pull request runs only"),
+    ("skip_when_checked_by", "its verdict reads pull request runs only"),
+    ("route_harness", "a tag always runs the whole harness; on a tag it only deepens the checkout to 2"),
+    ("skip_paths", "it skips on pull requests only; on a tag it only deepens the checkout to 2"),
+    ("skip_flake_check_job", "the flake check runs on pull requests only, and this mode renders none"),
+    ("cancel_superseded_pr_runs", "it groups pull request runs only"),
+    ("skip_draft_gate", "it shapes pull request runs only"),
+    ("cache", "a tag would restore what the on-demand run's candidate code can write to the default branch's "
+              "cache scope"),
+)
+
+
+def _skip_prs(block, path, skip_push):
+    where = BLOCK + "." + SKIP_PULL_REQUESTS
+    value = block.get(SKIP_PULL_REQUESTS, False)
+    if type(value) is not bool:
+        _fail(path, where, "must be `true` or `false`")
+    if value and not skip_push:
+        _fail(path, where, "needs `skip_default_branch_push`: the mode runs gate.yml on a tag alone")
+    return value
+
+
+def _refuse_beside_tags_only(switches, path):
+    for key, reason in TAGS_ONLY_REFUSED:
+        if switches.get(key):
+            _fail(path, BLOCK + "." + SKIP_PULL_REQUESTS,
+                  "refused beside `%s.%s`: %s" % (GATE.GATE_BLOCK, key, reason))
+
+
 def _refuse_beside_switches(switches, path):
     for switch in (GATE.SKIP_MAKE_ALL_JOB, GATE.SKIP_TESTED_TREE):
         if switches.get(switch):
@@ -156,8 +191,17 @@ def validate_release_tags(block, path, switches):
     jobs = _required_jobs(block["required_jobs"], path, workflow)
     skip_push = _skip_push(block, path)
     _refuse_beside_switches(switches, path)
+    skip_prs = _skip_prs(block, path, skip_push)
+    if skip_prs:
+        _refuse_beside_tags_only(switches, path)
     return types.MappingProxyType({"workflow": workflow, "kinds": kinds, "required_jobs": jobs,
-                                   "skip_default_branch_push": skip_push})
+                                   "skip_default_branch_push": skip_push, SKIP_PULL_REQUESTS: skip_prs})
+
+
+def tags_only(config):
+    """Whether the block is declared with skip_pull_requests: gate.yml then runs on a tag alone."""
+    declaration = config[BLOCK]
+    return declaration is not None and declaration[SKIP_PULL_REQUESTS]
 
 
 def push_trigger_lines(config):
@@ -166,8 +210,9 @@ def push_trigger_lines(config):
     declaration = config[BLOCK]
     if declaration is None:
         return ("push:", "  branches: [main]")
+    run = ", its only run" if tags_only(config) else " once more"
     lines = ["# release_tags (.skeleton/project.json, docs/release-tags.md): a tag of an accepted kind, pushed by",
-             "# hand on a commit of main, runs every job of this workflow once more; `tag verdict` is its verdict.",
+             "# hand on a commit of main, runs every job of this workflow%s; `tag verdict` is its verdict." % run,
              "push:"]
     lines.append("  # release_tags.skip_default_branch_push: no run on a push of main."
                  if declaration["skip_default_branch_push"] else "  branches: [main]")
@@ -238,6 +283,7 @@ def _declaration(path):
     print(json.dumps({"workflow": declaration["workflow"], "kinds": list(declaration["kinds"]),
                       "required_jobs": list(declaration["required_jobs"]),
                       "skip_default_branch_push": declaration["skip_default_branch_push"],
+                      SKIP_PULL_REQUESTS: declaration[SKIP_PULL_REQUESTS],
                       "checks": _checks(declaration)}, ensure_ascii=False))
     return EXIT_OK
 

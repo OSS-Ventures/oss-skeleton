@@ -81,6 +81,28 @@ check "…a section that is on and never points at the field is refused" \
     refused bot_section_points_at_field "$STUB_DIR/no-pointer.md"
 check "…a section that is on and points at the field is accepted" \
     bot_section_points_at_field "$STUB_DIR/pointer.md"
+# With `maestro:go` and `maestro:merge` both given the human waives the review: the rule says so, in place.
+labels_waive_review() {  # <AGENTS.md>: 0 when the section is a stub, or § Before a bot pull request merges holds the waiver
+    local a f; a=$(awk '/^## Autonomous agent$/ {f=1; next} f && /^## / {exit} f' "$1")
+    grep -q "^Off in this project:" <<<"$a" && return 0
+    f=$(awk '/^### Before a bot pull request merges$/ {f=1; next} f && /^##/ {exit} f' "$1")
+    grep -q "Both labels waive the review" <<<"$f"
+}
+section_names_merge_label() {  # <AGENTS.md>: 0 when the section is a stub, or names the label that lets Maestro merge
+    local a; a=$(awk '/^## Autonomous agent$/ {f=1; next} f && /^## / {exit} f' "$1")
+    grep -q "^Off in this project:" <<<"$a" && return 0
+    grep -qF 'maestro:merge' <<<"$a"
+}
+check "AGENTS.md § Autonomous agent names maestro:merge" section_names_merge_label "$ROOT/AGENTS.md"
+check "…a project with maestro off renders the section as a stub, which is no failure (must remain allowed)" \
+    section_names_merge_label "$STUB_DIR/off.md"
+check "…a section that is on and never names maestro:merge is refused" \
+    refused section_names_merge_label "$STUB_DIR/no-pointer.md"
+check "AGENTS.md § Before a bot pull request merges holds the waiver of both labels" labels_waive_review "$ROOT/AGENTS.md"
+check "…a project with maestro off renders the section as a stub, which is no failure (must remain allowed)" \
+    labels_waive_review "$STUB_DIR/off.md"
+check "…a section that is on and points at the field but has no waiver is refused" \
+    refused labels_waive_review "$STUB_DIR/pointer.md"
 check "…a row under both offer: and run: is an offer, and the field's own contradiction is reported" \
     bash -c 'tr "\n" " " < "$1" | grep -q "treated as an offer, and the report says the field contradicts itself"' _ "$SKILL"
 check "…the rows made offers are offers for a bot pull request too" \

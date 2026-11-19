@@ -321,6 +321,7 @@ HARNESS_SUITES = \
 	"bash .github/scripts/run-parallel.test.sh" \
 	"bash .github/scripts/ci-timings.test.sh" \
 	"bash .github/scripts/workflows.test.sh" \
+	"bash .github/scripts/gate-on-demand-workflow.test.sh" \
 	"bash .github/scripts/preview-workflows.test.sh" \
 	"bash .github/scripts/preview-lifecycle.test.sh" \
 	"bash .github/scripts/preview-terraform.test.sh" \
@@ -334,6 +335,7 @@ HARNESS_SUITES = \
 	"bash .github/scripts/tested-tree.test.sh" \
 	"bash .github/scripts/gate-verdict.test.sh" \
 	"bash .github/scripts/ci-tag.test.sh" \
+	"bash .github/scripts/gate-on-demand.test.sh" \
 	"bash .github/scripts/pr-workflows.test.sh" \
 	"bash .github/scripts/gate-cache-models.test.sh" \
 	"bash .github/scripts/gate-attest.test.sh" \

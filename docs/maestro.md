@@ -139,6 +139,20 @@ What the first Maestro runs showed, each a setting the project owner makes in
 Read against the version of Maestro the project runs on; each line is a
 behaviour, not a setting to copy:
 
+- **Maestro merges only as its `merge` block says.** Today that is its queue:
+  `merge.mode: queue`, landing on `merge.required_checks`. Only
+  `merge.ready: on_consent` keeps a draft until `maestro:merge`: with the
+  default, `now`, a clean run is marked ready at once and the queue lands it
+  with no `maestro:merge`, so `.github/scripts/maestro-config-check` refuses a
+  queue whose `merge.ready` is not `on_consent`, for the rule of `AGENTS.md`
+  § Autonomous agent to hold. A direct mode
+  is built on Maestro's side, as its session reported and not verified here,
+  and reaches this skeleton at a later contract sync of `.skeleton/maestro`. In it, `maestro:go` and `maestro:merge` given
+  together merge the pull request through GitHub's merge API once its gate is
+  green and `skeleton/local-gate` is on the final head. Until then, a project
+  with no queue merges Maestro's pull request by hand. `merge.human_paths`
+  still needs a human's approval. Which pull requests may land with no human
+  review is decided in `AGENTS.md` § Autonomous agent.
 - **`## Tests to land` is optional to Maestro**: it accepts an issue without
   one (the vendored fixture `issue/tests-to-land-missing`). The skeleton's rule
   is stricter: a behaviour lot or a bug-fix lot still names its cases there
@@ -192,7 +206,7 @@ behaviour, not a setting to copy:
   run is not finished, it waits up to 7 days for `/maestro retry`. A targeted
   review finding on the pull request's code is then fixed on the pull
   request's branch, by the reviewer or the integrator, under `AGENTS.md`
-  § Review cycle, and the human merges. Relaunch stays for a finding that
+  § Review cycle, and the human merges it, unless the human gave `maestro:merge` too (`AGENTS.md` § Autonomous agent). Relaunch stays for a finding that
   changes the unit's scope or design, or a product decision. Two cautions: a
   human commit on the branch makes Maestro skip that pull request's resync, so
   conflicts with the default branch are the human's from then on; and never
@@ -336,12 +350,31 @@ ships no value.
   head whose change touches one (`.github/`, `.skeleton/`, `.claude/`, a make
   file, …), so a pull request editing the gate itself always runs it.
 
+**Beside the tags-only mode** (`release_tags.skip_pull_requests`, `docs/release-tags.md`
+§ Tags only, with a merge lock), `gate.yml` runs on no pull request, so the
+renderer refuses `gate.skip_when_checked_by` beside the key, and
+`maestro-config-check` refuses `merge.mode: queue`: the queue lands only on
+check runs, by a merge commit no `skeleton/local-gate` status covers. What
+Maestro's session reported, not verified here: its publisher posts that status
+after its own gate, on a head it still finds to be the pull request's, and a
+direct merge mode exists on its side (with `maestro:go` and `maestro:merge`
+both given); neither is in this skeleton's contract yet, and both reach it at a
+later contract sync. Until Maestro posts the status, a Maestro pull request
+nobody pushed to merges by the administrator bypass; one a human pushed to
+goes to the on-demand run (`docs/release-tags.md`, § Tags only, with a merge
+lock).
+
 ### 2. The GitHub App
 
 Add the repository to the `oss-agent-lane` installation: organisation
 settings → Installations → `oss-agent-lane` → Configure → select the
 repository. **Maestro receives no webhook and mints no token for a repository
 until it is selected there.**
+
+In the tags-only mode (`docs/release-tags.md` § Tags only, with a merge lock)
+the installation also needs "Commit statuses: write", granted by hand and
+accepted per installation; until then a post gets a 403 (documented, not
+observed).
 
 ### 3. Cloud Build
 

@@ -523,3 +523,13 @@ release-tags-gate-without-verdict	release_tags.required_jobs: must hold `tag ver
 release-tags-skip-push-not-bool	release_tags.skip_default_branch_push: must be `true` or `false`
 release-tags-beside-skip-make-all-job	release_tags: refused beside `gate.skip_make_all_job`
 release-tags-beside-skip-tested-tree	release_tags: refused beside `gate.skip_tested_tree`
+release-tags-skip-prs-not-bool	release_tags.skip_pull_requests: must be `true` or `false`
+release-tags-skip-prs-without-skip-push	release_tags.skip_pull_requests: needs `skip_default_branch_push`: the mode runs gate.yml on a tag alone
+release-tags-skip-prs-beside-skip-when-attested	release_tags.skip_pull_requests: refused beside `gate.skip_when_attested`: its verdict reads pull request runs only
+release-tags-skip-prs-beside-skip-when-checked-by	release_tags.skip_pull_requests: refused beside `gate.skip_when_checked_by`: its verdict reads pull request runs only
+release-tags-skip-prs-beside-route-harness	release_tags.skip_pull_requests: refused beside `gate.route_harness`: a tag always runs the whole harness; on a tag it only deepens the checkout to 2
+release-tags-skip-prs-beside-skip-paths	release_tags.skip_pull_requests: refused beside `gate.skip_paths`: it skips on pull requests only; on a tag it only deepens the checkout to 2
+release-tags-skip-prs-beside-skip-flake-check-job	release_tags.skip_pull_requests: refused beside `gate.skip_flake_check_job`: the flake check runs on pull requests only, and this mode renders none
+release-tags-skip-prs-beside-cancel-superseded-pr-runs	release_tags.skip_pull_requests: refused beside `gate.cancel_superseded_pr_runs`: it groups pull request runs only
+release-tags-skip-prs-beside-skip-draft-gate	release_tags.skip_pull_requests: refused beside `gate.skip_draft_gate`: it shapes pull request runs only
+release-tags-skip-prs-beside-cache	release_tags.skip_pull_requests: refused beside `gate.cache`: a tag would restore what the on-demand run's candidate code can write to the default branch's cache scope

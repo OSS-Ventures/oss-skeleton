@@ -1,0 +1,109 @@
+# Render fixture: the proof switches' slots, in gate.yml's job layout.
+# required check reads as green. The harness, action pins and flake check jobs
+# run on a draft as on anything else. `cancel_superseded_pr_runs` is the
+# `concurrency` below.
+name: render fixture gate proof
+on:
+  # release_tags.skip_pull_requests (.skeleton/project.json, docs/release-tags.md): no run on a pull
+  # request; a merge waits for the commit status skeleton/local-gate (land, or gate-on-demand.yml).
+  # release_tags (.skeleton/project.json, docs/release-tags.md): a tag of an accepted kind, pushed by
+  # hand on a commit of main, runs every job of this workflow, its only run; `tag verdict` is its verdict.
+  push:
+    # release_tags.skip_default_branch_push: no run on a push of main.
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+-rc[1-9]*'
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+jobs:
+  harness:
+    name: make harness
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: echo install
+      - run: make harness
+
+  # One leg per shard, each running only its own targets (`make gate-shard`).
+  gate-shard:
+    name: "gate-shard (${{ matrix.shard }})"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: "web"
+            targets: "lint types"
+          - shard: "api"
+            targets: "coverage"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: targets
+        run: echo "filled=true" >> "$GITHUB_OUTPUT"
+      # release_tags (.skeleton/project.json, docs/release-tags.md): a tag's run is a release verdict,
+      # so an unfilled gate fails this job (each gate-shard leg) here instead of skipping make all.
+      - if: github.ref_type == 'tag' && steps.targets.outputs.filled != 'true'
+        name: "A release tag runs the whole gate"
+        run: |
+          echo "::error::release_tags: a tag's run is a release verdict, and make gate-ready says the gate is not filled in"
+          exit 1
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true'"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          npm ci
+      - if: steps.targets.outputs.filled == 'true'
+        run: make gate-shard
+        env:
+          SKELETON_GATE_TARGETS: ${{ matrix.targets }}
+
+  # The one required check: it keeps the name `make all`, and succeeds only when every
+  # leg did, which an unfilled gate's legs do, having skipped their steps.
+  # On a release tag an unfilled gate fails every leg (release_tags), so this job fails with them.
+  gate:
+    name: make all
+    needs: gate-shard
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every shard passed
+        env:
+          SHARDS_RESULT: ${{ needs.gate-shard.result }}
+        run: |
+          if [ "$SHARDS_RESULT" != success ]; then
+            echo "gate-shard finished as $SHARDS_RESULT" >&2
+            exit 1
+          fi
+
+  action-pins:
+    name: action pins
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo pins
+
+  # release_tags (.skeleton/project.json, docs/release-tags.md): the verdict of a tag's run. On a tag
+  # only, once the three jobs it needs have finished whatever they concluded, `ci-tag verdict` checks
+  # the tag (a new tag of an accepted kind, on a commit of main) and that each of the three succeeded.
+  # Never a required check: every pull request and every push of main skips it.
+  tag-verdict:
+    name: tag verdict
+    needs: [harness, gate, action-pins]
+    if: ${{ always() && github.ref_type == 'tag' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash .github/scripts/ci-tag verdict
+        env:
+          TAG_HARNESS: ${{ needs.harness.result }}
+          TAG_MAKE_ALL: ${{ needs.gate.result }}
+          TAG_PINS: ${{ needs.action-pins.result }}

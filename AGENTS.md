@@ -269,7 +269,7 @@ wait for a deploy (`.claude/skills/land/SKILL.md` § After a deploy).
 <!-- /module -->
 <!-- module:release-tags -->
 
-**Push a release tag only on the human's explicit instruction for that tag; never move or delete one.** A red tag is fixed forward on `main` with a new tag (`docs/release-tags.md`).
+**Push a release tag only on the human's explicit instruction for that tag; never move or delete one.** A red tag is fixed forward on `main` with a new tag (`docs/release-tags.md`). With `release_tags.skip_pull_requests`, `gate.yml` runs on tags alone; a merge needs the `skeleton/local-gate` status.
 <!-- /module -->
 
 ## Gate
@@ -279,8 +279,8 @@ first.
 Every target, and which file owns what: `docs/pipeline.md` § Gate.
 
 **Locally, `make all` runs only through `local-gate run`, just before ready**
-(§ 7. Commit): never again on a tree it already recorded, never two at once in
-one clone (`docs/sync.md` § Running the gate locally before ready). Report what
+(§ 7. Commit): never again on a tree it already recorded, up to three per clone by default, one per worktree
+(`docs/sync.md` § Running the gate locally before ready). Report what
 it printed, coverage included; never report a gate you did not run.
 <!-- module:lots -->
 
@@ -289,7 +289,7 @@ it printed, coverage included; never report a gate you did not run.
 
 **`PARALLEL` is the project's whole say over `make all`**: plain target names, at least one, never `all`, none that contends for a real resource; what the gate needs goes in `PARALLEL`, never in an extension of `all`.
 
-**`make all` runs the guard suites under Linux; native `make harness` is a diagnostic, never the gate.** Where it cannot run (a Mac with no Docker), CI is the gate at ready.
+**`make all` runs the guard suites under Linux; native `make harness` is a diagnostic, never the gate.** Where it cannot run (a Mac with no Docker), CI is the gate at ready (`land` says how).
 
 **CI calls `make all` too**, never a re-listing of its steps, and hands the guard suites to its required `make harness` job; shards partition `PARALLEL` exactly (`docs/sync.md` § Runners and shards). It does not live in a Git hook: if discipline fails, the fix is a CI job that blocks the merge.
 
@@ -471,11 +471,11 @@ The ordinary single-reviewer cycle is the default. **Three doors:** <!-- rule:fu
 
 ## Autonomous agent
 
-**The `maestro:go` label authorises the issue body as it stands**: Maestro builds a pull request it never merges (`docs/agent-loop.md`); `/specify` asks first. **A run has no human to answer**: a step that waits for one stops the run there (`docs/agent-loop.md` § Unattended runs).
+**The `maestro:go` label authorises the issue body as it stands**: Maestro builds a pull request and merges it only on `maestro:merge` too (`docs/agent-loop.md`); `/specify` asks first. **A run has no human to answer**: a step that waits for one stops the run there (`docs/agent-loop.md` § Unattended runs).
 
 ### Before a bot pull request merges
 
-- **Merging is the human's**; a green gate is no evidence.
+- **Both labels waive the review below; else merging is the human's**; a green gate is no evidence.
 - **A bot pull request on a row of `.claude/skills/full-review/SKILL.md` § The threshold, size rows too, and every epic's assembled diff, gets a human-driven `full-review` first**: the agent wrote its own tests, and the bot's own review does not count, except as § Project's Full-review doors says, not epics. <!-- module:codex -->
 - **Every bot pull request, and every epic's assembled diff, gets a human-driven review first**: the agent wrote its own tests, and the bot's own review does not count. <!-- module:!codex -->
 

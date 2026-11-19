@@ -12,7 +12,7 @@ bounds it states rather than leaves to be discovered.
 | Kind | On a sync | In the project |
 | ---- | --------- | -------------- |
 | **owned** — hooks, launchers, agents, skills, the scripts `/specify` and Maestro's publisher run and their suites, the repository checks in `.github/scripts/`, `close-done-issues.yml`, the three `preview-*.yml` workflows, `terraform/modules/preview/` (`docs/previews.md`), the path rules `.claude/rules/skeleton-*.md`, `skeleton.mk`, `.skeleton/` (the sync, the renderer, the templates, the merge helpers), the skeleton's docs | overwritten; deleted when the skeleton deletes it, unless it was edited here; an active file of a module that is off is withheld (§ Modules) | never edited — a fix goes upstream. An owned directory's files overwrite a project's files of the same path; the project's other files there are left alone |
-| **rendered** — `gate.yml` | regenerated from the owned template in `.skeleton/templates/` and the project's `.skeleton/project.json` | never edited — the change goes in `project.json`, then `make skeleton-render` |
+| **rendered** — `gate.yml` and `gate-on-demand.yml` | regenerated from the owned template in `.skeleton/templates/` and the project's `.skeleton/project.json` | never edited — the change goes in `project.json`, then `make skeleton-render` |
 | **merged-settings** — `.claude/settings.json` | every entry `.skeleton/required-settings.json` lists that is missing or altered is added; nothing of the project's is reordered or removed, except an entry named in `retired.allow` or a clean copy of an off module's entry (§ Modules), which the sync prints when it removes it; a required `permissions.deny` entry the project lists in `.skeleton/settings-lift` is not added (§ Lifting a required deny) | the project's, beside the skeleton's required entries |
 | **merged-codex** — `.codex/rules/default.rules` | the block between `# skeleton:begin` and `# skeleton:end` is replaced — the Codex form of the `Bash` entries the skeleton requires in `settings.json` — and the sync refuses when that would drop a forbidden or prompt rule put inside it | everything below the block |
 | **merged-gitignore** — `.gitignore` | the block of `.skeleton/required-gitignore`, between `# oss-skeleton:gitignore:begin` and `# oss-skeleton:gitignore:end` — markers of its own, so a section of the project's between generic `skeleton:` markers stays its own — is replaced where it is; a file without one gets it appended after its last line, every line of its own left in place; an absent file becomes the block alone | every line outside the block |
@@ -36,7 +36,7 @@ Schema v3 is the header of `.skeleton/render`: a `toolchain.profiles` object —
 of shell lines or a `uses` action pinned by SHA with its tag — and optional
 keys: `runs_on` and `shards` (§ Runners and shards), the `gate` switches and
 `skip_paths` (§ Cheaper pull request runs), `gate.cache` (§ Restoring a toolchain
-cache in the gate), the `release_tags` block (rendered into `gate.yml`'s `push` trigger, its `tag verdict` job and its cache save condition: `docs/release-tags.md`), and the `preview`, `action_pins`, `docs_check`, `delivery` and `features` blocks, validated and never rendered (§ `project.json`, field by field). Nothing else is
+cache in the gate), the `release_tags` block (rendered into `gate.yml`'s `push` trigger, its `tag verdict` job and its cache save condition, and with `skip_pull_requests` out of its `pull_request` trigger and its flake check job: `docs/release-tags.md`), and the `preview`, `action_pins`, `docs_check`, `delivery` and `features` blocks, validated and never rendered (§ `project.json`, field by field). Nothing else is
 a key of the file. A hand edit of the rendered workflow fails `make harness`,
 which re-renders and compares, and the next sync would overwrite it anyway.
 `.skeleton/` is in the write boundary's deny core, so a Maestro run never edits
@@ -121,11 +121,12 @@ described in its own rows below the profiles.
 | `action_pins` | object | no | nothing: read by `verify-action-pins.sh` | `accepted_unverifiable`, a list (empty allowed) of `{org, accepted_by, accepted_on, reason}`: `org` a GitHub owner name, unique ignoring case; `accepted_by` and `reason` non-blank; `accepted_on` a real `YYYY-MM-DD`; any other key refused. `.skeleton/render_pins.py` is the one validator and reader; § Getting a `uses` SHA says what an entry accepts |
 | `docs_check` | object | no | nothing: read by `docs-check` and `make doctor` | a signed derogation from two `AGENTS.md` budgets: `root_max` and `outside_max`, integers from `docs-check`'s defaults (32768 and 8000) up to 1048576, `outside_max` at most `root_max`; `reason` (at most 300 characters) and `accepted_by` (at most 100) non-blank, with no format character (bidi controls, zero-width characters); `accepted_on` a real `YYYY-MM-DD`. All five or no block; optional `expires_on` (a real date from `accepted_on` to at most 180 days after it; an expired one is refused like any invalid block, the defaults holding) and `remediation_owner` (non-blank, at most 100, same rule as `accepted_by`); any other key refused. `.skeleton/render_docs.py` is the one validator and reader; § Raising the `AGENTS.md` ceilings says what it accepts |
 | `delivery` | object | no | nothing: read by `/specify` and `spec-check` through `render_delivery.py --limits` | the size limits of a delivery unit, every key optional: `min_implement_minutes` (default 45), `max_implement_minutes` (90), integers with `0 <= min < max <= 120`; `max_production_lines` (1000) and `max_risk_production_lines` (400), integers from 50 to 2000, the risk one at most the other. A boolean, string or float is refused, and any other key. § Sizing a delivery unit |
-| `release_tags` | object | no | `gate.yml`'s `push` trigger (`tags:` from `kinds`, `branches: [main]` unless `skip_default_branch_push`), a last job `tag verdict`, and a cache save a tag's run never meets | exactly the four keys below, any other refused; refused beside `gate.skip_make_all_job` and `gate.skip_tested_tree`; validated whatever the `release-tags` answer; `.skeleton/render_tags.py` is the one validator and reader: `docs/release-tags.md` § The `release_tags` block |
+| `release_tags` | object | no | `gate.yml`'s `push` trigger (`tags:` from `kinds`, `branches: [main]` unless `skip_default_branch_push`), a last job `tag verdict`, a cache save a tag's run never meets, and with `skip_pull_requests` no `pull_request` trigger and no flake check job | exactly the five keys below, any other refused; `skip_pull_requests` needs `skip_default_branch_push` and is refused beside eight gate keys; refused beside `gate.skip_make_all_job` and `gate.skip_tested_tree`; validated whatever the `release-tags` answer; `.skeleton/render_tags.py` is the one validator and reader: `docs/release-tags.md` § The `release_tags` block |
 | `release_tags.workflow` | string | yes | nothing: read by `ci-tag` | the workflow whose `required_jobs` make the verdict with gate.yml's `tag verdict`: `.github/workflows/<name>.yml` or `.yaml`, directly in that directory, opening with a letter or digit, at most 64 characters before the extension |
 | `release_tags.kinds` | list of strings | yes | the `tags:` filters, in the order staging, preprod, production | at least one, each a kind of `KINDS`, none twice |
 | `release_tags.required_jobs` | list of strings | yes | nothing: read by `ci-tag` | 1 to 64 unique job names as the jobs API reports them, each 1 to 100 characters, no space at either end, no `${{`, no control character; must hold `tag verdict` when `workflow` is `.github/workflows/gate.yml` |
 | `release_tags.skip_default_branch_push` | boolean | no, default `false` | `branches: [main]` left out of the `push` trigger | a push of `main` runs nothing in `gate.yml`, which then saves no `gate.cache` |
+| `release_tags.skip_pull_requests` | boolean | no, default `false` | with `true`, `gate.yml` holds `on.push.tags` alone: no `pull_request` trigger, no `flake check` job, no `concurrency`, `decide` or `tested tree`, and its harness and gate checkouts take no `fetch-depth`, so a project command that reads history on a tag sees a depth-1 checkout; the `push` comment says a tag's run is its only run; with `false` or absent, today's bytes | `true` needs `skip_default_branch_push: true`; refused beside `gate.skip_when_attested`, `skip_when_checked_by`, `route_harness`, `skip_paths`, `skip_flake_check_job`, `cancel_superseded_pr_runs`, `skip_draft_gate` and `cache`, each named with its reason. A project sets the key only by the adoption steps of `docs/release-tags.md`: the sync that renders it removes every pull request run of `gate.yml`, while a repository that still requires `make all`, `make harness` and `action pins` would leave every pull request pending, since nothing posts those checks any more |
 
 A step is a run step or a uses step, never both, and `RUN_STEP_KEYS` and
 `USES_STEP_KEYS` are the only keys either accepts. `FORBIDDEN_STEP_KEYS` (`env`,
@@ -765,30 +766,59 @@ runs it once, just before a pull request is marked ready
   runs no guard suite, so an attestation would stand for nothing and `make all`
   would run nowhere. `check` exits 2 and `run` stops there; add `harness-linux`
   to `PARALLEL`, or run `make all` by hand and post nothing.
+- **With `release_tags.skip_pull_requests` true, the mode changes the answers.**
+  GitHub tests no pull request then, so `check` says run on every one, whatever
+  `gate.skip_when_attested` says, and `check`'s one line and `run`'s last line carry
+  `release_tags.skip_pull_requests <code>:` after their word, which `land` acts on:
+  it runs the gate, posts the status `skeleton/local-gate` through `gate-attest
+  post`, or reports the on-demand run. The mode is on only when `render_tags.py
+  --declaration` accepts the block; a raw `true` it refuses is `config`. `PARALLEL`
+  must name `harness-linux` (whose `check` must pass) or, on Linux only,
+  `harness`. The script's header owns the codes and what each means.
 - **With the switch off, it says skip** unless `gate.skip_make_all_job` is
   `true` (it then says run, above). That is the default and this
   skeleton's own setting: CI reads no attestation, so a local run would save
   nothing, and the first full feedback on a pull request is CI's run when it is
   marked ready. That is intended. A project turns `skip_when_attested` on, with
   the `skip_draft_gate` it needs, to gain from a local run.
-- **`local-gate run`** takes one lock per clone: a `flock` on
-  `<git common dir>/skeleton-local-gate.lock`, held on a file descriptor the
-  script keeps open and `make all` inherits. Every linked worktree of the clone
-  shares it; two separate clones have two. The kernel drops it when the last
-  process holding that descriptor exits, so a killed run frees it with no
-  reclaim step; nothing is written to the file or deleted. A process `make all`
-  started that outlives it keeps the lock until it exits. Held, it says skip.
-  Under the lock it checks again, then runs plain `make all`, no variable and no
+- **`local-gate run`** takes one of its clone's slots, then its worktree's lock,
+  and never waits for either. A clone has N slots, 3 by default; a machine sets
+  N once with `git config --global skeleton.localGateSlots <n>`, a whole number
+  from 1 to 16, read from the global scope only (a value in a clone's, a
+  worktree's or the system config is ignored). Any other value, the empty one
+  included, says `cannot tell` and exits 2 before any lock and before
+  `make all`; so does a global config git cannot read (a file it may not open,
+  or no home directory), where it never falls back to the default of 3. Slot 1 is a `flock` on
+  `<git common dir>/skeleton-local-gate.lock` and slot k on
+  `skeleton-local-gate.<k>.lock`, held on a file descriptor the script keeps
+  open and `make all` inherits; the first free slot wins, and with none free it
+  says skip. The worktree lock is a `flock` on
+  `<git dir>/skeleton-local-gate.worktree.lock`, also inherited, so two runs
+  never gate one worktree. Every linked worktree of a clone shares its slots;
+  two separate clones have their own, so the total across clones and projects on
+  one machine is not bounded. The kernel drops each lock when the last process
+  holding its descriptor exits, so a killed run frees both with no reclaim step;
+  nothing is written to the lock files or deleted. A process `make all` started
+  that outlives it keeps both locks until it exits. Two worktrees at one tree can
+  both run: that wastes a run but is safe, records are keyed by tree.
+  **The condition, now every machine's by default**: a project's gate targets
+  must not contend across worktrees for a real resource (a fixed port, a shared
+  database or schema, a Docker container, volume or network name, or a fixed
+  path outside the worktree). The skeleton's own targets meet it, and nothing
+  checks it: a machine where it fails sets `skeleton.localGateSlots` to 1. The
+  decision is docs/decisions/2026-11-19-local-gate-slots.md.
+  Under its locks it checks again, then runs plain `make all`, no variable and no
   flag, which records the tree through `ATTEST_WHOLE_GATE` and `gate-attest`, and
   reports whether that record exists: 0 recorded (post it), 1 skip, 2 cannot
   tell, 3 `make all` failed, 4 it passed and recorded nothing (the tree or `HEAD`
   moved during the run, or a variable or `-i` reached `make` through
   `MAKEFLAGS`).
-- **What it guarantees**: never again on a tree it already recorded, and never
-  two at once in one clone. A failed run is run again once fixed, exit 4 leaves
+- **What it guarantees**: never again on a tree it already recorded, never two
+  on one worktree, and at most N at once in one clone. A failed run is run again once fixed, exit 4 leaves
   the tree runnable, a changed tree is a new tree, and a default branch that
   moves after the run is left to CI, whose verdict refuses a stale base
-  (condition 4b above), and is never chased with a second run. It does not check
+  (condition 4b above; in the tags-only mode no pull request run exists, and the
+  tag's run is the net), and is never chased with a second run. It does not check
   the local toolchain against CI's pins.
 
 #### Jobs a project does not run in CI
@@ -1264,10 +1294,10 @@ given ref, write `git show <ref>:.skeleton/project.json` to a file and pass it.
 
 ### What `make skeleton-render` writes
 
-It rewrites `.github/workflows/gate.yml` in full, from the template in
-`.skeleton/templates/` and this file. A hand edit of it is lost the next time it
-runs, and fails `make harness` until then. The change goes in `project.json`,
-followed by `make skeleton-render`, and the two files are committed together.
+It rewrites `.github/workflows/gate.yml` and `.github/workflows/gate-on-demand.yml`
+in full, each from its template in `.skeleton/templates/` and this file. A hand
+edit of either is lost the next time it runs, and fails `make harness` until then. The change goes in `project.json`,
+followed by `make skeleton-render`, and `project.json` and the rendered workflows are committed together.
 A project whose `Makefile` does not include `skeleton.mk` has no
 `skeleton-render` target of its own: run `make -f skeleton.mk skeleton-render`.
 
