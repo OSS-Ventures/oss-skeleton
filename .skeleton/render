@@ -303,6 +303,7 @@ skip instead.
 test, one line when a step carries `packages_token` —
 `not_ready="private packages need a token this job never holds"` — so that job
 skips with that summary line rather than fail its install; nothing otherwise.
+gate-on-demand.yml reuses it to FAIL its readiness step with that text.
 
 The others place the gate job's shape (render_gate.py; render_cache.py for `cache`). Without `shards`
 or `gate` they render exactly today's single job, so a project that sets none keeps its bytes.
@@ -332,6 +333,16 @@ permission, token or cache, its checkout of depth 0 and `ci-tag verdict` fed the
 nothing otherwise.
 `schedule-trigger`: under `on:`, with `skip_tested_tree` the nightly
 `schedule` (NIGHTLY_CRON); nothing otherwise.
+
+`on-demand-gate-head`, `toolchain-on-demand`, `on-demand-gate-run` and `on-demand-aggregate`: gate-on-demand.yml's
+make all job (render_on_demand.py), a workflow a person starts by hand for one pull request. `on-demand-gate-head`
+is the job head (its id, `name: "gate on demand: make all"`, `needs: resolve`, `permissions: contents: read`), or
+each leg's with its matrix under shards. `toolchain-on-demand` is the `toolchain-gate` slot's steps under
+ROLE_IF["gate"] alone (never the skip_paths decision), a shard's profile still on its legs, and never the packages
+token. `on-demand-gate-run` is `make all`, or a leg's `make gate-shard` with its targets through `env`.
+`on-demand-aggregate` is, under shards, the job that keeps the name `make all` and fails unless every leg
+succeeded; nothing otherwise. The workflow reuses `runs-on`, `harness-timeout`, `gate-timeout` and
+`flake-packages-skip`, the last to fail its readiness step where gate.yml's flake check skips.
 `decide-job`: first in `jobs`, the `decide` job — its `if` (the events its
 halves read, no draft under `skip_draft_gate`), read-only `permissions` each
 only with the switch that needs it, the outputs SKIP_HARNESS_OUTPUT,
@@ -822,6 +833,8 @@ DOCS = _load_sibling("render_docs")
 DELIVERY = _load_sibling("render_delivery")
 FEATURES = _load_sibling("render_features")
 TAGS = _load_sibling("render_tags")
+# Reads `_steps_lines` and the profiles at call time: it loads before they are defined.
+ON_DEMAND = _load_sibling("render_on_demand")
 # The top-level keys a v1 or v2 file predates: refused there, so a migration never invents them.
 V3_TOP_KEYS = GATE.V3_TOP_KEYS + ("preview", PINS.BLOCK, DOCS.BLOCK, DELIVERY.BLOCK, FEATURES.BLOCK, TAGS.BLOCK)
 
@@ -879,17 +892,18 @@ def toolchain_lines(config, role, token=True):
     return _steps_lines(role_steps(config, role), ROLE_IF.get(role), token)
 
 
-def gate_toolchain_lines(config):
+def gate_toolchain_lines(config, condition=None, token=True):
     """The make all job's steps, under its condition: readiness and, with skip_paths, the decision's. With
     shards, each shard's profile follows `base`, its steps also conditioned on the legs of the shards naming it,
-    so every leg installs `base`, its own profile, then `gate`."""
-    condition = GATE.gate_step_if(config)
+    so every leg installs `base`, its own profile, then `gate`. `condition` and `token` are for the job that
+    gates on readiness alone and never holds the packages token (render_on_demand.py)."""
+    condition = GATE.gate_step_if(config) if condition is None else condition
     lines = ()
     for profile in ROLE_PROFILES["gate"]:
-        lines += _steps_lines(config["profiles"][profile], condition)
+        lines += _steps_lines(config["profiles"][profile], condition, token)
         if profile == BASE_PROFILE:
             for named, shards in config["shard_profiles"]:
-                lines += _steps_lines(config["profiles"][named], condition + GATE.shard_condition(shards))
+                lines += _steps_lines(config["profiles"][named], condition + GATE.shard_condition(shards), token)
     return lines
 
 
@@ -936,6 +950,10 @@ def _build_slots():
                   "gate-cache-restore": gate_cache_restore_lines, "gate-cache-save": gate_cache_save_lines})
     # The release_tags block's shapes (render_tags.py): the push trigger and the verdict of a tag's run.
     slots.update({"push-trigger": TAGS.push_trigger_lines, "tag-verdict-job": TAGS.tag_verdict_job_lines})
+    # gate-on-demand.yml's shapes (render_on_demand.py); it reuses runs-on, harness-timeout, gate-timeout and
+    # flake-packages-skip, the last to fail its readiness step where gate.yml's flake job skips.
+    slots.update({"on-demand-gate-head": ON_DEMAND.gate_head_lines, "toolchain-on-demand": ON_DEMAND.toolchain_lines,
+                  "on-demand-gate-run": ON_DEMAND.gate_run_lines, "on-demand-aggregate": ON_DEMAND.gate_aggregate_lines})
     # The proof switches' shapes (render_proof.py).
     slots.update({"schedule-trigger": PROOF.schedule_trigger_lines, "decide-job": PROOF.decide_job_lines,
                   "tested-tree-job": PROOF.tested_tree_job_lines, "gate-ran": PROOF.gate_ran_lines,
