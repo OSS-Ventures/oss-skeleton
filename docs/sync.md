@@ -776,8 +776,9 @@ runs it once, just before a pull request is marked ready
   N once with `git config --global skeleton.localGateSlots <n>`, a whole number
   from 1 to 16, read from the global scope only (a value in a clone's, a
   worktree's or the system config is ignored). Any other value, the empty one
-  included, or a global config git cannot read, says `cannot tell` and exits 2
-  before any lock and before `make all`. Slot 1 is a `flock` on
+  included, says `cannot tell` and exits 2 before any lock and before
+  `make all`; so does a global config git cannot read (a file it may not open,
+  or no home directory), where it never falls back to the default of 3. Slot 1 is a `flock` on
   `<git common dir>/skeleton-local-gate.lock` and slot k on
   `skeleton-local-gate.<k>.lock`, held on a file descriptor the script keeps
   open and `make all` inherits; the first free slot wins, and with none free it

@@ -139,7 +139,11 @@ read_slots() {
     local v rc
     v=$(git config --global --get "$SLOTS_KEY" 2>&1); rc=$?
     case $rc in
-        1) SLOTS=$SLOTS_DEFAULT; return 0 ;;
+        1) # Unset prints nothing; an unreadable file prints git's warning and exits 1 too.
+           if [ -n "$v" ]; then
+               echo "cannot tell: git config --global $SLOTS_KEY could not be read: $(printf '%s\n' "$v" | head -n 1)"; return 2
+           fi
+           SLOTS=$SLOTS_DEFAULT; return 0 ;;
         0) case $v in
                [1-9] | [1-9][0-9]) if [ "$v" -le "$SLOTS_MAX" ]; then SLOTS=$v; return 0; fi ;;
            esac
@@ -189,8 +193,9 @@ take_slot() {
 
 # The worktree's own lock, on fd 8, after the slot; never waits.
 take_worktree_lock() {
-    local path rc err
-    path=$(git rev-parse --absolute-git-dir 2>/dev/null)/$WORKTREE_LOCK_NAME
+    local path rc err gitdir
+    gitdir=$(git rev-parse --absolute-git-dir 2>/dev/null) && [ -n "$gitdir" ] || { echo "cannot tell: no git dir for this worktree"; return 2; }
+    path=$gitdir/$WORKTREE_LOCK_NAME
     if ! { exec 8>>"$path"; } 2>/dev/null; then
         echo "cannot tell: cannot open the lock $path"; return 2
     fi

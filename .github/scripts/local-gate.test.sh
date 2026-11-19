@@ -357,15 +357,23 @@ close_fifos
 no_slots
 
 # The wrapper killed alone: make still holds fd 9.
-fixture w || exit 1; W=$TMP/w; WCD=$(common_dir "$W")
+fixture w || exit 1; W=$TMP/w; WCD=$(common_dir "$W"); wt "$W" ww2 || exit 1
 open_fifos
 LG_FIXTURE=block bg "$W" wa run
 wait_ready
 kill -9 "$(pid_of wa)"; wait_alldone
 LG_FIXTURE=pass lg "$W" run
 check "the wrapper SIGKILLed alone, make still blocked: run B is 1 at the worktree lock make inherited" '[ "$rc" = 1 ] && grep -q "skeleton-local-gate.worktree.lock" <<<"$out"'
+# The slot side, with one slot and another worktree: make still holds fd 9 too.
+set_slots 1
+LG_FIXTURE=pass lg "$TMP/ww2" run
+check "the wrapper SIGKILLed alone, one slot: a run in another worktree is 1 at the slot make inherited" \
+    '[ "$rc" = 1 ] && grep -qF "another local-gate run holds $WCD/skeleton-local-gate.lock" <<<"$out"'
 release
 check "make released: the blocking flock returns" 'lock_free "$WCD"'
+LG_FIXTURE=pass lg "$TMP/ww2" run
+check "make released, one slot: the run in the other worktree exits 0 (must remain allowed)" '[ "$rc" = 0 ]'
+no_slots
 echo y >> "$W/tracked.txt"; save "$W" edit2
 LG_FIXTURE=pass lg "$W" run
 check "then a committed edit and run C: exit 0" '[ "$rc" = 0 ]'
@@ -386,14 +394,21 @@ check "the lock file still exists, same inode, size 0" '[ "$before" = "$after" ]
 close_fifos
 
 # A child of make that outlives it keeps the lock.
-fixture k || exit 1; K=$TMP/k; KCD=$(common_dir "$K")
+fixture k || exit 1; K=$TMP/k; KCD=$(common_dir "$K"); wt "$K" kw2 || exit 1
 open_fifos
 LG_FIXTURE=child lg "$K" run
 check "surviving child: run A exits 0" '[ "$rc" = 0 ]'
 echo z >> "$K/tracked.txt"; save "$K" edit3
 LG_FIXTURE=pass lg "$K" run
 check "the child holds the locks: run B is 1 at the worktree lock" '[ "$rc" = 1 ] && grep -q "skeleton-local-gate.worktree.lock" <<<"$out"'
+set_slots 1
+LG_FIXTURE=pass lg "$TMP/kw2" run
+check "the child holds the slot too: with one slot, a run in another worktree is 1 at the slot" \
+    '[ "$rc" = 1 ] && grep -qF "another local-gate run holds $KCD/skeleton-local-gate.lock" <<<"$out"'
 release; wait_done
+LG_FIXTURE=pass lg "$TMP/kw2" run
+check "child released, one slot: the run in the other worktree exits 0 (must remain allowed)" '[ "$rc" = 0 ]'
+no_slots
 LG_FIXTURE=pass lg "$K" run
 check "child released: run C exits 0" '[ "$rc" = 0 ]'
 close_fifos
@@ -460,6 +475,23 @@ for v in 0 17 abc 2x 01 ""; do
     lg "$SV" check
     check "value '$v': check still exits 0 with run:" '[ "$rc" = 0 ] && grep -q "^run: " <<<"$out"'
 done
+# A global config git cannot read exits 1 like "unset" but prints a warning: refused, never 3 slots.
+# (An empty readable config meaning three slots is pinned by the "unset" cases above.)
+if [ "$(id -u)" = 0 ]; then
+    echo "  skip unreadable global config case: running as root, the file stays readable"; skipped=$((skipped + 1))
+else
+    : > "$LG_LOG"; chmod 000 "$TMP/gitconfig"
+    LG_FIXTURE=pass lg "$SV" run
+    chmod 600 "$TMP/gitconfig"
+    check "an unreadable global config: run exits 2 naming could not be read, before make all" \
+        '[ "$rc" = 2 ] && grep -qF "cannot tell: git config --global skeleton.localGateSlots could not be read: " <<<"$out" && [ "$(log_lines)" = 0 ]'
+fi
+# No HOME and no GIT_CONFIG_GLOBAL: git exits 128; HOME and XDG_CONFIG_HOME point into the temp dir.
+: > "$LG_LOG"
+out=$(cd "$SV" && LG_FIXTURE=pass env -u HOME -u GIT_CONFIG_GLOBAL XDG_CONFIG_HOME="$TMP/nohome" GIT_CONFIG_NOSYSTEM=1 \
+    PATH="$TMP/bin:$PATH" bash "$SCRIPT" run 2>&1); rc=$?
+check "no HOME and no GIT_CONFIG_GLOBAL: run exits 2 naming could not be read, before make all" \
+    '[ "$rc" = 2 ] && grep -qF "could not be read: " <<<"$out" && [ "$(log_lines)" = 0 ]'
 set_slots 1
 LG_FIXTURE=pass lg "$SV" run
 check "value 1: run exits 0 (must remain allowed)" '[ "$rc" = 0 ]'
