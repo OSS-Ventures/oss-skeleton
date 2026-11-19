@@ -161,6 +161,10 @@ for s in nouveau 'sens changé' inchangé; do
 done
 check "at most 4 questions per AskUserQuestion call" has 'at most 4 questions per call'
 
+echo "skeleton-sync: a long run is not cut by the Bash tool's default timeout"
+check "the preview runs with timeout: 600000" has 'with the Bash tool'"'"'s `timeout: 600000` and tell the human the preview takes about two minutes'
+check "the real sync runs with timeout: 600000" has 'with the Bash tool'"'"'s `timeout: 600000` and tell the human the sync takes about two minutes'
+
 echo "skeleton-sync: hygiene"
 check "no other project's name in the skill" none "$(grep -niE 'v[e]la|st[e]ero' "$SKILL")"
 check "no --no-verify" none "$(grep -n -- '--no-verify' "$SKILL")"

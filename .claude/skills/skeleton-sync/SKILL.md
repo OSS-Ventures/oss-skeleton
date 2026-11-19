@@ -129,6 +129,8 @@ Shortened here: the real file holds one key per catalogue slug, a boolean each, 
 
 ## 7. Preview — nothing written
 
+Run it with the Bash tool's `timeout: 600000` and tell the human the preview takes about two minutes: the default 2-minute timeout cuts a mature project's run short.
+
 ```bash
 "$SK/.skeleton/sync" --preview --features-from "$A" "$P"
 "$SK/.skeleton/sync" --preview --features-from "$A" --retire module-<slug> "$P"   # once consented, below
@@ -169,7 +171,7 @@ Otherwise show every such path to the human, then ask, one question per path (at
 
 ## 9. The real sync
 
-The exact arguments of the last preview, without `--preview`:
+The exact arguments of the last preview, without `--preview`. Run it with the Bash tool's `timeout: 600000` and tell the human the sync takes about two minutes.
 
 ```bash
 "$SK/.skeleton/sync" --features-from "$A" [--retire module-<slug>|<group>]… [--replace-owned] "$P"

@@ -1703,10 +1703,13 @@ has_include() { grep -q '^include skeleton.mk' "$DST/Makefile" 2>/dev/null; }
 has_parallel() {
     grep -qE '^((override|export)[[:space:]]+)*PARALLEL[[:space:]]*(::?|[+?!])?=[[:space:]]*[^[:space:]#]' "$DST/Makefile" 2>/dev/null
 }
-skeleton_makefile_moved() {  # since the last sync: true when unknown
+skeleton_moved() {  # <path> — since the last sync: true when unknown
     [ -n "$OLD_SOURCE" ] || return 0
-    ! git -C "$SRC" diff --quiet "$OLD_SOURCE" "$SOURCE_SHA" -- Makefile 2>/dev/null
+    ! git -C "$SRC" diff --quiet "$OLD_SOURCE" "$SOURCE_SHA" -- "$1" 2>/dev/null
 }
+skeleton_makefile_moved() { skeleton_moved Makefile; }
+# Whether the lock's commit is one the skeleton checkout holds, so a diff from it can be shown.
+have_old_source() { [ -n "$OLD_SOURCE" ] && git -C "$SRC" cat-file -e "$OLD_SOURCE^{commit}" 2>/dev/null; }
 # Whether the project's Makefile has a rule for target $1: a line opening
 # with the name and a colon, never a variable of that name assigned with any
 # of make's operators (`:=`, `::=`, `:::=`, `+=`, `?=`, `!=`, `=`).
@@ -1781,15 +1784,30 @@ makefile_delta=""
 if has_include && has_parallel; then
     if ! skeleton_makefile_moved; then
         review_drop Makefile
-    elif [ -n "$OLD_SOURCE" ] && git -C "$SRC" cat-file -e "$OLD_SOURCE^{commit}" 2>/dev/null; then
+    elif have_old_source; then
         makefile_delta=1
     fi
+fi
+# Any other seeded file differs from the skeleton's by the project's own edits
+# as much as by the skeleton's: with the lock's commit at hand, it is listed
+# only when the skeleton's copy moved since, and then as that change. A
+# symlink stays listed, and so does a file with no commit to compare from. A
+# manifest that changed since may have made a path seeded without its bytes
+# moving, so then every file is listed whole, as before.
+seeded_delta=()
+if have_old_source && git -C "$SRC" diff --quiet "$OLD_SOURCE" "$SOURCE_SHA" -- .skeleton/manifest 2>/dev/null; then
+    for f in ${review[@]+"${review[@]}"}; do
+        [ "$f" != Makefile ] && [ ! -L "$DST/$f" ] || continue
+        if skeleton_moved "$f"; then seeded_delta+=("$f"); else review_drop "$f"; fi
+    done
 fi
 if [ ${#review[@]} -gt 0 ]; then
     echo "sync: these seeded files differ from the skeleton and were left alone — diff them by hand:"
     for f in "${review[@]}"; do
         if [ "$f" = Makefile ] && [ -n "$makefile_delta" ]; then
             echo "      git -C '$SRC' diff $OLD_SOURCE..$SOURCE_SHA -- Makefile    # what the skeleton's Makefile changed since the last sync"
+        elif in_list "$f" ${seeded_delta[@]+"${seeded_delta[@]}"}; then
+            echo "      git -C '$SRC' diff $OLD_SOURCE..$SOURCE_SHA -- '$f'    # what the skeleton changed in it since the last sync"
         else
             echo "      git -C '$SRC' show $SOURCE_SHA:'$f' | diff - '$DST/$f'"
         fi
@@ -1870,7 +1888,7 @@ if [ -f "$FIELDS" ] && [ -f "$DST/AGENTS.md" ]; then
     offflag=(); [ ${#FEATURES_OFF[@]} -eq 0 ] || offflag=(--off "${FEATURES_OFF[*]}")
     if added=$(python3 "$FIELDS" ${offflag[@]+"${offflag[@]}"} "$TREE/AGENTS.md" "$DST/AGENTS.md" ${previous[@]+"${previous[@]}"} 2>"$GEN/err"); then
         if [ -n "$added" ]; then
-            echo "sync: the skeleton's § Project has fields this AGENTS.md's § Project lacks — the sync never writes § Project, so add each by hand (a ### heading with what the skeleton puts under it; all of it: git -C '$SRC' show $SOURCE_SHA:AGENTS.md):"
+            echo "sync: the skeleton's § Project has fields this AGENTS.md's § Project lacks — the sync never writes § Project, so add each by hand; fields are matched by name; a field kept under another name counts as missing — rename the line to the skeleton's field name (a ### heading with what the skeleton puts under it; all of it: git -C '$SRC' show $SOURCE_SHA:AGENTS.md):"
             printf '%s\n' "$added" | sed 's/^/      /'
         fi
     else
