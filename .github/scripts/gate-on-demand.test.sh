@@ -313,8 +313,11 @@ done
 
 # gh missing from PATH: refused (exit 1, the pull request cannot be read), no output written, no crash
 nogh() { local e=(); while [[ $1 != -- ]]; do e+=("$1"); shift; done; shift
-  (cd "$tree" && env -i PATH=/usr/bin:/bin HOME="$tmp/home" "FAKE_GH_LOG=$GHLOG" "FX=$FX" "${e[@]}" bash "$script" "$@"); }
-PATH=/usr/bin:/bin command -v gh > /dev/null && fail "the no-gh PATH still holds gh"
+  (cd "$tree" && env -i PATH="$NOGH" HOME="$tmp/home" "FAKE_GH_LOG=$GHLOG" "FX=$FX" "${e[@]}" bash "$script" "$@"); }
+# A directory of links to exactly what the script needs, gh aside: a system directory may hold gh (a hosted runner does).
+NOGH=$tmp/nogh; mkdir -p "$NOGH"
+for t in bash dirname python3 jq; do ln -s "$(command -v "$t")" "$NOGH/$t"; done
+PATH=$NOGH command -v gh > /dev/null && fail "the no-gh PATH still holds gh"
 fresh
 expect "resolve, gh missing" 1 nogh "${RES[@]}" -- resolve
 [[ ! -s $OUTF ]] || fail "resolve, gh missing: wrote GITHUB_OUTPUT"
