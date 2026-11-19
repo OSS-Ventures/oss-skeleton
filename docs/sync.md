@@ -655,7 +655,11 @@ commit's parents, the compare file cap, check runs that list re-runs with their
 app id, statuses newest first with their creator, and the permission endpoint under
 the job token. Each acceptance and each refusal stays unvalidated until a
 downstream canary has seen it on real GitHub; treat both as unproven before
-turning one on.
+turning one on. One exception, observed once on one downstream project and
+reported by its own session: the attestation of `skip_when_attested` was
+accepted (a local `make all`, `gate-attest post` and `gh pr ready` made the
+ready run show `skeleton/local-gate` passing and `gate decision` passing). Its
+refusals, and every check-run case, stay unobserved.
 
 A pull request whose head already carries a proof that `make all` passed on it
 may skip its own `make harness` and `make all`. Two sources, each its own key,
