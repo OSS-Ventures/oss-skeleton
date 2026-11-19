@@ -287,18 +287,30 @@ over its limit.
 
 #### Skipping CI on what Maestro's gate already passed
 
-Maestro's gate runs `make all` before it publishes, and a project may let CI rely
-on it: `gate.skip_when_checked_by` in `.skeleton/project.json` takes
-`{"app_id": <the Maestro GitHub App's id>, "check": "maestro/gate"}`, and a
-pull request head carrying a green `maestro/gate` check run from that app then
-skips `make harness` and `make all` (`docs/sync.md` § Trusting a gate already run
-on the head). The app id is the project's own to supply, from its Maestro and
-GitHub App configuration: this repository does not know it, and ships no value.
+**Not available today: Maestro posts no `maestro/gate` check.** Its publisher
+no longer has the route that posted it, and its GitHub App holds `Checks:
+Read-only`, because a step's own code on the build machine could forge a green
+one (reported by Maestro's own session from its code, and matched by a
+downstream project that found no such check run or status on Maestro pull
+request heads; not observed from this repository). Until Maestro posts it
+again, a project does not set `gate.skip_when_checked_by` for Maestro: a pull
+request Maestro builds runs `make harness` and `make all` in CI when it is
+marked ready, and the one proof left is the local attestation
+(`gate.skip_when_attested`, `docs/sync.md` § Trusting a gate already run on the
+head). An `app_id` set anyway skips nothing: an absent check is no proof.
 
-- **Experimental.** The check name and the app id are what a consuming project
-  reads today; that Maestro posts the check on the head under that name has not
-  been observed here, and `gate-verdict` is unvalidated on real GitHub until a
-  downstream canary has seen each acceptance and refusal.
+What the switch does, for the day the check returns or for another app that
+posts one: Maestro's gate runs `make all` before it publishes, and
+`gate.skip_when_checked_by` in `.skeleton/project.json` takes
+`{"app_id": <the GitHub App's id>, "check": "maestro/gate"}`; a pull request
+head carrying a green check run of that name from that app then skips
+`make harness` and `make all`. The app id is the project's own to supply, from
+its Maestro and GitHub App configuration: this repository does not know it, and
+ships no value.
+
+- **Experimental.** `gate-verdict` is unvalidated on real GitHub until a
+  downstream canary has seen each acceptance and refusal; no check-run case has
+  been observed.
 - **A red `maestro/gate` vetoes.** With `skip_when_attested` set too, a failed,
   pending or neutral Maestro check makes the verdict `gated=false` whatever a
   local attestation says; only an absent one falls through to it.

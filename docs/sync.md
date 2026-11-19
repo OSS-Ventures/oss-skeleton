@@ -670,6 +670,8 @@ either or both, read by `.github/scripts/gate-verdict` in the `gate decision` jo
 
 - **(a) `skip_when_checked_by`**: a GitHub App's check run, `{"app_id": <int>,
   "check": "<name>"}`. The check run of that name from that app is green on the head.
+  Maestro posts no such check today (`docs/maestro.md` § Skipping CI on what
+  Maestro's gate already passed), so for a Maestro pull request only (b) can hold.
 - **(b) `skip_when_attested`**: the commit status `skeleton/local-gate`, which
   `.github/scripts/gate-attest post` writes after a developer's `make all` passed
   on exactly that tree. It needs `skip_draft_gate`: the status is posted after
