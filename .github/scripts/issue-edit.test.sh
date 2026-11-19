@@ -235,7 +235,9 @@ check "maestro:go gone, the epic's PR open and Refs the lot: refused" [ "$CODE" 
 check "  …and nothing edited" not_edited
 check "  …pointing to --relaunch" has "issue-edit --relaunch 967"
 check "  …naming the branch fix for a code finding" has "fixed on its branch"
-check "  …defining finished: newest status neither Running nor Stopped" has "neither Running nor Stopped; a stopped run is not finished"
+check "  …stating a stopped run is not finished" has "a stopped run is not finished"
+check "  …telling the agent to ask the human when in doubt" has "ask the human"
+check "  …naming the doc bullet that owns the definition" has "A finished run is not relaunched for a code finding"
 reset; status 12 '**Stopped** by `/maestro stop`.'; sed -i.bak 's/"labels": \[\]/"labels": [{"name": "maestro:pr-open"}]/' "$FIX/12.view"; run 12 --add-label x
 check "a stopped run with maestro:pr-open: refused" [ "$CODE" = 1 ]
 check "  …never offering the branch fix without the qualifier" has "a stopped run is not finished"

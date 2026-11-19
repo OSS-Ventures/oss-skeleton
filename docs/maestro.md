@@ -198,7 +198,10 @@ behaviour, not a setting to copy:
   conflicts with the default branch are the human's from then on; and never
   `/maestro retry` a pull request carrying a fix, because a retry publishes the
   same result again and whether it overwrites the fix is unverified. What the
-  status comment reads during a resync is also unverified.
+  status comment reads during a resync is also unverified. "No resync is running"
+  has no check an agent can make: when a resync may be running (a merge to the
+  default branch just happened and Maestro has the pull request open), ask the
+  human instead of pushing.
 - **A lot of an open epic labelled on its own is refused**, with a comment
   pointing at the epic; `epic.allow_lone_lot: true` admits it.
 - **`gate.ready`, optional**: one command run before the first step, on the
