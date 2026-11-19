@@ -190,7 +190,11 @@ render_features.py, loaded the same way; `.skeleton/features` is its CLI.
 workflow and jobs that make a tag's verdict, and whether a push to the default branch is suppressed —
 
     "release_tags": {"workflow": ".github/workflows/<file>.yml", "kinds": ["staging", ...],
-                     "required_jobs": ["<job>", ...], "skip_default_branch_push": <bool>}
+                     "required_jobs": ["<job>", ...], "skip_default_branch_push": <bool>,
+                     "skip_pull_requests": <bool>}
+
+`skip_pull_requests` needs `skip_default_branch_push` and is refused beside eight gate keys, each named with its
+reason (render_tags.py TAGS_ONLY_REFUSED); it renders nothing yet.
 
 Its table of kinds, its rules and its reader (`render_tags.py --declaration`, `--kind`, `--select`) live in
 render_tags.py, loaded the same way.

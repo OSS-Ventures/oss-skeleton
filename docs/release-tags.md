@@ -26,7 +26,7 @@ The opt-in module `release-tags`, rev 1, off by default. The rules live in `.ske
 
 ## The `release_tags` block
 
-The block is declared in `.skeleton/project.json`, with four keys and their bounds as in the `docs/sync.md` § `project.json`, field by field rows: `workflow`, `kinds`, `required_jobs` and `skip_default_branch_push`. It is refused beside `gate.skip_make_all_job` and beside `gate.skip_tested_tree`, because the module has no nightly run. It is validated whatever the module's answer.
+The block is declared in `.skeleton/project.json`, with five keys and their bounds as in the `docs/sync.md` § `project.json`, field by field rows: `workflow`, `kinds`, `required_jobs`, `skip_default_branch_push` and `skip_pull_requests`. `skip_pull_requests` needs `skip_default_branch_push: true` and is refused beside `gate.skip_when_attested`, `skip_when_checked_by`, `route_harness`, `skip_paths`, `skip_flake_check_job`, `cancel_superseded_pr_runs`, `skip_draft_gate` and `cache`, each named with its reason; it renders nothing yet, so `gate.yml` renders as with `false` and still holds the flake check and the pull request runs. A project sets it only by the adoption steps of this document (written by the second series): set earlier, the sync that later brings the tags-only trigger would drop the pull request runs while the repository still requires `make all`, `make harness` and `action pins`, and every pull request would stay pending. The block is refused beside `gate.skip_make_all_job` and beside `gate.skip_tested_tree`, because the module has no nightly run. It is validated whatever the module's answer.
 
 `python3 -I .skeleton/render_tags.py --declaration .skeleton/project.json` prints the declaration as one JSON line. It exits 0 for a valid block, 1 when the block is absent and 2 when it is invalid or unreadable.
 
@@ -36,13 +36,13 @@ Example (a), a project's own workflow, staging only, push of `main` dropped:
 "gate": {"cancel_superseded_pr_runs": true, "skip_draft_gate": true},
 "release_tags": {"workflow": ".github/workflows/ci.yml", "kinds": ["staging"],
                  "required_jobs": ["coverage", "integration (rest)", "engine"],
-                 "skip_default_branch_push": true}
+                 "skip_default_branch_push": true, "skip_pull_requests": false}
 ```
 
 Its `--declaration` line, whose `checks` ends with the gate's own verdict:
 
 ```json
-{"workflow": ".github/workflows/ci.yml", "kinds": ["staging"], "required_jobs": ["coverage", "integration (rest)", "engine"], "skip_default_branch_push": true, "checks": [[".github/workflows/ci.yml", ["coverage", "integration (rest)", "engine"]], [".github/workflows/gate.yml", ["tag verdict"]]]}
+{"workflow": ".github/workflows/ci.yml", "kinds": ["staging"], "required_jobs": ["coverage", "integration (rest)", "engine"], "skip_default_branch_push": true, "skip_pull_requests": false, "checks": [[".github/workflows/ci.yml", ["coverage", "integration (rest)", "engine"]], [".github/workflows/gate.yml", ["tag verdict"]]]}
 ```
 
 Example (b), everything in `gate.yml`:

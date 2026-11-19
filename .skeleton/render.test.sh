@@ -726,11 +726,23 @@ check "render_tags --kind still answers in the same run (must remain allowed)" '
 # --declaration: the block, read through render's strict loader.
 python3 -I "$TAGS" --declaration "$TMP/rt-ok.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration prints one line, kinds in table order, the gate check added" \
-    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/err" ] && [ "$(cat "$TMP/out")" = "{\"workflow\": \".github/workflows/ci.yml\", \"kinds\": [\"staging\", \"production\"], \"required_jobs\": [\"coverage\"], \"skip_default_branch_push\": false, \"checks\": [[\".github/workflows/ci.yml\", [\"coverage\"]], [\".github/workflows/gate.yml\", [\"tag verdict\"]]]}" ]'
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/err" ] && [ "$(cat "$TMP/out")" = "{\"workflow\": \".github/workflows/ci.yml\", \"kinds\": [\"staging\", \"production\"], \"required_jobs\": [\"coverage\"], \"skip_default_branch_push\": false, \"skip_pull_requests\": false, \"checks\": [[\".github/workflows/ci.yml\", [\"coverage\"]], [\".github/workflows/gate.yml\", [\"tag verdict\"]]]}" ]'
 rt_json '"release_tags": {"workflow": ".github/workflows/gate.yml", "kinds": ["preprod"], "required_jobs": ["tag verdict", "make all"], "skip_default_branch_push": true}' "$TMP/rt-gate.json"
 python3 -I "$TAGS" --declaration "$TMP/rt-gate.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration with gate.yml as the workflow holds one check" \
     '[ "$rc" -eq 0 ] && grep -qF "\"checks\": [[\".github/workflows/gate.yml\", [\"tag verdict\", \"make all\"]]]}" "$TMP/out" && grep -qF "\"skip_default_branch_push\": true" "$TMP/out"'
+rt_json '"release_tags": {"workflow": ".github/workflows/ci.yml", "kinds": ["staging"], "required_jobs": ["coverage"], "skip_default_branch_push": true, "skip_pull_requests": true}' "$TMP/rt-tags-only.json"
+python3 -I "$TAGS" --declaration "$TMP/rt-tags-only.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_tags --declaration prints skip_pull_requests true after skip_default_branch_push" \
+    '[ "$rc" -eq 0 ] && grep -qF "\"skip_default_branch_push\": true, \"skip_pull_requests\": true" "$TMP/out"'
+python3 -I "$TAGS" --declaration "$FX/invalid/release-tags-skip-prs-beside-cache.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_tags --declaration: skip_pull_requests beside gate.cache exits 2" \
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "refused beside \`gate.cache\`" "$TMP/err"'
+render_to "$TMP/rt-tags-only.json" "$TMP/rt-tags-only-out"
+sed 's/"skip_pull_requests": true/"skip_pull_requests": false/' "$TMP/rt-tags-only.json" > "$TMP/rt-tags-off.json"
+render_to "$TMP/rt-tags-off.json" "$TMP/rt-tags-off-out"
+check "skip_pull_requests renders nothing yet: true and false give the same templates" \
+    'diff -r "$TMP/rt-tags-only-out" "$TMP/rt-tags-off-out" >/dev/null'
 python3 -I "$TAGS" --declaration "$TMP/rt-none.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration with no block exits 1, stdout empty, one line on stderr" \
     '[ "$rc" -eq 1 ] && [ ! -s "$TMP/out" ] && [ "$(wc -l < "$TMP/err" | tr -d " ")" -eq 1 ]'
