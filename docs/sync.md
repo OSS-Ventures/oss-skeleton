@@ -768,8 +768,8 @@ runs it once, just before a pull request is marked ready
   to `PARALLEL`, or run `make all` by hand and post nothing.
 - **With `release_tags.skip_pull_requests` true, the mode changes the answers.**
   GitHub tests no pull request then, so `check` says run on every one, whatever
-  `gate.skip_when_attested` says, and every line of `check` and `run` carries
-  `release_tags.skip_pull_requests <code>:` after its word, which `land` acts on:
+  `gate.skip_when_attested` says, and `check`'s one line and `run`'s last line carry
+  `release_tags.skip_pull_requests <code>:` after their word, which `land` acts on:
   it runs the gate, posts the status `skeleton/local-gate` through `gate-attest
   post`, or reports the on-demand run. The mode is on only when `render_tags.py
   --declaration` accepts the block; a raw `true` it refuses is `config`. `PARALLEL`

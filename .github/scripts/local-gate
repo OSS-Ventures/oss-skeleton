@@ -201,8 +201,8 @@ cmd_check() {
             *) LINE="cannot tell: make gate-targets could not read PARALLEL"; return 2 ;;
         esac
     fi
-    headtree=$(git rev-parse --verify --quiet 'HEAD^{tree}') || { LINE=$(tag_line git "cannot tell: no HEAD commit"); return 2; }
-    HEADSHA=$(git rev-parse HEAD)
+    HEADSHA=$(git rev-parse --verify --quiet HEAD) || { LINE=$(tag_line git "cannot tell: no HEAD commit"); return 2; }
+    headtree=$(git rev-parse --verify --quiet "$HEADSHA^{tree}") || { LINE=$(tag_line git "cannot tell: no HEAD commit"); return 2; }
     out=$(bash "$HERE/gate-attest" tree 2>&1); rc=$?
     case $out in
         '' | *[!0-9a-f]*) rc=1 ;;
