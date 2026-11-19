@@ -346,6 +346,27 @@ vf_diag "a quoted name"
 vf_clean
 vf_case 0 "non-ASCII café.tfvars with a plain value: allowed" "café.tfvars" 'region = "eu-west-1"'
 
+# A shell that cannot create the here-document's temp file must refuse, never
+# pass. Only macOS /bin/sh (bash 3.2) writes a temp file there: dash and bash
+# 5.1+ use pipes, so the Linux gate cannot make this fail and skips the case.
+vf_heredoc_denied() {
+    sandbox-exec -p '(version 1)(allow default)(deny file-write-create (subpath "/private") (subpath "/tmp"))' \
+        /bin/sh "$ROOT/.githooks/variable-file-secrets" >"$TMP_ROOT/commit.out" 2>&1
+}
+if command -v sandbox-exec >/dev/null 2>&1; then
+    vf_put envs/h.tfvars "db_password = \"$VPW\""
+    git add -f envs/h.tfvars
+    check 1 "a here-document that cannot be created: refused" vf_heredoc_denied
+    if grep -qF "cannot read the list of staged files" "$TMP_ROOT/commit.out"; then
+        echo "  ok   and its message is shown"; pass=$((pass + 1))
+    else
+        echo "  FAIL no message for the failed here-document"; fail=$((fail + 1))
+    fi
+    vf_clean
+else
+    echo "  skip a failed here-document needs macOS sandbox-exec to deny the temp file"
+fi
+
 # The staged copy is judged, never the working tree.
 vf_put envs/s.tfvars "db_password = \"$VPW\""
 git add -f envs/s.tfvars
