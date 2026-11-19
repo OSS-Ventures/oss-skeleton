@@ -471,11 +471,11 @@ The ordinary single-reviewer cycle is the default. **Three doors:** <!-- rule:fu
 
 ## Autonomous agent
 
-**The `maestro:go` label authorises the issue body as it stands**: Maestro builds a pull request it never merges (`docs/agent-loop.md`); `/specify` asks first. **A run has no human to answer**: a step that waits for one stops the run there (`docs/agent-loop.md` § Unattended runs).
+**The `maestro:go` label authorises the issue body as it stands**: Maestro builds a pull request and merges it only on `maestro:merge` too (`docs/agent-loop.md`); `/specify` asks first. **A run has no human to answer**: a step that waits for one stops the run there (`docs/agent-loop.md` § Unattended runs).
 
 ### Before a bot pull request merges
 
-- **Merging is the human's**; a green gate is no evidence.
+- **Both labels waive the review below; else merging is the human's**; a green gate is no evidence.
 - **A bot pull request on a row of `.claude/skills/full-review/SKILL.md` § The threshold, size rows too, and every epic's assembled diff, gets a human-driven `full-review` first**: the agent wrote its own tests, and the bot's own review does not count, except as § Project's Full-review doors says, not epics. <!-- module:codex -->
 - **Every bot pull request, and every epic's assembled diff, gets a human-driven review first**: the agent wrote its own tests, and the bot's own review does not count. <!-- module:!codex -->
 

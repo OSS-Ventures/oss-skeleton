@@ -5,7 +5,7 @@ description: Two independent reviews of the same diff — the project oss-review
 
 # Full review
 
-**Unattended run:** a Maestro run does not start it (its own review stands in until the human-driven pass, `AGENTS.md` § Before a bot pull request merges); a human or CI job that asks for it explicitly is Door 1 and may run it.
+**Unattended run:** a Maestro run does not start it (its own review stands in; the human-driven pass runs only when a human merges, `AGENTS.md` § Before a bot pull request merges); a human or CI job that asks for it explicitly is Door 1 and may run it.
 
 Two reviewers on one diff, each one's findings handed to the other to refute, and you referee what is left. **The review is not finished until the surviving fixes are committed and pushed to the PR** — §8, and the step a long run drops, because by then the interesting work feels done.
 
