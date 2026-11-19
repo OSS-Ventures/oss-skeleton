@@ -140,8 +140,11 @@ Read against the version of Maestro the project runs on; each line is a
 behaviour, not a setting to copy:
 
 - **Maestro merges only as its `merge` block says.** Today that is its queue:
-  `merge.mode: queue`, landing on `merge.required_checks`, while
-  `merge.ready: on_consent` keeps a draft until `maestro:merge`. A direct mode
+  `merge.mode: queue`, landing on `merge.required_checks`. Only
+  `merge.ready: on_consent` keeps a draft until `maestro:merge`: with the
+  default, `now`, a clean run is marked ready at once and the queue lands it
+  with no `maestro:merge`, so a project in queue mode sets `on_consent` for
+  the rule of `AGENTS.md` § Autonomous agent to hold. A direct mode
   is being built in Maestro and reaches this skeleton at a later contract sync
   of `.skeleton/maestro`. In it, `maestro:go` and `maestro:merge` given
   together merge the pull request through GitHub's merge API once its gate is

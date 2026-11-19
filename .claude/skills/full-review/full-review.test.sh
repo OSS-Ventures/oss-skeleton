@@ -88,10 +88,16 @@ labels_waive_review() {  # <AGENTS.md>: 0 when the section is a stub, or § Befo
     f=$(awk '/^### Before a bot pull request merges$/ {f=1; next} f && /^##/ {exit} f' "$1")
     grep -q "Both labels waive the review" <<<"$f"
 }
-section_names_merge_label() {  # <AGENTS.md>
-    awk '/^## Autonomous agent$/ {f=1; next} f && /^## / {exit} f' "$1" | grep -qF 'maestro:merge'
+section_names_merge_label() {  # <AGENTS.md>: 0 when the section is a stub, or names the label that lets Maestro merge
+    local a; a=$(awk '/^## Autonomous agent$/ {f=1; next} f && /^## / {exit} f' "$1")
+    grep -q "^Off in this project:" <<<"$a" && return 0
+    grep -qF 'maestro:merge' <<<"$a"
 }
 check "AGENTS.md § Autonomous agent names maestro:merge" section_names_merge_label "$ROOT/AGENTS.md"
+check "…a project with maestro off renders the section as a stub, which is no failure (must remain allowed)" \
+    section_names_merge_label "$STUB_DIR/off.md"
+check "…a section that is on and never names maestro:merge is refused" \
+    refused section_names_merge_label "$STUB_DIR/no-pointer.md"
 check "AGENTS.md § Before a bot pull request merges holds the waiver of both labels" labels_waive_review "$ROOT/AGENTS.md"
 check "…a project with maestro off renders the section as a stub, which is no failure (must remain allowed)" \
     labels_waive_review "$STUB_DIR/off.md"

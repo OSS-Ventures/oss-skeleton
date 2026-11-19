@@ -19,7 +19,9 @@ accumulated on main before tagging if you want".
   change. Without both, nothing changes. `AGENTS.md` § Autonomous agent and
   § Before a bot pull request merges carry it, and their mirrors follow.
 - **It supersedes** "Maestro never merges" and, for pull requests carrying both
-  labels, 2026-10-28's "An epic's assembled diff always gets the human review"
+  labels, 2026-10-28's "An epic's assembled diff always gets the human review" and "A run
+  that reports a single-family review gets the human review whatever the field
+  says"
   (2026-10-28-bot-review-spares-the-human-full-review). That file is not edited.
 - **What still guards the merge**, as Maestro's session reported it and not
   verified here: a human's approval of the head for a change to a
@@ -37,9 +39,13 @@ accumulated on main before tagging if you want".
 
 ## Known limit
 
-Whether Maestro's queue with `merge.ready: now` lands without `maestro:merge` is
-unverified. If it does, such a configuration breaks the "only on `maestro:merge`"
-of `AGENTS.md` § Autonomous agent.
+Maestro's contract, as this repository holds it (`.skeleton/maestro/schema.json`,
+`merge.ready`), says the default `now` marks a clean run's pull request ready at
+once, and that only `on_consent` keeps it a draft until `maestro:merge`. So in a
+project whose queue runs with the default, the queue lands a pull request with no
+`maestro:merge`, and the "only on `maestro:merge`" of `AGENTS.md` § Autonomous
+agent does not hold there. The docs say a project in queue mode sets
+`on_consent`; nothing checks it.
 
 ## Rollback
 
