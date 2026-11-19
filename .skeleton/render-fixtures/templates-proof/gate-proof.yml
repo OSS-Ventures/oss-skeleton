@@ -2,8 +2,7 @@
 # oss-skeleton:insert draft-skip-note
 name: render fixture gate proof
 on:
-  pull_request:
-    # oss-skeleton:insert pull-request-types
+  # oss-skeleton:insert pull-request-trigger
   # oss-skeleton:insert push-trigger
   # oss-skeleton:insert schedule-trigger
 # oss-skeleton:insert gate-concurrency
