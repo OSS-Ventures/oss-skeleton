@@ -47,6 +47,10 @@ project whose queue runs with the default, the queue lands a pull request with n
 agent does not hold there. The docs say a project in queue mode sets
 `on_consent`; nothing checks it.
 
+Closed: `.github/scripts/maestro-config-check` now refuses `merge.mode: queue`
+unless `merge.ready` is `on_consent`, so the limit above no longer holds in a
+project that passes the check.
+
 ## Rollback
 
 Revert the pull request that carries this decision.

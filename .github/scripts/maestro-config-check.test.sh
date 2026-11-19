@@ -331,21 +331,21 @@ out=$(run "$d"); rc=$?
 check "a fifth publish check fails: Maestro takes at most four" '[ $rc = 1 ] && grep -q "at most 4" <<<"$out"'
 
 # --- merge.required_checks: gate.yml's make all hands the harness to make harness
-d=$(fixture queue-all-only); fill "$d" 'c["merge"] = {"mode": "queue", "required_checks": ["make all", "action pins"]}'
+d=$(fixture queue-all-only); fill "$d" 'c["merge"] = {"mode": "queue", "required_checks": ["make all", "action pins"], "ready": "on_consent"}'
 out=$(run "$d"); rc=$?
 check "a queue requiring make all but not make harness fails: the harness would go ungated" \
     '[ $rc = 1 ] && grep -q "names \`make all\` but not \`make harness\`" <<<"$out"'
-d=$(fixture queue-legs); fill "$d" 'c["merge"] = {"mode": "queue", "required_checks": ["gate-shard (unit)", "gate-shard (lint)", "action pins"]}'
+d=$(fixture queue-legs); fill "$d" 'c["merge"] = {"mode": "queue", "required_checks": ["gate-shard (unit)", "gate-shard (lint)", "action pins"], "ready": "on_consent"}'
 out=$(run "$d"); rc=$?
 check "a queue requiring gate-shard legs but not make harness fails too: each leg hands the harness off" \
     '[ $rc = 1 ] && grep -q "gate-shard (unit)" <<<"$out" && grep -q "but not \`make harness\`" <<<"$out"'
-d=$(fixture queue-both); fill "$d" 'c["merge"] = {"mode": "queue", "required_checks": ["make all", "gate-shard (unit)", "make harness", "action pins"]}'
+d=$(fixture queue-both); fill "$d" 'c["merge"] = {"mode": "queue", "required_checks": ["make all", "gate-shard (unit)", "make harness", "action pins"], "ready": "on_consent"}'
 out=$(run "$d"); rc=$?
 check "a queue requiring both passes (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
 d=$(fixture queue-off); fill "$d" 'c["merge"] = {"mode": "off", "required_checks": ["make all"]}'
 out=$(run "$d"); rc=$?
 check "merge.mode off, no queue gating anything, passes with make all alone (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
-d=$(fixture queue-own); fill "$d" 'c["merge"] = {"mode": "queue", "required_checks": ["harness", "lint", "test"]}'
+d=$(fixture queue-own); fill "$d" 'c["merge"] = {"mode": "queue", "required_checks": ["harness", "lint", "test"], "ready": "on_consent"}'
 out=$(run "$d"); rc=$?
 check "a queue on the project's own job names, no make all, passes (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
 
@@ -356,7 +356,7 @@ tagsonly() {
     if [ -n "$3" ]; then mkdir -p "$d/.skeleton"; printf '%s\n' "$3" > "$d/.skeleton/project.json"; fi
     echo "$d"
 }
-QUEUE='{"mode": "queue"}'
+QUEUE='{"mode": "queue", "ready": "on_consent"}'
 TAGSON='{"version": 3, "release_tags": {"skip_default_branch_push": true, "skip_pull_requests": true}}'
 d=$(tagsonly tagsonly-queue "$QUEUE" "$TAGSON"); out=$(run "$d"); rc=$?
 check "a queue beside release_tags.skip_pull_requests true is refused" \
@@ -379,10 +379,34 @@ d=$(tagsonly tagsonly-bytes "$QUEUE" ''); mkdir -p "$d/.skeleton"; printf '\xe9'
 out=$(run "$d"); rc=$?
 check "a queue with an unreadable project.json is a problem naming it, other checks kept" \
     '[ $rc = 1 ] && grep -q "project.json" <<<"$out" && grep -q "cannot tell whether release_tags.skip_pull_requests is set" <<<"$out" && ! grep -q "nothing was checked" <<<"$out"'
-d=$(tagsonly tagsonly-bytes-more '{"mode": "queue", "required_checks": ["make all"]}' ''); mkdir -p "$d/.skeleton"; printf '\xe9' > "$d/.skeleton/project.json"
+d=$(tagsonly tagsonly-bytes-more '{"mode": "queue", "required_checks": ["make all"], "ready": "on_consent"}' ''); mkdir -p "$d/.skeleton"; printf '\xe9' > "$d/.skeleton/project.json"
 out=$(run "$d"); rc=$?
 check "…and the other merge problem is still reported beside it" \
     '[ $rc = 1 ] && grep -q "project.json" <<<"$out" && grep -q "cannot tell whether release_tags.skip_pull_requests is set" <<<"$out" && grep -q "but not .make harness." <<<"$out"'
+
+# --- merge.mode queue lands only on consent: merge.ready must be on_consent ---
+# AGENTS.md § Autonomous agent: Maestro merges only on maestro:merge too, and the queue's default (ready: now) lands without it.
+READY_REFUSED='grep -q "merge.ready" <<<"$out" && grep -q "without the maestro:merge label" <<<"$out" && grep -q "AGENTS.md § Autonomous agent" <<<"$out" && grep -q "merge.ready: on_consent" <<<"$out"'
+d=$(fixture ready-absent); fill "$d" 'c["merge"] = {"mode": "queue", "required_checks": ["make harness"]}'
+out=$(run "$d"); rc=$?
+check "a queue with merge.ready absent is refused, naming why and the fix" "[ \$rc = 1 ] && $READY_REFUSED"
+for value in '"now"' '""' None; do
+    d=$(fixture ready-default); fill "$d" "c[\"merge\"] = {\"mode\": \"queue\", \"required_checks\": [\"make harness\"], \"ready\": $value}"
+    out=$(run "$d"); rc=$?
+    check "a queue with merge.ready $value (the default, a merge with no maestro:merge) is refused" "[ \$rc = 1 ] && $READY_REFUSED"
+done
+d=$(fixture ready-consent); fill "$d" 'c["merge"] = {"mode": "queue", "required_checks": ["make harness"], "ready": "on_consent"}'
+out=$(run "$d"); rc=$?
+check "a queue with merge.ready on_consent passes (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
+d=$(fixture ready-off); fill "$d" 'c["merge"] = {"mode": "off", "ready": "now"}'
+out=$(run "$d"); rc=$?
+check "merge.mode off with ready now passes (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
+d=$(fixture ready-off-consent); fill "$d" 'c["merge"] = {"mode": "off", "ready": "on_consent"}'
+out=$(run "$d"); rc=$?
+check "merge.mode off with ready on_consent is refused for the schema's rule alone, never for this one (must remain allowed)" \
+    '! grep -q "without the maestro:merge label" <<<"$out"'
+d=$(fixture ready-noblock); out=$(run "$d"); rc=$?
+check "no merge block passes (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
 
 # --- version and the all-at-once report ----------------------------------
 d=$(fixture version); fill "$d" 'c["version"] = True'

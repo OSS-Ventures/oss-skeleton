@@ -56,6 +56,9 @@ What is checked:
   * merge.required_checks, in queue mode: naming `make all` or a
     `gate-shard (<name>)` leg means naming `make harness` too, since those
     jobs leave the guard suites to it in CI.
+  * merge.mode queue with merge.ready anything but `on_consent` (absent, empty,
+    null and `now` are the default): refused, since the queue would land a pull
+    request with no `maestro:merge` label, against AGENTS.md § Autonomous agent.
   * merge.mode queue beside release_tags.skip_pull_requests (raw JSON true in
     .skeleton/project.json; absent or malformed reads as unset, unreadable
     bytes are one problem): refused, since no pull request has a check run for
@@ -611,6 +614,17 @@ def tags_only_set():
     return isinstance(block, dict) and block.get("skip_pull_requests") is True
 
 
+def check_queue_waits_for_consent(merge, problems):
+    """Maestro's queue marks a clean run ready at once under `merge.ready: now`, the default, so it would land a
+    pull request with no `maestro:merge` label, against AGENTS.md § Autonomous agent. Absent, empty, null and
+    `now` all read as that default; only `on_consent` keeps the queue waiting for the label."""
+    if not isinstance(merge, dict) or merge.get("mode") != "queue" or merge.get("ready") == "on_consent":
+        return
+    problems.append("merge.mode is queue but merge.ready is %s (its default is now): the queue would merge without "
+                    "the maestro:merge label, against AGENTS.md § Autonomous agent. Set merge.ready: on_consent"
+                    % (json.dumps(merge["ready"]) if merge.get("ready") else "not set"))
+
+
 def check_queue_beside_tags_only(merge, problems):
     """Maestro's queue lands on check runs, which no pull request has under release_tags.skip_pull_requests, by a
     merge commit no skeleton/local-gate status covers (docs/release-tags.md § Tags only, with a merge lock)."""
@@ -679,6 +693,7 @@ def problems_of(config, advisories=None):
     check_add_only(add_only, write, problems)
     check_publish(string_list(config, "publish_checks"), problems)
     check_merge(config.get("merge"), problems)
+    check_queue_waits_for_consent(config.get("merge"), problems)
     check_queue_beside_tags_only(config.get("merge"), problems)
     check_epic(config.get("epic"), problems)
     check_verify(config, problems)
