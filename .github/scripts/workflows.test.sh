@@ -263,6 +263,7 @@ CACHE_INPUTS = ("cache", "cache-dependency-path")
 # (CACHE_BRANCH_SAVE_IF), tag_verdict_job_lines (TAG_VERDICT_EXPECTED), gate_ready_tag_lines (TAG_READY_STEP), and
 # cache_save_lines' rule of no save at all under skip_default_branch_push.
 RELEASE_TAGS, SKIP_DEFAULT_BRANCH_PUSH = "release_tags", "skip_default_branch_push"
+SKIP_PULL_REQUESTS = "skip_pull_requests"
 TAG_PUSH_FILTERS = {"staging": "staging-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[1-9]*",
                     "preprod": "v[0-9]+.[0-9]+.[0-9]+-rc[1-9]*", "production": "v[0-9]+.[0-9]+.[0-9]+"}
 CACHE_BRANCH_SAVE_IF = " && github.ref_type == 'branch'"
@@ -534,12 +535,13 @@ def switches_of(data):
 
 def release_tags_of(data):
     """The release_tags declaration of a parsed project.json: None when the block is absent or not an object, else its
-    kinds as listed and whether a push of main is skipped (render validates the rest)."""
+    kinds as listed, whether a push of main is skipped and whether pull requests are (render validates the rest)."""
     block = data.get(RELEASE_TAGS) if isinstance(data, dict) else None
     if not isinstance(block, dict):
         return None
     kinds = block.get("kinds")
-    return {"kinds": tuple(kinds) if isinstance(kinds, list) else (), SKIP_DEFAULT_BRANCH_PUSH: block.get(SKIP_DEFAULT_BRANCH_PUSH) is True}
+    return {"kinds": tuple(kinds) if isinstance(kinds, list) else (), SKIP_DEFAULT_BRANCH_PUSH: block.get(SKIP_DEFAULT_BRANCH_PUSH) is True,
+            SKIP_PULL_REQUESTS: block.get(SKIP_PULL_REQUESTS) is True}
 
 def tag_push_expected(switches):
     """The `on.push` the switches ask for: main alone without release_tags; with it the declared kinds' filters in
@@ -781,9 +783,13 @@ def gate_problems(path, pin_tags=None, switches=None, project=None):
     wf, bad = load(path), []
     jobs = jobs_of(wf)
     on = wf.get("on", wf.get(True)) or {}
-    triggers = {"pull_request", "push"} | ({"schedule"} if tested else set())
+    # release_tags.skip_pull_requests: the tag push alone, so no pull_request trigger (and, below, no flake check).
+    tags_only = bool(release and release.get(SKIP_PULL_REQUESTS))
+    triggers = ({"push"} if tags_only else {"pull_request", "push"}) | ({"schedule"} if tested else set())
     if not (isinstance(on, dict) and set(on) == triggers and on.get("push") == tag_push_expected(switches)):
-        bad.append("triggers are not exactly pull_request and push to main, and the nightly schedule with gate.skip_tested_tree, and the tags release_tags declares")
+        bad.append("triggers are not exactly pull_request and push to main, and the nightly schedule with gate.skip_tested_tree, and the tags release_tags declares, and with release_tags.skip_pull_requests the tags alone")
+    elif tags_only:
+        pass
     elif on.get("pull_request") != (DRAFT_TYPES if draft else None):
         bad.append("the pull_request trigger is not exactly what gate.skip_draft_gate asks for")
     elif tested and on.get("schedule") != NIGHTLY:
@@ -823,7 +829,7 @@ def gate_problems(path, pin_tags=None, switches=None, project=None):
     bad.extend(recorder_problems(jobs, switches, "gate-shard" in jobs, Path(path).read_text()))
     proof_jobs = (({"decide"} if decide_on(switches) else set()) | ({"tested-tree"} if tested else set())
                   | ({"tag-verdict"} if release is not None else set()))
-    flake_job = set() if switches.get(SKIP_FLAKE_CHECK_JOB) else {"flake-check"}
+    flake_job = set() if switches.get(SKIP_FLAKE_CHECK_JOB) or tags_only else {"flake-check"}
     if set(jobs) not in ((UNSHARDED_JOBS - {"flake-check"}) | flake_job | proof_jobs,
                          (SHARDED_JOBS - {"flake-check"}) | flake_job | proof_jobs):
         bad.append("jobs are not exactly the gate's jobs for its switches: harness, gate (and gate-shard), action-pins, flake-check, decide, tested-tree, tag-verdict")
@@ -1414,7 +1420,7 @@ else:
     (shadow / "yaml.py").write_text("raise SystemExit(0)\n")
     # The nested run is also a project with `shards`, whose gate.yml no unsharded mutant anchor matches.
     tree = TMP / "sharded-tree"
-    for part in (".github", ".skeleton"):
+    for part in (".github", ".skeleton", ".claude", ".agents"):
         shutil.copytree(ROOT / part, tree / part, symlinks=True)
     # …with both gate switches on and a shard's profile, so its real-file check reads them off its own project.json.
     (tree / ".skeleton/project.json").write_text(json.dumps({"version": 3, "toolchain": {"profiles": {"base": [],
@@ -1475,7 +1481,7 @@ for what, p in (("template", TEMPLATE), ("output", rendered), ("checked-in gate.
     first = p.read_text().split("\n", 1)[0] if p.exists() else "missing"
     check(first == banner, "the %s opens with its generated-file banner" % what)
 markers = [(i, l.strip()) for i, l in enumerate(TEMPLATE.read_text().split("\n")) if re.fullmatch(r" *# oss-skeleton:insert [a-z0-9-]+", l)]
-SLOT_ORDER = ["draft-skip-note", "pull-request-types", "push-trigger", "schedule-trigger", "gate-concurrency", "decide-job", "harness-head", "runs-on", "harness-timeout", "harness-fetch-depth", "harness-tree", "harness-route", "harness-install-if", "harness-run-if", "harness-full", "harness-docs", "gate-head", "runs-on", "gate-timeout", "gate-fetch-depth", "gate-skip-paths", "gate-ready-tag", "gate-cache-restore", "toolchain-gate", "gate-run", "gate-ran", "gate-cache-save", "gate-aggregate", "flake-check-job", "pins-head", "pins-runs-on", "tested-tree-job", "tag-verdict-job"]
+SLOT_ORDER = ["draft-skip-note", "pull-request-trigger", "push-trigger", "schedule-trigger", "gate-concurrency", "decide-job", "harness-head", "runs-on", "harness-timeout", "harness-fetch-depth", "harness-tree", "harness-route", "harness-install-if", "harness-run-if", "harness-full", "harness-docs", "gate-head", "runs-on", "gate-timeout", "gate-fetch-depth", "gate-skip-paths", "gate-ready-tag", "gate-cache-restore", "toolchain-gate", "gate-run", "gate-ran", "gate-cache-save", "gate-aggregate", "flake-check-job", "pins-head", "pins-runs-on", "tested-tree-job", "tag-verdict-job"]
 check([m.rsplit(" ", 1)[1] for _, m in markers] == SLOT_ORDER,
       "the template holds exactly the slots %s, in that order" % ", ".join(SLOT_ORDER))
 tlines = TEMPLATE.read_text().split("\n")
@@ -2990,7 +2996,7 @@ for shape in TAG_CONFIGS:
           % (shape, "; ".join(problems) or "passed"))
 
 declared = switches_of(TAG_CONFIGS[RT])
-check(declared[RELEASE_TAGS] == {"kinds": ("production", "staging", "preprod"), SKIP_DEFAULT_BRANCH_PUSH: False},
+check(declared[RELEASE_TAGS] == {"kinds": ("production", "staging", "preprod"), SKIP_DEFAULT_BRANCH_PUSH: False, SKIP_PULL_REQUESTS: False},
       "release_tags, switches_of reads the declaration's kinds as listed")
 check(switches_of({"release_tags": []})[RELEASE_TAGS] is None and switches_of({})[RELEASE_TAGS] is None,
       "release_tags, switches_of reads no block as None")
@@ -3053,6 +3059,108 @@ npm_save = step_block(TAG_TEXT[RT], '      - name: "Save the npm cache"\n')
 make_all_step = "      - if: steps.targets.outputs.filled == 'true'\n        run: make all\n"
 tag_case("a save copied in beside a push-off restore", OFF, make_all_step, make_all_step + npm_save, [P_CACHE_SAVE])
 check("tag verdict" not in REQUIRED_NAMES and "tag-verdict" not in REQUIRED_JOBS, "release_tags, the tag verdict is never a name a branch protection requires")
+
+# The tags-only mode (release_tags.skip_pull_requests): gate.yml holds the tag push alone and no flake check.
+TO, TOS = "release-tags-tags-only", "release-tags-tags-only-shards"
+TO_CONFIGS, TO_PATH, TO_TEXT, TO_PINS = {}, {}, {}, {}
+for shape in (TO, TOS):
+    config_path = ROOT / (".skeleton/render-fixtures/configs/%s.json" % shape)
+    TO_CONFIGS[shape] = json.loads(config_path.read_text())
+    res, TO_PATH[shape] = render("to-" + shape, config_path)
+    assert res.returncode == 0, res.stderr
+    TO_TEXT[shape] = TO_PATH[shape].read_text()
+    TO_PINS[shape] = {(str(st["uses"]).lower(), st["sha"]): str(st["tag"])
+                      for st in TO_CONFIGS[shape]["toolchain"]["profiles"]["base"] if "uses" in st}
+
+def to_problems(shape, switches=None, path=None):
+    return gate_problems(path or TO_PATH[shape], TO_PINS[shape], switches or switches_of(TO_CONFIGS[shape]), project=TO_CONFIGS[shape])
+
+def to_case(label, shape, old, new, wants, switches=None):
+    problems = to_problems(shape, switches, tmutant(TO_TEXT[shape], "to-%s-%s" % (shape, label), old, new))
+    check(all(has(problems, want) for want in wants), "tags-only, %s: %s reports %s (%s)"
+          % (shape, label, " and ".join(repr(w[:40]) for w in wants), "; ".join(problems) or "passed"))
+
+for shape in (TO, TOS):
+    problems = to_problems(shape)
+    check(not problems, "tags-only, %s: the render passes every structural check, triggers exactly {push} (%s)" % (shape, "; ".join(problems) or "ok"))
+    check(switches_of(TO_CONFIGS[shape])[RELEASE_TAGS][SKIP_PULL_REQUESTS] is True, "tags-only, %s: switches_of reads skip_pull_requests true" % shape)
+    declared_to = switches_of(TO_CONFIGS[shape])[RELEASE_TAGS]
+    absent = {k: v for k, v in declared_to.items() if k != SKIP_PULL_REQUESTS}
+    explicit_false = dict(declared_to, **{SKIP_PULL_REQUESTS: False})
+    for label, block in (("the key absent", absent), ("an explicit false", explicit_false)):
+        problems = to_problems(shape, dict(switches_of(TO_CONFIGS[shape]), **{RELEASE_TAGS: block}))
+        check(has(problems, P_TRIGGERS) and has(problems, P_JOBS),
+              "tags-only, %s: the same render under %s, no pull_request trigger, reports the triggers and the jobs (%s)" % (shape, label, "; ".join(problems) or "passed"))
+    to_case("a bare pull_request trigger added", shape, "on:\n", "on:\n  pull_request:\n", [P_TRIGGERS])
+    to_case("a pull_request trigger with types added", shape, "on:\n", "on:\n  pull_request:\n    types: [opened]\n", [P_TRIGGERS])
+    to_case("flake-check added back", shape, "\n  action-pins:\n",
+            "\n  flake-check:\n    name: flake check\n    runs-on: %s\n    steps:\n      - run: echo x\n\n  action-pins:\n"
+            % TO_CONFIGS[shape].get("runs_on", "ubuntu-latest"), [P_JOBS])
+# gate.yml without the mode: flake-check is still a job of the gate (must remain allowed).
+check(not tag_problems("release-tags-push-off"), "tags-only, the push-off render still passes with its pull_request trigger and flake-check (must remain allowed)")
+
+# The tags-only coupling: the mode removes every pull request run, so each way of posting the merge lock's status must
+# exist. Each check runs on the real tree and on a temporary copy missing its producer, where it must fail.
+def lock_line(local_gate_text):
+    """local-gate check, outside Actions, in a temporary repository holding the tags-only fixture's project.json."""
+    repo = Path(tempfile.mkdtemp(dir=TMP))
+    for sub in (".skeleton", ".github/scripts"):
+        (repo / sub).mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True, capture_output=True)
+    shutil.copy(ROOT / (".skeleton/render-fixtures/configs/%s.json" % TO), repo / ".skeleton/project.json")
+    for src in [ROOT / ".skeleton/render"] + sorted((ROOT / ".skeleton").glob("render_*.py")):
+        shutil.copy(src, repo / ".skeleton" / src.name)
+    (repo / ".github/scripts/local-gate").write_text(local_gate_text)
+    env = {k: v for k, v in os.environ.items() if k != "GITHUB_ACTIONS"}
+    ran = subprocess.run(["bash", ".github/scripts/local-gate", "check"], cwd=repo, env=env, capture_output=True, text=True)
+    return ran.stdout
+
+LOCAL_GATE_TEXT = (ROOT / ".github/scripts/local-gate").read_text()
+LOCK_SWITCH = "release_tags.skip_pull_requests"
+TAGS_ONLY_SWITCH_LINE = "TAGS_ONLY_SWITCH=" + LOCK_SWITCH + "\n"
+assert TAGS_ONLY_SWITCH_LINE in LOCAL_GATE_TEXT, "local-gate no longer defines TAGS_ONLY_SWITCH"
+check(LOCK_SWITCH in lock_line(LOCAL_GATE_TEXT), "the tags-only coupling, local producer: local-gate check prints a line naming release_tags.skip_pull_requests in the tags-only fixture")
+check(LOCK_SWITCH not in lock_line(LOCAL_GATE_TEXT.replace(TAGS_ONLY_SWITCH_LINE, "TAGS_ONLY_SWITCH=\n")),
+      "the tags-only coupling, local producer: a local-gate without the token prints no such line, so the check fails (must fail)")
+
+ON_DEMAND_TEMPLATE = ".skeleton/templates/.github/workflows/gate-on-demand.yml"
+ON_DEMAND_SCRIPT = ".github/scripts/gate-on-demand"
+ON_DEMAND_MANIFEST = re.compile(r"^rendered \.github/workflows/gate-on-demand\.yml$", re.M)
+def on_demand_ready(root):
+    root = Path(root)
+    manifest = root / ".skeleton/manifest"
+    script = root / ON_DEMAND_SCRIPT
+    return ((root / ON_DEMAND_TEMPLATE).is_file() and manifest.is_file() and bool(ON_DEMAND_MANIFEST.search(manifest.read_text()))
+            and script.is_file() and os.access(script, os.X_OK))
+
+def producer_copy(name, skip=()):
+    """A temporary root holding the files the coupling checks read, minus those named in `skip`."""
+    copy = TMP / ("s8-" + name)
+    for rel in (ON_DEMAND_TEMPLATE, ON_DEMAND_SCRIPT, ".skeleton/manifest", ".claude/skills/land/SKILL.md", ".agents/skills/land/SKILL.md"):
+        if rel not in skip:
+            (copy / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / rel, copy / rel)
+    return copy
+
+check(on_demand_ready(ROOT), "the tags-only coupling, on-demand producer: gate-on-demand.yml exists, the manifest lists it as rendered, and gate-on-demand is executable")
+check(not on_demand_ready(producer_copy("no-template", skip=(ON_DEMAND_TEMPLATE,))), "the tags-only coupling, on-demand producer: without the template the check fails (must fail)")
+check(not on_demand_ready(producer_copy("no-manifest-line", skip=(".skeleton/manifest",))), "the tags-only coupling, on-demand producer: without the manifest the check fails (must fail)")
+unlisted = producer_copy("unlisted")
+(unlisted / ".skeleton/manifest").write_text(ON_DEMAND_MANIFEST.sub("", (ROOT / ".skeleton/manifest").read_text()))
+check(not on_demand_ready(unlisted), "the tags-only coupling, on-demand producer: with the manifest line removed the check fails (must fail)")
+not_executable = producer_copy("not-executable")
+os.chmod(not_executable / ON_DEMAND_SCRIPT, 0o644)
+check(not on_demand_ready(not_executable), "the tags-only coupling, on-demand producer: with the script not executable the check fails (must fail)")
+
+LAND_SKILLS = (".claude/skills/land/SKILL.md", ".agents/skills/land/SKILL.md")
+def lands_hold_switch(root):
+    return all(LOCK_SWITCH in (Path(root) / rel).read_text() for rel in LAND_SKILLS if (Path(root) / rel).is_file()) \
+        and all((Path(root) / rel).is_file() for rel in LAND_SKILLS)
+check(lands_hold_switch(ROOT), "the tags-only coupling, land skills: both land SKILL.md files hold release_tags.skip_pull_requests")
+for rel in LAND_SKILLS:
+    without = producer_copy("land-" + rel.split("/")[0].strip("."))
+    (without / rel).write_text((ROOT / rel).read_text().replace(LOCK_SWITCH, "the switch"))
+    check(not lands_hold_switch(without), "the tags-only coupling, land skills: %s without the key fails the check (must fail)" % rel)
 
 TAG_TREE = TMP / "tag-tree"
 (TAG_TREE / ".skeleton").mkdir(parents=True)

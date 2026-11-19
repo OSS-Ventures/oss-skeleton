@@ -63,7 +63,8 @@ PROOF_CONFIGS="gate-proofs-off gate-noop-jobs gate-draft-all gate-tested-tree ga
                gate-verdict-attest gate-route gate-proofs-all gate-proofs-all-shards gate-proofs-noop
                gate-route-tested gate-route-tested-shards gate-route-tested-noop
                gate-small-runs-on gate-small-runs-on-shards gate-timeouts gate-timeouts-shards
-               release-tags release-tags-push-off release-tags-shards"
+               release-tags release-tags-push-off release-tags-shards
+               release-tags-tags-only release-tags-tags-only-shards"
 for name in $PROOF_CONFIGS; do
     TEMPLATES=$FX/templates-proof render_to "$FX/configs/$name.json" "$TMP/golden-$name"
     check "renders the $name config through the proof fixture" '[ "$rc" -eq 0 ]'
@@ -744,8 +745,14 @@ sed 's/"skip_pull_requests": true/"skip_pull_requests": false/' "$TMP/rt-tags-on
 TEMPLATES="$ROOT/.skeleton/templates" render_to "$TMP/rt-tags-off.json" "$TMP/rt-tags-off-out"
 check "…that render holds what release_tags renders, so the comparison below is not empty-handed" \
     'grep -qF "tag verdict" "$TMP/rt-tags-only-out/.github/workflows/gate.yml"'
-check "skip_pull_requests renders nothing yet: true and false give the same gate.yml" \
-    'diff -r "$TMP/rt-tags-only-out" "$TMP/rt-tags-off-out" >/dev/null'
+check "skip_pull_requests true renders the mode: the push trigger alone, no pull_request key and no flake-check job" \
+    '! grep -q "^  pull_request:" "$TMP/rt-tags-only-out/.github/workflows/gate.yml" && ! grep -q "flake-check:" "$TMP/rt-tags-only-out/.github/workflows/gate.yml"'
+check "skip_pull_requests false renders today's gate.yml: the pull_request trigger and the flake-check job (must remain allowed)" \
+    'grep -q "^  pull_request:" "$TMP/rt-tags-off-out/.github/workflows/gate.yml" && grep -q "flake-check:" "$TMP/rt-tags-off-out/.github/workflows/gate.yml"'
+sed 's/, "skip_pull_requests": false//' "$TMP/rt-tags-off.json" > "$TMP/rt-tags-absent.json"
+TEMPLATES="$ROOT/.skeleton/templates" render_to "$TMP/rt-tags-absent.json" "$TMP/rt-tags-absent-out"
+check "skip_pull_requests false renders what the key's absence renders (must remain allowed)" \
+    '[ "$rc" -eq 0 ] && ! grep -q skip_pull_requests "$TMP/rt-tags-absent.json" && diff -r "$TMP/rt-tags-absent-out" "$TMP/rt-tags-off-out" >/dev/null'
 python3 -I "$TAGS" --declaration "$TMP/rt-none.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration with no block exits 1, stdout empty, one line on stderr" \
     '[ "$rc" -eq 1 ] && [ ! -s "$TMP/out" ] && [ "$(wc -l < "$TMP/err" | tr -d " ")" -eq 1 ]'
@@ -1521,6 +1528,23 @@ expect(aggregate("failure", "false", "false") == 1, "the aggregator refuses a fa
 expect(aggregate("skipped", "false", "false") == 1, "the aggregator refuses skipped legs when neither exit applies")
 expect(aggregate("success", "false", "false") == 0, "the aggregator passes success (must remain allowed)")
 expect(aggregate("skipped", "true", "false") == 0, "the aggregator passes skipped legs on a draft pull request (must remain allowed)")
+# The tags-only mode (release_tags.skip_pull_requests): on.push.tags alone, and nothing that reads a pull request.
+for name, runner, tags, gate in (("release-tags-tags-only", "ubuntu-latest", [STAGING], "gate"),
+                                 ("release-tags-tags-only-shards", "ubuntu-24.04", [PREPROD, PRODUCTION], "gate-shard")):
+    d, text = doc(name), read(name)
+    expect(on(d) == {"push": {"tags": tags}}, "%s: on is the tag push alone, no pull_request key, no branches" % name)
+    expect("pull_request:" not in text.replace("# release_tags.skip_pull_requests", "").split("\njobs:")[0].split("\non:")[1],
+           "%s: no pull_request key under on" % name)
+    expect(list(d["jobs"]) == ["harness", gate] + (["gate"] if gate == "gate-shard" else []) + ["action-pins", "tag-verdict"],
+           "%s: the jobs are harness, the gate, action-pins and tag-verdict, no flake-check" % name)
+    expect("concurrency" not in d and "decide" not in d["jobs"] and "tested-tree" not in d["jobs"], "%s: no concurrency, decide or tested-tree" % name)
+    expect(all("fetch-depth" not in (s.get("with") or {}) for j in ("harness", gate) for s in d["jobs"][j]["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")),
+           "%s: no fetch-depth on the harness or gate checkout" % name)
+    expect("# release_tags.skip_pull_requests (.skeleton/project.json, docs/release-tags.md): no run on a pull\n  # request; a merge waits for the commit status skeleton/local-gate (land, or gate-on-demand.yml).\n" in text,
+           "%s: the mode's comment is rendered" % name)
+    expect("its only run" in text and "once more" not in text, "%s: the push comment says its only run" % name)
+    expect(not any("cache/" in str(s.get("uses", "")) for s in steps_of(d)), "%s: no cache step" % name)
+expect(doc("release-tags-tags-only-shards")["jobs"]["gate"]["name"] == "make all", "release-tags-tags-only-shards: gate is the aggregator")
 plain = doc("gate-proofs-off")
 expect(on(plain)["push"] == {"branches": ["main"]}, "gate-proofs-off: on.push is still the branches of main (must remain allowed)")
 expect("tag-verdict" not in plain["jobs"], "gate-proofs-off: no tag-verdict job (must remain allowed)")
