@@ -190,7 +190,7 @@ by a row of a `## Before you touch a tree`-style table inside § Project.
 | `docs/maestro.md` | Onboarding a project onto Maestro, the external publisher: what is shared, and the six steps per project |
 | `docs/agent-loop.md` | Maestro and `.maestro.yml`: the one source of the path lists, the write boundary, append-only migration directories, epic mode, closing issues after a merge, upgrading off the retired `agent:go` lane |
 | `docs/previews.md` | Per-PR previews: the workflows, the database contract, the `preview` block, the trust model, the first-apply runbook |
-| `docs/release-tags.md` | The release-tags module: the three tag kinds, the `release_tags` block and the job names it takes, what a tag runs, `ci-tag`, a deploy that waits for a green tag, warming the cache, the tag rulesets to set first, what is unproven |
+| `docs/release-tags.md` | The release-tags module: the three tag kinds, the `release_tags` block and the job names it takes, what a tag runs, `ci-tag`, a deploy that waits for a green tag, warming the cache, the tag rulesets to set first, the tags-only mode, its merge lock and its adoption, what is unproven |
 | `docs/sync.md` | What `.skeleton/sync` writes and refuses, the lock, what `--check` holds, the `.gitignore` block, the bounds of `project.json`, importing into an existing project |
 | `docs/terraform.md` | How `tf-apply` works, what it refuses, what Terraform covers on its own, and the cleartext plans it keeps and reaps |
 

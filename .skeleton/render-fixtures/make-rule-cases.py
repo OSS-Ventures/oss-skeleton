@@ -942,6 +942,36 @@ rt_add("beside-skip-tested-tree", "release_tags: refused beside `gate.skip_teste
        dict(rt(), gate={"skip_tested_tree": True}),
        dict(rt(skip_default_branch_push=True), gate={"skip_tested_tree": False}))
 
+rt_add("skip-prs-not-bool", "release_tags.skip_pull_requests: must be `true` or `false`",
+       rt(skip_default_branch_push=True, skip_pull_requests="true"),
+       rt(skip_default_branch_push=True, skip_pull_requests=True))
+rt_add("skip-prs-without-skip-push",
+       "release_tags.skip_pull_requests: needs `skip_default_branch_push`: the mode runs gate.yml on a tag alone",
+       rt(skip_pull_requests=True), rt(skip_default_branch_push=True, skip_pull_requests=True))
+TAGS_ONLY_BESIDE = (
+    ("skip-when-attested", "skip_when_attested", "its verdict reads pull request runs only",
+     {"skip_when_attested": True, "skip_draft_gate": True}),
+    ("skip-when-checked-by", "skip_when_checked_by", "its verdict reads pull request runs only",
+     {"skip_when_checked_by": {"app_id": 12345, "check": "ci/gate"}}),
+    ("route-harness", "route_harness",
+     "a tag always runs the whole harness; on a tag it only deepens the checkout to 2", {"route_harness": True}),
+    ("skip-paths", "skip_paths", "it skips on pull requests only; on a tag it only deepens the checkout to 2",
+     {"skip_paths": ["docs/**"]}),
+    ("skip-flake-check-job", "skip_flake_check_job",
+     "the flake check runs on pull requests only, and this mode renders none", {"skip_flake_check_job": True}),
+    ("cancel-superseded-pr-runs", "cancel_superseded_pr_runs", "it groups pull request runs only",
+     {"cancel_superseded_pr_runs": True}),
+    ("skip-draft-gate", "skip_draft_gate", "it shapes pull request runs only", {"skip_draft_gate": True}),
+    ("cache", "cache",
+     "a tag would restore what the on-demand run's candidate code can write to the default branch's cache scope",
+     {"cache": [GO_CACHE]}),
+)
+for rule, key, reason, gate in TAGS_ONLY_BESIDE:
+    rt_add("skip-prs-beside-" + rule,
+           "release_tags.skip_pull_requests: refused beside `gate.%s`: %s" % (key, reason),
+           dict(rt(skip_default_branch_push=True, skip_pull_requests=True), gate=gate),
+           dict(rt(skip_default_branch_push=True, skip_pull_requests=False), gate=gate))
+
 idir, adir = os.path.join(root, "invalid"), os.path.join(root, "allowed")
 def dump(obj):
     return obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False, indent=2) + "\n"

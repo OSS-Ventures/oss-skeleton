@@ -1,7 +1,7 @@
 # The autonomous agent loop — Maestro
 
 One `maestro:go` issue becomes one pull request, built and opened by Maestro
-(`Maestro`) and never merged by it. A project adopts Maestro
+(`Maestro`) and merged by it only when the human gave `maestro:merge` too, as its `merge` block allows (`AGENTS.md` § Autonomous agent). A project adopts Maestro
 with one file, `.maestro.yml`; onboarding is `docs/maestro.md`, and this doc is
 what the skeleton reads from that file and checks about it. The skeleton used to
 ship its own CI lane for the `agent:go` label: § Upgrading a synced project
@@ -9,8 +9,8 @@ retires it, § What the retirement gave up lists what went with it.
 
 ## The contract a brief and a run are held to
 
-`AGENTS.md` § Autonomous agent keeps the rules that change state (the label is
-the human's, a bot pull request is merged and reviewed by a human); this section
+`AGENTS.md` § Autonomous agent keeps the rules that change state (the labels are
+the human's; a bot pull request is merged and reviewed by a human unless the human gave `maestro:merge` beside `maestro:go`); this section
 is the rest of the contract, moved out of it.
 
 **`maestro:go` is the human's authorisation of an issue body as it stands.**
@@ -54,9 +54,13 @@ merge `close-done-issues.yml` closes what GitHub's own keywords miss
 
 ### Before a bot pull request merges
 
-- **Merging is the human's**, as for any pull request. The pull request's
-  `Closes` lines take effect only through that merge, so reading them is part of
-  deciding it.
+- **Merging is the human's**, as for any pull request, unless the human gave
+  `maestro:merge` beside `maestro:go`: Maestro then merges it itself, and a
+  change to a `merge.human_paths` entry still waits for a human's approval of
+  its head. An agent applies neither label without the human's explicit word
+  for that issue. The pull request's `Closes` lines take effect only through
+  that merge, so reading them is part of deciding it, and of deciding to give
+  `maestro:merge`.
 - **A green gate on a bot pull request is not evidence.** The agent writes the
   tests, and a test runner's configuration lives in the test root it may write
   — a three-line `conftest.py` makes a failing suite exit 0. Read the test and
@@ -281,8 +285,9 @@ there it rests on whoever launches the run saying so.
   - `oss-audit` is attended-only: the human launches it and chooses the
     findings, and an unattended run never starts it.
   - `full-review` is scoped to Maestro: a Maestro run does not start it, since
-    it has its own review and the human-driven pass is the one § Before a bot
-    pull request merges requires; a human or CI job that asks for it is Door 1
+    it has its own review and the human-driven pass, when one is owed, is the one
+    § Before a bot pull request merges requires (none when the human gave both
+    labels); a human or CI job that asks for it is Door 1
     and may run it.
   - `land` states its own behaviour: § 10 holds and it never merges; whether the
     runner or the skill pushes and opens the pull request is the runner's
