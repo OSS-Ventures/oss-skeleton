@@ -131,6 +131,22 @@ check "the adapter carries --draft" grep -qF -- '--draft' "$ADAPTER"
 check "the adapter carries gate-attest post" grep -qF 'gate-attest post' "$ADAPTER"
 check "the adapter carries gh pr ready" grep -qF 'gh pr ready' "$ADAPTER"
 
+echo "land: the tags-only mode"
+GATE=$ROOT/.github/scripts/local-gate
+# The codes of local-gate's header table, the one owner of them.
+CODES=$(sed -n '/^# This is the one owner of the codes:/,/^# In the mode PARALLEL/p' "$GATE" | sed -nE 's/^#   ([a-z][a-z-]+) {2,}.*/\1/p' | grep -vx code)
+check "local-gate's header codes were read" test -n "$CODES"
+check "SKILL.md names release_tags.skip_pull_requests" grep -qF 'release_tags.skip_pull_requests' "$SKILL"
+while IFS= read -r code; do
+    check "SKILL.md names the code $code" grep -qF "\`$code\`" "$SKILL"
+done <<<"$CODES"
+check "SKILL.md quotes gh workflow run gate-on-demand.yml --ref" grep -qF 'gh workflow run gate-on-demand.yml --ref' "$SKILL"
+check "the adapter quotes gh workflow run gate-on-demand.yml --ref" grep -qF 'gh workflow run gate-on-demand.yml --ref' "$ADAPTER"
+check "SKILL.md says that in the mode it never adds gate.yml" \
+    bash -c 'tr "\n" " " < "$1" | grep -qF "never add \`.github/workflows/gate.yml\`"' _ "$SKILL"
+check "SKILL.md never dispatches the on-demand run itself" \
+    bash -c 'tr "\n" " " < "$1" | grep -qF "never dispatch it yourself"' _ "$SKILL"
+
 echo "land: the safety markers stay in AGENTS.md"
 for id in gate-before-ready explicit-staging no-no-verify no-commit-on-main never-merge-unasked pr-body-recap-three-sections; do
     check "AGENTS.md carries the marker $id" grep -qF "<!-- rule:$id -->" "$ROOT/AGENTS.md"

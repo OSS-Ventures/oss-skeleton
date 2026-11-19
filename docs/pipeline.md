@@ -237,7 +237,7 @@ where `harness-linux`'s container takes them with it.
 when `.github/scripts/local-gate check` says run.** That is the run of record: a
 gate that passed before docs, review fixes or a rebase verified a tree that no
 longer exists. A local run earns its minutes only where CI trusts it in place
-of its own (`skip_when_attested`, below), so `check` says skip wherever that
+of its own (`skip_when_attested`, below, or `release_tags.skip_pull_requests`, where it says run), so `check` says skip wherever that
 switch is off (unless `gate.skip_make_all_job` is true, where it says run) — the default and this skeleton's own setting — and CI's run at
 ready is then the first full feedback, by design. `local-gate run` takes one
 of its clone's slots and its worktree's lock and refuses a tree it already
