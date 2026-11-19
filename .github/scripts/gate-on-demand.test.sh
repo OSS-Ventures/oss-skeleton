@@ -20,7 +20,7 @@ OUTF=$tmp/gh_output
 
 # A fake gh: logs every call, refuses (exit 2, logged `unpinned`) one without --hostname github.com. A GET answers
 # from $FX, named after the repos/... path with every non-alphanumeric turned into _; a POST logs and exits
-# FAKE_POST_RC.
+# FAKE_POST_RC. A set FAKE_GET_RC makes a GET answer a 403 error body and exit with it.
 cat > "$tmp/bin/gh" <<'F'
 #!/bin/sh
 echo "$*" >> "$FAKE_GH_LOG"
@@ -33,6 +33,7 @@ for a; do
   [ "$a" = POST ] && post=1
 done
 if [ -n "$post" ]; then exit "${FAKE_POST_RC:-0}"; fi
+if [ -n "${FAKE_GET_RC:-}" ]; then echo '{"message": "Forbidden", "status": "403"}'; exit "$FAKE_GET_RC"; fi
 f="$FX/$(printf %s "$path" | tr -c A-Za-z0-9 _)"
 [ -f "$f" ] && { cat "$f"; exit 0; }
 exit 1
@@ -160,6 +161,134 @@ for f in state=success context=skeleton/local-gate "description=make all passed 
 done
 case $post_line in *"-X POST"*) ;; *) fail "post, green: no -X POST" ;; esac
 grep -q 'tok' "$GHLOG" && fail "the token reached a gh argument"
+
+# ---- refusals pinned one by one: each case fails when its check is removed ----
+nl=$'\n'
+fresh() { : > "$GHLOG"; : > "$OUTF"; }
+# raw_pr <number> <body>: the pull request answer, byte for byte (printf %s, no trailing newline added).
+raw_pr() { printf %s "$2" > "$FX/$(printf %s "repos/$REPO/pulls/$1" | tr -c A-Za-z0-9 _)"; }
+# no_err_body <name>: a refusal says nothing of the response body.
+no_err_body() { ! grep -q Forbidden "$tmp/err" || fail "$1: the response body reached stderr"; }
+GOOD_PR='{"state": "open", "base": {"ref": "main", "repo": {"full_name": "acme/app"}}, "head": {"sha": "'$SHA'"}}'
+reset
+
+# GITHUB_REPOSITORY malformed: refused before any gh call, in both subcommands
+for bad in acme acme/app/extra 'ac me/app' 'acme/ap p' '/app' 'acme/' ".acme/app" "acme/app$nl"; do
+  fresh; pr_fx 7 open "$REPO" main "$SHA"
+  expect "resolve, repository '$bad'" 1 rv "GITHUB_REPOSITORY=$bad"
+  nocalls "resolve, repository '$bad'"
+  [[ ! -s $OUTF ]] || fail "resolve, repository '$bad': wrote GITHUB_OUTPUT"
+  expect "post, repository '$bad'" 1 ps "GITHUB_REPOSITORY=$bad"
+  nocalls "post, repository '$bad'"
+  nopost "post, repository '$bad'"
+done
+
+# GITHUB_SERVER_URL malformed: refused, no POST; empty is a missing variable (2)
+for bad in http://github.com https://github.com/path https://github.com/ https://github.com:80a 'https://git hub.com' \
+  "https://github.com$nl" https:// github.com; do
+  fresh; pr_fx 7 open "$REPO" main "$SHA"
+  expect "post, server url '$bad'" 1 ps "GITHUB_SERVER_URL=$bad"
+  nopost "post, server url '$bad'"
+done
+fresh; expect "post, empty server url" 2 ps GITHUB_SERVER_URL=
+nocalls "empty server url"
+
+# GITHUB_RUN_ID not digits: refused, no POST; empty is a missing variable (2)
+for bad in abc 5.5 ' 5' '5 5' -1 "55$nl" 0x1f; do
+  fresh; pr_fx 7 open "$REPO" main "$SHA"
+  expect "post, run id '$bad'" 1 ps "GITHUB_RUN_ID=$bad"
+  nopost "post, run id '$bad'"
+done
+fresh; expect "post, empty run id" 2 ps GITHUB_RUN_ID=
+nocalls "empty run id"
+
+# A result with whitespace is not success: exit 1, no gh call, no POST
+for v in RESOLVE_RESULT HARNESS_RESULT MAKE_ALL_RESULT; do
+  for bad in 'success ' ' success' "success$nl" "${nl}success" Success; do
+    fresh; pr_fx 7 open "$REPO" main "$SHA"
+    expect "post, $v='$bad'" 1 ps "$v=$bad"
+    nocalls "post, $v='$bad'"
+    nopost "post, $v='$bad'"
+  done
+done
+
+# Inputs with a trailing newline, a leading space or an uppercase SHA: refused before any gh call
+for bad in "7$nl" ' 7' "${nl}7" '7 '; do
+  fresh; pr_fx 7 open "$REPO" main "$SHA"
+  expect "resolve, input '$bad'" 1 rv "GATE_ON_DEMAND_PR=$bad"
+  nocalls "resolve, input '$bad'"
+  [[ ! -s $OUTF ]] || fail "resolve, input '$bad': wrote GITHUB_OUTPUT"
+  expect "post, PR_NUMBER '$bad'" 1 ps "PR_NUMBER=$bad"
+  nocalls "post, PR_NUMBER '$bad'"
+  nopost "post, PR_NUMBER '$bad'"
+done
+for bad in "$SHA$nl" " $SHA" "$SHA " "$(printf %s "$SHA" | tr a-f A-F)" "${SHA}0" "${SHA:0:39}"; do
+  fresh; pr_fx 7 open "$REPO" main "$SHA"
+  expect "post, TESTED_SHA '$bad'" 1 ps "TESTED_SHA=$bad"
+  nocalls "post, TESTED_SHA '$bad'"
+  nopost "post, TESTED_SHA '$bad'"
+done
+
+# A malformed pull request answer, byte for byte: nothing written, nothing posted
+for body in '' 'not json' '[]' '"open"' 'null' \
+  '{"state": "open", "base": {"ref": "main", "repo": {"full_name": "acme/app"}}}' \
+  '{"state": "open", "base": {"ref": "main", "repo": {"full_name": "acme/app"}}, "head": {"sha": 7}}' \
+  "$GOOD_PR$nl$GOOD_PR" "$GOOD_PR$GOOD_PR"; do
+  fresh; raw_pr 7 "$body"
+  expect "resolve, answer '$body'" 1 rv
+  [[ ! -s $OUTF ]] || fail "resolve, answer '$body': wrote GITHUB_OUTPUT"
+  expect "post, answer '$body'" 1 ps
+  nopost "post, answer '$body'"
+done
+fresh; raw_pr 7 "$GOOD_PR"
+expect "resolve, answer well-formed raw" 0 rv
+[[ $(wc -l < "$OUTF") -eq 2 ]] || fail "resolve, answer well-formed raw: GITHUB_OUTPUT is not two lines"
+
+# The API refusing: a 403 on the GET, in both; a refused POST (403 or other code) in post
+fresh; pr_fx 7 open "$REPO" main "$SHA"
+expect "resolve, GET refused" 1 rv FAKE_GET_RC=1
+no_err_body "resolve, GET refused"
+[[ ! -s $OUTF ]] || fail "resolve, GET refused: wrote GITHUB_OUTPUT"
+expect "post, GET refused" 1 ps FAKE_GET_RC=1
+no_err_body "post, GET refused"
+nopost "post, GET refused"
+fresh
+for rc in 1 22 126; do
+  expect "post, POST refused rc $rc" 1 ps FAKE_POST_RC=$rc
+  no_err_body "post, POST refused rc $rc"
+done
+
+# gh missing from PATH: refused (exit 1, the pull request cannot be read), no output written, no crash
+nogh() { local e=(); while [[ $1 != -- ]]; do e+=("$1"); shift; done; shift
+  (cd "$tree" && env -i PATH=/usr/bin:/bin HOME="$tmp/home" "FAKE_GH_LOG=$GHLOG" "FX=$FX" "${e[@]}" bash "$script" "$@"); }
+PATH=/usr/bin:/bin command -v gh > /dev/null && fail "the no-gh PATH still holds gh"
+fresh
+expect "resolve, gh missing" 1 nogh "${RES[@]}" -- resolve
+[[ ! -s $OUTF ]] || fail "resolve, gh missing: wrote GITHUB_OUTPUT"
+expect "post, gh missing" 1 nogh "${POST[@]}" -- post
+nocalls "gh missing"
+
+# Boundaries that stay allowed
+fresh; pr_fx 9999999999 open "$REPO" main "$SHA"
+expect "resolve, ten-digit number" 0 rv GATE_ON_DEMAND_PR=9999999999
+grep -q '^number=9999999999$' "$OUTF" || fail "resolve, ten-digit number: number= missing"
+fresh; pr_fx 9999999999 open "$REPO" main "$SHA"
+expect "post, ten-digit PR_NUMBER" 0 ps PR_NUMBER=9999999999
+[[ $(grep -c -- ' POST ' "$GHLOG") -eq 1 ]] || fail "post, ten-digit PR_NUMBER: not exactly one POST"
+# the edges the regexes allow: a leading dot-free repository name with every allowed character, an explicit port
+OLDREPO=$REPO
+REPO=_A-b/c.d_e-F
+fresh; pr_fx 7 open "$REPO" main "$SHA"
+expect "post, edge repository and port" 0 ps "GITHUB_REPOSITORY=$REPO" GITHUB_SERVER_URL=https://github.com:443
+post_line=$(grep -- ' POST ' "$GHLOG")
+case $post_line in *"target_url=https://github.com:443/$REPO/actions/runs/555"*) ;; *) fail "post, edge: wrong target_url" ;; esac
+fresh; pr_fx 7 open "$REPO" main "$SHA"
+expect "resolve, edge repository" 0 rv "GITHUB_REPOSITORY=$REPO"
+REPO=$OLDREPO
+
+# green again, so the invariants below read a real POST
+reset; pr_fx 7 open "$REPO" main "$SHA"
+expect "post, green again" 0 ps
 
 # ---- invariants ----
 fx="state=fail"
