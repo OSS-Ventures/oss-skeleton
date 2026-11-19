@@ -1791,9 +1791,11 @@ fi
 # Any other seeded file differs from the skeleton's by the project's own edits
 # as much as by the skeleton's: with the lock's commit at hand, it is listed
 # only when the skeleton's copy moved since, and then as that change. A
-# symlink stays listed, and so does a file with no commit to compare from.
+# symlink stays listed, and so does a file with no commit to compare from. A
+# manifest that changed since may have made a path seeded without its bytes
+# moving, so then every file is listed whole, as before.
 seeded_delta=()
-if have_old_source; then
+if have_old_source && git -C "$SRC" diff --quiet "$OLD_SOURCE" "$SOURCE_SHA" -- .skeleton/manifest 2>/dev/null; then
     for f in ${review[@]+"${review[@]}"}; do
         [ "$f" != Makefile ] && [ ! -L "$DST/$f" ] || continue
         if skeleton_moved "$f"; then seeded_delta+=("$f"); else review_drop "$f"; fi

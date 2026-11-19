@@ -134,6 +134,38 @@ printf 'tweak\n' >> "$TMP/skel/tools/hook.sh" && commit_all "$TMP/skel"
 SYNC "$TMP/proj"
 check "and not listed again once the skeleton's Makefile has not changed since (must remain allowed)" '! grep -q "Makefile" "$TMP/out"'
 
+# Seeded files and the lock's commit: what still lists a file whole.
+# A path that became seeded because the manifest changed, its bytes unchanged.
+make_skeleton; make_project
+printf 'k=1\n' > "$TMP/skel/extra.cfg" && commit_all "$TMP/skel"
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+printf 'k=mine\n' > "$TMP/proj/extra.cfg" && commit_all "$TMP/proj"
+printf 'seeded extra.cfg\n' >> "$TMP/skel/.skeleton/manifest" && commit_all "$TMP/skel"
+new_src=$(git -C "$TMP/skel" rev-parse HEAD)
+SYNC "$TMP/proj"
+check "a file newly seeded by a manifest change, bytes unchanged, is listed whole when the project holds its own copy" \
+    'grep -qF "show $new_src:'"'"'extra.cfg'"'"'" "$TMP/out"'
+commit_all "$TMP/proj"
+printf 'tweak\n' >> "$TMP/skel/tools/hook.sh" && commit_all "$TMP/skel"
+SYNC "$TMP/proj"
+check "and not listed again once neither the file nor the manifest changed (must remain allowed)" '! grep -q "extra.cfg" "$TMP/out"'
+
+# A lock naming a commit the skeleton checkout lacks: the whole-file form.
+make_skeleton; make_project
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+sed -i.bak 's/^source [0-9a-f]*$/source 0123456789012345678901234567890123456789/' "$TMP/proj/.skeleton/lock" && rm "$TMP/proj/.skeleton/lock.bak"
+printf '{"project": true}\n' > "$TMP/proj/tools/config.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"
+check "a lock commit the skeleton checkout does not hold leaves an edited seeded file listed whole (must remain allowed)" \
+    'grep -q "show .*tools/config.json.* | diff - " "$TMP/out"'
+
+# A seeded file kept as a symlink stays listed while the skeleton's copy is unchanged.
+make_skeleton; make_project
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+rm "$TMP/proj/tools/config.json" && printf '{}\n' > "$TMP/proj/real.json" && ln -s ../real.json "$TMP/proj/tools/config.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"
+check "a seeded symlink stays listed though the skeleton's copy did not change (must remain allowed)" 'grep -q "tools/config.json" "$TMP/out"'
+
 # The first-run Makefile message names only what is there: the targets
 # skeleton.mk defines that this Makefile defines too, and the PARALLEL its
 # own gate steps make, never test, coverage asked for when it is missing.
