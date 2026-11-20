@@ -30,7 +30,7 @@ GUARD = "github.ref == format('refs/heads/{0}', github.event.repository.default_
 READY = "steps.targets.outputs.filled == 'true'"
 PACKAGES_LINE = 'not_ready="private packages need a token this job never holds"'
 SHA_EXPR = "${{ needs.resolve.outputs.sha }}"
-STATUS_FN = re.compile(r"\b(always|success|failure|cancelled)\s*\(")
+STATUS_FN = re.compile(r"\b(always|success|failure|cancelled)\s*\(", re.IGNORECASE)
 # The one fixture action whose name holds "cache" and is no cache (.skeleton/render-fixtures/allowed/cache-action-in-gate.json):
 # a fixture that proves the renderer allows an unrelated name, so exactly this name is excused, never a pattern.
 NOT_A_CACHE = "actions/cachet"
@@ -99,21 +99,57 @@ def granted_of(config):
     return bool(block and block["on_demand_packages_token"])
 
 
+def toolchain_order(config):
+    """The config's toolchain steps in the order the renderer emits them into the gate job: each role profile, and
+    after `base` the shard-named profiles."""
+    order = []
+    for profile in render.ROLE_PROFILES["gate"]:
+        order.extend(config["profiles"][profile])
+        if profile == render.BASE_PROFILE:
+            for named, _ in config["shard_profiles"]:
+                order.extend(config["profiles"][named])
+    return order
+
+
+def step_fields(step):
+    """What identifies a step apart from its condition and env, as rendered: name, uses, run text, working directory."""
+    if "uses" in step:
+        return (step.get("name"), "%s@%s" % (step["uses"], step["sha"]), None, None)
+    return (step.get("name"), None, "\n".join(step["run"]) + "\n", step.get("cwd"))
+
+
+def rendered_fields(step):
+    return (step.get("name"), step.get("uses"), step.get("run"), step.get("working-directory"))
+
+
+def configured_position(config, rendered):
+    """The index, in the gate job's steps, of the rendered step the config marks `packages_token`: the toolchain
+    block is found by every step's rendered fields in order, and the marked step is at its offset in that block.
+    None when the block is not there as configured, or two steps of the config carry the mark."""
+    order = toolchain_order(config)
+    marked = [i for i, s in enumerate(order) if s.get("packages_token")]
+    wanted = [step_fields(s) for s in order]
+    fields = [rendered_fields(s) for s in rendered]
+    starts = [i for i in range(len(fields) - len(wanted) + 1) if fields[i:i + len(wanted)] == wanted]
+    if len(marked) != 1 or not starts:
+        return None
+    return starts[0] + marked[0]
+
+
 def strip_token(doc, config, sharded):
     """The doc with the one pinned env removed from the configured step of the gate job, and what is wrong with
     that env. The substring scans then run on the copy, so every other secret or token is still refused."""
     if not granted_of(config):
         return doc, []
     doc = json.loads(json.dumps(doc))
-    configured = [s for p in config["profiles"].values() for s in p if s.get("packages_token")]
-    want_run = "\n".join(configured[0]["run"]) + "\n" if configured else None
     jid = "gate-shard" if sharded else "gate"
+    rendered = steps(jobs_of(doc)[jid])
     holders = [s for j in jobs_of(doc).values() for s in steps(j) if "GITHUB_PACKAGES_TOKEN" in json.dumps(s.get("env", {}))]
-    own = [s for s in steps(jobs_of(doc)[jid]) if s.get("env") == TOKEN_ENV]
+    own = [s for s in rendered if s.get("env") == TOKEN_ENV]
     out = []
     if len(holders) != 1 or len(own) != 1 or own[0] != holders[0]:
         out.append("the packages token env is not on exactly one step of the %s job" % jid)
-    elif own[0].get("run") != want_run:
+    elif not [i for i, s in enumerate(rendered) if s is own[0]] == [configured_position(config, rendered)]:
         out.append("the packages token env is not on the configured packages_token step")
     for step in own[:1]:
         del step["env"]
@@ -549,6 +585,23 @@ ungranted_gate = BASE.replace('gate on demand: make all"\n    needs: resolve\n  
                               'gate on demand: make all"\n    needs: resolve\n    permissions:\n      contents: read\n      packages: read\n', 1)
 check(ungranted_gate != BASE and any("packages permission" in f for f in problems(ungranted_gate, BASE_CONFIG)),
       "on the ungranted render, packages: read on the gate job is still refused")
+
+# Two steps share one name and one command and differ only in their working directory: the env belongs to the one the
+# config marks, and the same env on its twin is a different step holding the token.
+TWIN_PATH = FX / "configs" / "on-demand-token-twin.json"
+TWIN_CONFIG, TWIN_TEXT = render.load_config(str(TWIN_PATH)), render_with(TWIN_PATH)
+check(granted_of(TWIN_CONFIG) and not problems(TWIN_TEXT, TWIN_CONFIG),
+      "two identical-command steps: the unmutated render holds every rule (must remain allowed): %s" % "; ".join(problems(TWIN_TEXT, TWIN_CONFIG)))
+TWIN_WEB = '        working-directory: "web"\n'
+moved_twin = TWIN_TEXT.replace(ENV_BLOCK, "", 1).replace(TWIN_WEB, TWIN_WEB + ENV_BLOCK, 1)
+found = problems(moved_twin, TWIN_CONFIG)
+check(moved_twin != TWIN_TEXT and any("configured packages_token step" in f for f in found),
+      "the env moved to the other identical-command step is refused: %s" % ("; ".join(found) or "passed"))
+
+print("a status function in any letter case beside the guard is refused")
+for fn in ("Always()", "ALWAYS()", "aLwAyS ()"):
+    granted_both("%s beside the guard on harness" % fn, HARNESS_NEEDS, HARNESS_NEEDS + "    if: ${{ %s && %s }}\n" % (fn, GUARD), "status function")
+    mutant("%s beside the guard on the unsharded gate job" % fn, GATE_NEEDS, GATE_NEEDS + "    if: ${{ %s && %s }}\n" % (fn, GUARD), "status function", G_BASE, G_BASE_CONFIG)
 
 print("the sharded legs check the candidate's targets against the default branch's shards")
 COVER_UNION_LINE = re.search(r"SHARD_TARGETS: .*", SHARDED).group(0)

@@ -21,7 +21,10 @@ merge lock.
   included), right after the pull request read and before any contents read. A
   dispatch runs in the base repository with the base's token, so GitHub's own
   rule for a fork's pull request does not apply: the refusal is the boundary. A
-  fork's pull request takes the local gate.
+  fork's pull request takes the local gate. The grant is read from the workflow
+  that is running, so the run refuses when that workflow and `project.json`
+  disagree on it, and the fork refusal is decided from the workflow that is
+  running.
 
 ## What the experiment showed
 
