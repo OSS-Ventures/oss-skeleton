@@ -284,6 +284,14 @@ drift || fail "resolve, six-space grant, declaration off: not the drift line"
 GRANTED_RESET; BASEWF=$WF_DEEP; head_fx 7 "$REPO" "$SHA"; same_blobs
 expect "resolve, deep packages line only, declaration on" 1 rv
 drift || fail "resolve, deep packages line only, declaration on: not the drift line"
+# a grant the renderer would never spell this way still counts as a grant: unknown reads as granted, never as absent
+for odd in '      packages: read ' '      packages: "read"' '      packages: read # why' '      packages: write' \
+           '      "packages": read' '    permissions: {contents: read, packages: read}' '  packages: read'; do
+  reset; BASEWF=$'name: gate on demand\njobs:\n  gate:\n    permissions:\n'"$odd"$'\n'; head_fx 7 other/app "$SHA"; same_blobs
+  expect "resolve, a grant spelled '$odd', declaration off, a fork's head" 1 rv
+  drift || fail "resolve, a grant spelled '$odd': not the drift line"
+  [[ ! -s $OUTF ]] || fail "resolve, a grant spelled '$odd': wrote GITHUB_OUTPUT"
+done
 # a decoder that fails after a valid prefix refuses, whatever it printed before failing
 good64=$(printf %s "$WF_PLAIN" | base64 | tr -d '\n')
 for tail in '!!!!' '=' 'A' 'AAA' '@'; do

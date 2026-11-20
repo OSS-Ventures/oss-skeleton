@@ -102,9 +102,11 @@ blob_of() {
 # `packages: read` (1) or not (0).
 BASE_BLOB=""
 WORKFLOW_GRANTS=""
-# A job's permission entry sits at exactly six spaces in the rendered file; the lines of a step's script sit deeper, so
-# a script that writes such a line (a heredoc) is no grant.
-GRANT_RE='^      packages: read$'
+# A permission entry sits at two spaces (the workflow's) or six (a job's) in a workflow; the lines of a step's script
+# sit deeper, so a script that writes such a line (a heredoc) is no grant. Any `packages` entry there, or one inside a
+# flow-style `permissions:` mapping, counts as a grant whatever its value or spelling: what is not recognised reads
+# as granted, never as absent, so a fork's head is refused.
+GRANT_RE='^(  |      )["'"'"']?packages["'"'"']?[[:space:]]*:|permissions:[[:space:]]*[{].*packages'
 
 # base_workflow: reads the workflow this run executes, once, at GITHUB_SHA, and takes both its blob id and its text
 # from that one answer. The grant is read from that text, never from project.json. Missing, empty or undecodable

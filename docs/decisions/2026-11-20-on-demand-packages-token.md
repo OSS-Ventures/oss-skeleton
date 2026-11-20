@@ -24,9 +24,9 @@ merge lock.
   fork's pull request takes the local gate. The grant is read from the workflow
   that is running, so the run refuses when that workflow and `project.json`
   disagree on it, and the fork refusal is decided from the workflow that is
-  running. The grant is recognised by the rendered form of a job's permission
-  entry; a hand-edited workflow that grants in another YAML spelling is not
-  recognised, and rendered files are never hand-edited.
+  running. Any `packages` entry at a permission's place in that workflow
+  counts as the grant, whatever its value or spelling: what the script does
+  not recognise reads as granted, never as absent.
 
 ## What the experiment showed
 
