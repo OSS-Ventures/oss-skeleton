@@ -1455,7 +1455,11 @@ per-clone lines are steps 5 and 6. It still owes steps 3 and 4 and the
 first sync writes one, `make harness` checks only the rendered files and an edit
 to a skeleton-owned file goes unnoticed (§ The lock and `--check`).
 
-1. Run the sync **from a skeleton checkout**, on a clean tree, and review its
+1. A template copy runs `/skeleton-sync` from a Claude Code session opened in
+   the project: it fetches the skeleton through the cache of § Updating from a
+   pinned skeleton commit. An existing project's first import keeps the session
+   in a skeleton checkout, because it has no `skeleton.mk` yet. Run the sync
+   **from a skeleton checkout**, on a clean tree, and review its
    diff. Use `/skeleton-sync <project>` from a Claude Code session in a full
    checkout of the skeleton; without Claude Code, the same route is the plain
    command below, which refuses until every module is answered (§ Modules):
@@ -1491,6 +1495,69 @@ so those are yours to add (§ What a sync says).
 
 **A release that retires files names a group**: the sync refuses until
 `--retire <group>` (§ Retiring a file the skeleton used to ship).
+
+## Updating from a pinned skeleton commit
+
+A project that already holds `skeleton.mk` updates with no skeleton checkout
+beside it:
+
+```bash
+make skeleton-update REF=<40-hex sha>
+```
+
+`REF` is the full 40-character SHA in lowercase hex, as the lock holds it, of a
+commit on a branch or tag the remote advertises. An empty `REF` is refused and
+names the commit the remote's default branch is on now. The remote is
+`SKELETON_REMOTE`, the canonical skeleton by default; a fork sets it in the
+project's `Makefile`, the environment or the command line. A private remote
+needs `gh auth setup-git` first, because git never prompts here.
+
+`.skeleton/update` fetches the remote into a per-machine full clone, places a
+detached worktree on `REF`, and runs that tree's own `.skeleton/sync` on the
+project, unchanged and with no flag. It shows no preview and asks nothing: a
+module awaiting an answer, a retire group or a `would refuse:` path (§ The
+project's own file at an owned path) makes the plain sync refuse, so use
+`/skeleton-sync` in a session opened in the project for those; it takes the same
+route (`make skeleton-update-prepare`) and keeps its questions, preview and
+consent; it gives `REF` through the environment, so a project `Makefile` that
+itself assigns `REF` with `=` or `:=` overrides it, and the checkout route
+applies. In a fork, or a local clone of the skeleton under another origin, the
+project reads as a project, so `make skeleton-update` there is a real sync of
+`SKELETON_REMOTE`'s skeleton with no preview; the tree was clean, so git recovers
+every file.
+
+**The cache** is `${XDG_CACHE_HOME:-$HOME/.cache}/oss-skeleton/<key>`, where
+`<key>` is the first 16 hex characters of the sha256 of the remote string.
+Inside: `clone/`, the full clone (never deleted automatically, and refused when
+its `origin` is not the remote), and `trees/<sha>/`, one worktree per `REF`,
+created once and never moved. A tree that is edited or on another commit is
+recreated. The `git -C '<tree>'` commands a sync prints stay valid while the
+tree is kept.
+
+**The lock** is the directory `<cache>/lock`. A second update on the same remote
+is refused at once, naming it: the script never waits. A killed run leaves it
+behind; remove it. Two updates of the same project at once are not supported.
+
+**Three refusals on lineage**, each before anything is written in the project:
+
+- the project's last synced commit is not in the clone (a fork, or
+  `SKELETON_REMOTE` changed);
+- it shares no history with `REF`;
+- it is not an ancestor of `REF`: an update never goes back. The refusal names
+  the commit of the remote's default branch to pass.
+
+The first two name the way through: the sync from a full checkout of the wanted
+skeleton, through `/skeleton-sync` in a session opened there (§ Importing into
+an existing project), which keeps the preview and the consent. No flag forces a
+refusal. A template copy's first sync has no lock, so there is no lineage to
+check; the sync's own collision refusal guards it.
+
+**Pruning** is yours: the cache grows by one tree per `REF`.
+
+```bash
+git -C <cache>/clone worktree remove <cache>/trees/<sha>
+git -C <cache>/clone worktree prune
+```
 
 ## Setting up a clone
 

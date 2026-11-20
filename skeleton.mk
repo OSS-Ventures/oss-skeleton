@@ -4,7 +4,7 @@
 # The project's half — PARALLEL and the targets it lists — is the Makefile that
 # includes this file (AGENTS.md § Gate).
 
-.PHONY: all gate-shard gate-targets help doctor gate-ready flake-ready flake-check harness harness-docs harness-linux skeleton-render lot lot-list lot-remove agents-eval artifact-port-browser check-docs check-actions catalogue-profiles
+.PHONY: all gate-shard gate-targets help doctor gate-ready flake-ready flake-check harness harness-docs harness-linux skeleton-render skeleton-update skeleton-update-prepare lot lot-list lot-remove agents-eval artifact-port-browser check-docs check-actions catalogue-profiles
 
 todo = @printf '\033[31mmake %s is not configured yet.\033[0m\nFill it in: %s\nSee AGENTS.md § Gate.\n' "$@" "$(1)" >&2; exit 1
 
@@ -290,6 +290,25 @@ doctor:
 skeleton-render:
 	@.skeleton/render --template-dir .skeleton/templates --config .skeleton/project.json --output-dir .
 
+# The skeleton an update is fetched from: a fork overrides it in the project's
+# Makefile, the environment or the command line. REF and SKELETON_REMOTE are read
+# unexpanded ($(value)) and single-quoted, so both reach the shell as data. A
+# $(...) written on make's own command line is expanded by make before any recipe
+# runs: that is the caller's own shell, and no boundary of this target.
+SKELETON_REMOTE ?= https://github.com/OSS-Ventures/oss-skeleton.git
+SKELETON_REMOTE_QUOTED = '$(subst ','\'',$(value SKELETON_REMOTE))'
+REF_QUOTED = '$(subst ','\'',$(value REF))'
+SKELETON_UPDATE_CMD = .skeleton/update --remote $(SKELETON_REMOTE_QUOTED) --ref $(REF_QUOTED)
+
+## skeleton-update: update this project from the skeleton commit REF=<40-hex sha>, no checkout beside it (docs/sync.md § Updating from a pinned skeleton commit)
+skeleton-update:
+	@$(SKELETON_UPDATE_CMD) .
+
+## skeleton-update-prepare: place the skeleton tree for REF and write its path to the file SKELETON_UPDATE_OUT names, never stdout (docs/sync.md § Updating from a pinned skeleton commit)
+skeleton-update-prepare:
+	@test -n "$$SKELETON_UPDATE_OUT" || { echo 'SKELETON_UPDATE_OUT is not set: name the file the tree path is written into — docs/sync.md § Updating from a pinned skeleton commit' >&2; exit 1; }
+	@$(SKELETON_UPDATE_CMD) --prepare "$$SKELETON_UPDATE_OUT" .
+
 ## harness-linux: `make harness` under Linux — natively on a Linux host, in a
 ## digest-pinned ubuntu:24.04 container elsewhere, refusing without Docker rather
 ## than falling back to this machine's kernel. What `make all` runs.
@@ -359,6 +378,7 @@ HARNESS_SUITES = \
 	"bash .skeleton/sync-ledger.test.sh" \
 	"bash .skeleton/sync-paths.test.sh" \
 	"bash .skeleton/sync-parts.test.sh" \
+	"bash .skeleton/update.test.sh" \
 	"bash .skeleton/render.test.sh" \
 	"bash .skeleton/settings-merge.test.sh" \
 	"bash .skeleton/codex-block.test.sh" \

@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# update --remote <url> --ref <40-hex> [--prepare <file>] <project>
+#
+# Updates a project from one pinned skeleton commit with no checkout beside it:
+# fetches the remote into a per-machine full clone, places a detached worktree
+# on REF, refuses to go back or to cross lineages, then runs that tree's own
+# .skeleton/sync, unchanged. With --prepare it stops after the tree is ready and
+# writes the tree's path into <file> (never stdout). docs/sync.md § Updating from
+# a pinned skeleton commit owns the behaviour.
+#
+# Bash 3.2: no associative array, no mapfile, no ${x,,}. The remote and REF are
+# data: always handed to git after `--` or as one quoted word, never spliced
+# into shell text, and no flag can force a refusal.
+set -uo pipefail
+
+USAGE="usage: update --remote <url> --ref <40-hex sha> [--prepare <file>] <project>"
+LOCKDIR=""
+release_lock() { [ -n "$LOCKDIR" ] && rmdir "$LOCKDIR" 2>/dev/null; LOCKDIR=""; return 0; }
+trap release_lock EXIT
+refuse() { echo "skeleton-update: $*" >&2; exit 1; }
+first_line() { printf '%s\n' "$1" | head -n 1; }
+
+# The remote is data: never let git open a transport that runs a command.
+export GIT_ALLOW_PROTOCOL=file:git:ssh:http:https
+export GIT_TERMINAL_PROMPT=0
+
+# 1. Arguments
+REMOTE="" REF="" PREPARE="" PROJECT="" HAVE_REMOTE="" HAVE_REF="" HAVE_PREPARE=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --remote)  [ $# -ge 2 ] || refuse "--remote needs a value. $USAGE"; REMOTE=$2; HAVE_REMOTE=1; shift 2 ;;
+        --ref)     [ $# -ge 2 ] || refuse "--ref needs a value. $USAGE"; REF=$2; HAVE_REF=1; shift 2 ;;
+        --prepare) [ $# -ge 2 ] || refuse "--prepare needs a file. $USAGE"; PREPARE=$2; HAVE_PREPARE=1; shift 2 ;;
+        -*) refuse "unknown option $1. $USAGE" ;;
+        *)  [ -z "$PROJECT" ] || refuse "$USAGE"; PROJECT=$1; shift ;;
+    esac
+done
+[ -n "$HAVE_REMOTE" ] && [ -n "$HAVE_REF" ] && [ -n "$PROJECT" ] || refuse "$USAGE"
+[ -n "$REMOTE" ] || refuse "--remote is empty"
+case "$REMOTE" in -*) refuse "--remote $REMOTE starts with a dash: a remote is a URL or a path" ;; esac
+if [ -n "$HAVE_PREPARE" ]; then
+    [ -n "$PREPARE" ] || refuse "--prepare is empty: name the file the tree path is written into"
+    case "$PREPARE" in -*) refuse "--prepare $PREPARE starts with a dash: name a file" ;; esac
+fi
+if [ -n "$REF" ]; then
+    case "$REF" in
+        *[!0-9a-f]*) refuse "REF is the full 40-character SHA in lowercase hex, as the lock holds it: '$REF' is not" ;;
+    esac
+    [ ${#REF} -eq 40 ] || refuse "REF is the full 40-character SHA in lowercase hex, as the lock holds it: '$REF' is not"
+fi
+
+# 2. Project
+[ -d "$PROJECT" ] || refuse "$PROJECT is not a directory"
+PROJECT=$(cd "$PROJECT" && pwd -P) || refuse "cannot enter the project"
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+IS_SKELETON=$HERE/../.github/scripts/is-skeleton
+[ -f "$IS_SKELETON" ] || refuse "$IS_SKELETON is missing: cannot tell whether $PROJECT is the skeleton itself"
+if bash "$IS_SKELETON" "$PROJECT"; then
+    refuse "$PROJECT is the skeleton itself: it never takes a sync"
+fi
+if [ -z "$REF" ]; then
+    heads=$(git ls-remote -- "$REMOTE" HEAD 2>/dev/null) || heads=""
+    head_sha=${heads%%[[:space:]]*}
+    case "$head_sha" in
+        *[!0-9a-f]*|"") refuse "REF is empty and $REMOTE could not be read: pass REF=<40-hex sha>" ;;
+    esac
+    refuse "REF is empty: pass REF=$head_sha, the commit $REMOTE's default branch is on now"
+fi
+
+# 3. Cache and lock
+if command -v sha256sum >/dev/null 2>&1; then KEY=$(printf '%s' "$REMOTE" | sha256sum | cut -c1-16)
+elif command -v shasum >/dev/null 2>&1; then KEY=$(printf '%s' "$REMOTE" | shasum -a 256 | cut -c1-16)
+else refuse "no sha256 tool (shasum or sha256sum): the cache cannot be keyed"; fi
+CACHE_ROOT=${XDG_CACHE_HOME:-${HOME:-}/.cache}
+[ -n "${XDG_CACHE_HOME:-}${HOME:-}" ] || refuse "neither XDG_CACHE_HOME nor HOME is set: there is nowhere to keep the cache"
+C=$CACHE_ROOT/oss-skeleton/$KEY
+mkdir -p "$C" || refuse "cannot create $C"
+mkdir "$C/lock" 2>/dev/null \
+    || refuse "$C/lock is held: wait for the other update; if none is running (one was killed), remove it"
+LOCKDIR=$C/lock
+
+# 4. Clone
+CLONE=$C/clone
+if [ ! -e "$CLONE" ]; then
+    rm -rf "$C/clone.new"
+    err=$(git -c core.hooksPath=/dev/null clone -q --no-checkout -- "$REMOTE" "$C/clone.new" 2>&1 >/dev/null) \
+        || { rm -rf "$C/clone.new"; refuse "cannot clone $REMOTE: $(first_line "$err")"; }
+    mv "$C/clone.new" "$CLONE" || refuse "cannot place the clone at $CLONE"
+fi
+[ -d "$CLONE/.git" ] && [ "$(git -C "$CLONE" config --get remote.origin.url 2>/dev/null)" = "$REMOTE" ] \
+    || refuse "$CLONE is not a clone of $REMOTE: it is never deleted automatically, remove or move it"
+if [ "$(git -C "$CLONE" rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
+    err=$(git -C "$CLONE" fetch --unshallow -q origin 2>&1 >/dev/null) \
+        || refuse "cannot unshallow $CLONE: $(first_line "$err")"
+fi
+err=$(git -C "$CLONE" fetch -q --prune --tags origin 2>&1 >/dev/null) \
+    || refuse "cannot fetch $REMOTE: $(first_line "$err")"
+
+# 5. REF
+git -C "$CLONE" cat-file -e "$REF^{commit}" 2>/dev/null \
+    || refuse "$REF is not a commit $REMOTE serves"
+[ -n "$(git -C "$CLONE" for-each-ref --contains "$REF" refs/remotes/origin refs/tags 2>/dev/null)" ] \
+    || refuse "$REF is on no branch or tag $REMOTE advertises"
+
+# 6. Lineage: the lock is read as the sync reads it, a regular file, never a link
+OLD=""
+LOCKFILE=$PROJECT/.skeleton/lock
+if [ -f "$LOCKFILE" ] && [ ! -L "$LOCKFILE" ]; then
+    OLD=$( { grep -m1 '^source ' "$LOCKFILE" 2>/dev/null || true; } | cut -d' ' -f2)
+    case "$OLD" in *[!0-9a-f]*) OLD="" ;; esac
+    [ ${#OLD} -eq 40 ] || OLD=""
+fi
+if [ -n "$OLD" ]; then
+    FULL="the sync from a full checkout of the wanted skeleton, through /skeleton-sync in a session opened there (docs/sync.md § Importing into an existing project)"
+    git -C "$CLONE" cat-file -e "$OLD^{commit}" 2>/dev/null \
+        || refuse "the lock names $OLD, which $REMOTE does not hold: the project was synced from another skeleton (a fork, or the remote changed). Take $FULL"
+    base=$(git -C "$CLONE" merge-base "$OLD" "$REF" 2>/dev/null) || base=""
+    [ -n "$base" ] || refuse "the lock's commit $OLD and $REF share no history (unrelated history). Take $FULL"
+    if ! git -C "$CLONE" merge-base --is-ancestor "$OLD" "$REF" 2>/dev/null; then
+        dflt=$(git -C "$CLONE" rev-parse --verify -q "refs/remotes/origin/HEAD^{commit}" 2>/dev/null) || dflt=""
+        [ -n "$dflt" ] || dflt="<the commit of the remote default branch>"
+        refuse "an update never goes back: the lock commit $OLD is not an ancestor of $REF. Pass REF=$dflt, the remote default branch"
+    fi
+fi
+
+# 7. Tree: created once at trees/<REF>, never moved
+T=$C/trees/$REF
+tree_ready() {
+    [ -e "$T/.git" ] && [ "$(git -C "$T" rev-parse HEAD 2>/dev/null)" = "$REF" ] \
+        && [ -z "$(git -C "$T" status --porcelain 2>/dev/null)" ]
+}
+if ! tree_ready; then
+    git -C "$CLONE" worktree remove --force "$T" >/dev/null 2>&1 || true
+    git -C "$CLONE" worktree prune >/dev/null 2>&1 || true
+    rm -rf "$T"
+    mkdir -p "$C/trees" || refuse "cannot create $C/trees"
+    err=$(git -C "$CLONE" -c core.hooksPath=/dev/null worktree add -q --detach -- "$T" "$REF" 2>&1 >/dev/null) \
+        || refuse "cannot place a tree on $REF: $(first_line "$err")"
+    tree_ready || refuse "the tree at $T is not clean on $REF after it was created"
+fi
+[ -f "$T/.skeleton/sync" ] && [ -x "$T/.skeleton/sync" ] \
+    || refuse "$REF has no executable .skeleton/sync: it predates the sync, pick a later commit"
+
+# 8. Run
+release_lock
+if [ -n "$HAVE_PREPARE" ]; then
+    tree_path=$(cd "$T" && pwd -P) || refuse "cannot enter $T"
+    printf '%s\n' "$tree_path" > "$PREPARE" || refuse "cannot write $PREPARE"
+    exit 0
+fi
+exec "$T/.skeleton/sync" "$PROJECT"
