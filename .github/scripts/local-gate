@@ -105,11 +105,22 @@ sys.exit(3 if no_job else 1)
 ' "$1"
 }
 
+# parallel_words: PARALLEL's targets, from the file gate-targets writes (never make's stdout, which a Makefile
+# printing while it parses would contaminate). 2 when the file cannot be made or make fails, the not-ready answer.
+parallel_words() {
+    local out rc=0
+    out=$(mktemp) || return 2
+    SKELETON_GATE_OUT=$out make -s --no-print-directory gate-targets >/dev/null 2>&1 || rc=2
+    if [ "$rc" = 0 ]; then PARALLEL_WORDS=$(cat "$out") || rc=2; fi
+    rm -f "$out"
+    return "$rc"
+}
+
 # PARALLEL names a guard suite: harness-linux or harness.
 parallel_has_harness() {
-    local words w
-    words=$(SKELETON_GATE_OUT=/dev/stdout make -s --no-print-directory gate-targets 2>/dev/null) || return 2
-    for w in $words; do
+    local w
+    parallel_words || return 2
+    for w in $PARALLEL_WORDS; do
         case $w in harness | harness-linux) return 0 ;; esac
     done
     return 1
@@ -120,9 +131,9 @@ parallel_has_harness() {
 # (docker_problem) once no record for HEAD's tree answers first.
 LINUX=Linux
 parallel_linux_harness() {
-    local words w hl=0 h=0
-    words=$(SKELETON_GATE_OUT=/dev/stdout make -s --no-print-directory gate-targets 2>/dev/null) || return 2
-    for w in $words; do
+    local w hl=0 h=0
+    parallel_words || return 2
+    for w in $PARALLEL_WORDS; do
         case $w in harness-linux) hl=1 ;; harness) h=1 ;; esac
     done
     if [ "$hl" = 1 ]; then return 4; fi
