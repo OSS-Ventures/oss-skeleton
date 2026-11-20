@@ -127,6 +127,41 @@ check "an invalid key in LOT_ENV_STRIP is refused before acting" '[ "$RC" -ne 0 
 run list
 check "list shows the lot with its n" '[ "$RC" -eq 0 ] && grep -qE "alpha.*n=3|n=3.*alpha" <<<"$OUT"'
 
+# --- list prints LOT_INFO, allow-listed only --------------------------------
+new_repo info
+info_lot() {                              # info_lot <name> <n> [LOT_INFO value] — a lot whose .env.lot holds it
+    run create "$1" "$2"
+    [ $# -lt 3 ] || printf 'LOT_INFO=%s\n' "$3" >>"$REPO/worktrees/$1/.env.lot"
+}
+line_of() { grep -E "^  $1 " <<<"$OUT"; }
+V120=$(printf 'a%.0s' $(seq 1 120)); V121="${V120}a"
+info_lot plain 1
+run list; PLAIN_LINE=$(line_of plain)
+check "a lot with no LOT_INFO keeps today's line" \
+    '[ "$PLAIN_LINE" = "$(printf "  %-20s n=%s  ports +%s  %s" plain 1 1 lot/plain)" ] || [ "$PLAIN_LINE" = "$(printf "  %-20s n=%s  ports +%s  %s" plain 1 1 "$(git -C "$REPO/worktrees/plain" rev-parse --abbrev-ref HEAD)")" ]'
+info_lot ok 2 "api:8081,db:app_lot_alpha"
+run list
+check "list ends an allowed LOT_INFO's line with its value" \
+    'line_of ok | grep -qE "  api:8081,db:app_lot_alpha$"'
+info_lot url 3 "postgres://u:secret@h/db"
+info_lot sp 4 "a b"
+info_lot esc 5 "$(printf 'a\033[31mb')"
+info_lot long 6 "$V121"
+info_lot edge 7 "$V120"
+run list
+check "a URL with a password is refused, never printed" \
+    'line_of url | grep -qF "(LOT_INFO refused)" && ! grep -qF secret <<<"$OUT" && ! grep -qF "@" <<<"$OUT"'
+check "a value with a space is refused" 'line_of sp | grep -qF "(LOT_INFO refused)"'
+check "a value with an escape character is refused and prints no ESC" \
+    'line_of esc | grep -qF "(LOT_INFO refused)" && ! grep -q "$(printf "\033")" <<<"$OUT"'
+check "a 121-character value is refused" \
+    'line_of long | grep -qF "(LOT_INFO refused)" && ! grep -qF "$V121" <<<"$OUT"'
+check "a 120-character value is printed" 'line_of edge | grep -qF "  $V120"'
+info_lot blank 8 ""
+run list
+check "an empty LOT_INFO keeps today's line, with no trailing space" \
+    '[ "$(line_of blank)" = "$(printf "  %-20s n=%s  ports +%s  %s" blank 8 8 lot/blank)" ]'
+
 # --- hooks -----------------------------------------------------------------
 new_repo hooks
 LOG="$TMPROOT/hook.log"
