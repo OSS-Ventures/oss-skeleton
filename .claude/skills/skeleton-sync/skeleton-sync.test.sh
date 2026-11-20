@@ -121,6 +121,12 @@ for s in 'is-skeleton' 'skeleton-update-prepare' 'SKELETON_UPDATE_OUT' '« Synch
          '« Où se trouve la copie du squelette ? »'; do
     check "step 1 names $s" has "$s"
 done
+check "the first prepare call passes REF through the environment, empty" \
+    has 'REF= SKELETON_UPDATE_OUT="$OUT" make -s --no-print-directory -C "$P" skeleton-update-prepare'
+check "the second prepare call passes REF through the environment" \
+    has 'REF="$REF" SKELETON_UPDATE_OUT="$OUT" make -s --no-print-directory -C "$P" skeleton-update-prepare'
+check "no bash line gives REF on make's command line" none "$(grep -nE 'skeleton-update-prepare +REF=' "$SKILL")"
+check "step 1 says what an is-skeleton exit other than 0 or 1 means" has 'any other exit (127 in a project older than that script)'
 check "no bash line reads the tree path off make's stdout" none "$(grep -n 'SK=\$(make' "$SKILL")"
 check "the skill never names .skeleton/update" none "$(grep -n '\.skeleton/update' "$SKILL")"
 check "a ledger group is asked about, from the sync's own refusal" has 'each group needs your say'
@@ -163,9 +169,11 @@ check "the write detector flags a commit in \$P" \
 check "the write detector lets a read of \$P through" \
     none "$(printf '```bash\ngit -C "$P" status --porcelain 2>/dev/null >&2\n```\n' | SKILL_STDIN=1 scan writes)"
 check "the write detector flags make skeleton-update, which writes in \$P" \
-    test -n "$(printf '```bash\nmake -C "$P" skeleton-update REF="$REF"\n```\n' | SKILL_STDIN=1 scan writes)"
-check "the write detector lets the prepare target through (must remain allowed)" \
-    none "$(printf '```bash\nSKELETON_UPDATE_OUT="$OUT" make -s --no-print-directory -C "$P" skeleton-update-prepare REF="$REF"\n```\n' | SKILL_STDIN=1 scan writes)"
+    test -n "$(printf '```bash\nREF="$REF" make -C "$P" skeleton-update\n```\n' | SKILL_STDIN=1 scan writes)"
+check "the write detector lets the first prepare form through (must remain allowed)" \
+    none "$(printf '```bash\nREF= SKELETON_UPDATE_OUT="$OUT" make -s --no-print-directory -C "$P" skeleton-update-prepare\n```\n' | SKILL_STDIN=1 scan writes)"
+check "the write detector lets the second prepare form through (must remain allowed)" \
+    none "$(printf '```bash\nREF="$REF" SKELETON_UPDATE_OUT="$OUT" make -s --no-print-directory -C "$P" skeleton-update-prepare\n```\n' | SKILL_STDIN=1 scan writes)"
 check "the scratch check flags an answers file inside \$P" \
     test -n "$(printf '```bash\nSCRATCH=/x\nA=$P/answers.json\n```\n' | SKILL_STDIN=1 scan scratch)"
 

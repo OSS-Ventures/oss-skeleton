@@ -1519,7 +1519,9 @@ module awaiting an answer, a retire group or a `would refuse:` path (§ The
 project's own file at an owned path) makes the plain sync refuse, so use
 `/skeleton-sync` in a session opened in the project for those; it takes the same
 route (`make skeleton-update-prepare`) and keeps its questions, preview and
-consent. In a fork, or a local clone of the skeleton under another origin, the
+consent; it gives `REF` through the environment, so a project `Makefile` that
+itself assigns `REF` with `=` or `:=` overrides it, and the checkout route
+applies. In a fork, or a local clone of the skeleton under another origin, the
 project reads as a project, so `make skeleton-update` there is a real sync of
 `SKELETON_REMOTE`'s skeleton with no preview; the tree was clean, so git recovers
 every file.

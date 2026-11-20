@@ -18,7 +18,7 @@ From a skeleton checkout, or from a session in the project itself, to a synced p
 - `.skeleton/features questions --project DIR --format json`
 - `.skeleton/features check --answers A`
 - every `features` call takes `--config P` (the project's `.skeleton/project.json`) and `--catalogue C` (default: beside the script, the skeleton's own)
-- `make -s --no-print-directory -C <project> skeleton-update-prepare [REF=<sha>]`, `SKELETON_UPDATE_OUT` in its environment: the project route of step 1 only
+- `make -s --no-print-directory -C <project> skeleton-update-prepare`, `SKELETON_UPDATE_OUT` and `REF` in its environment, never `REF` on make's command line: the project route of step 1 only
 - `.skeleton/sync --preview --features-from A [--retire module-<slug>|<group>]… [--replace-owned] <project>` — writes nothing
 - `.skeleton/sync --features-from A [--retire module-<slug>|<group>]… [--replace-owned] <project>` — the real sync
 
@@ -46,6 +46,8 @@ TOP=$(git rev-parse --show-toplevel)          # the tree this session runs in
 bash "$TOP/.github/scripts/is-skeleton" "$TOP"   # exit 0: a skeleton checkout; exit 1: a project
 ```
 
+On any other exit (127 in a project older than that script): fall back to the skeleton route's « Où se trouve la copie du squelette ? », as when make has no such target.
+
 Scratch space, defined before any route's first make call: the session scratchpad directory, or `mktemp -d` when there is none. **Never a path inside `$P` or `$SK`.**
 
 ```bash
@@ -66,18 +68,18 @@ git -C "$P" status --porcelain                # must print nothing
 
 - Pull the skeleton only if the human asks; say which commit `$SK` is on (`git -C "$SK" log -1 --oneline`).
 
-**Exit 1, the project route.** `$P` is `$TOP`; an argument naming another tree is refused, and you say so. The skeleton comes from the per-machine cache, never from a clone of yours. First call with no REF: it refuses, and its `skeleton-update:` line names the commit the remote's default branch is on.
+**Exit 1, the project route.** `$P` is `$TOP`; an argument naming another tree is refused, and you say so. The skeleton comes from the per-machine cache, never from a clone of yours. `REF` goes through the environment, never on make's command line. First call with `REF` set empty: it refuses, and its `skeleton-update:` line names the commit the remote's default branch is on.
 
 ```bash
 P=$TOP
 git -C "$P" status --porcelain                # must print nothing
-SKELETON_UPDATE_OUT="$OUT" make -s --no-print-directory -C "$P" skeleton-update-prepare
+REF= SKELETON_UPDATE_OUT="$OUT" make -s --no-print-directory -C "$P" skeleton-update-prepare
 ```
 
 Show that `skeleton-update:` line and ask « Synchroniser depuis ce commit du squelette ? », options « Oui » / « Un autre commit »; the latter asks for the 40-character SHA. Then, with `REF` set to the chosen SHA:
 
 ```bash
-SKELETON_UPDATE_OUT="$OUT" make -s --no-print-directory -C "$P" skeleton-update-prepare REF="$REF"
+REF="$REF" SKELETON_UPDATE_OUT="$OUT" make -s --no-print-directory -C "$P" skeleton-update-prepare
 ```
 
 Once that exits 0, read the tree path from the file, never from make's output:

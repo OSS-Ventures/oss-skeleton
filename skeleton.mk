@@ -291,13 +291,12 @@ skeleton-render:
 	@.skeleton/render --template-dir .skeleton/templates --config .skeleton/project.json --output-dir .
 
 # The skeleton an update is fetched from: a fork overrides it in the project's
-# Makefile, the environment or the command line. REF is read unexpanded
-# ($(value)) and both are single-quoted, so neither reaches the shell as code.
-# unexport: make expands a command-line variable when it exports it to a recipe,
-# and a REF holding a make function would run there.
-unexport REF
+# Makefile, the environment or the command line. REF and SKELETON_REMOTE are read
+# unexpanded ($(value)) and single-quoted, so both reach the shell as data. A
+# $(...) written on make's own command line is expanded by make before any recipe
+# runs: that is the caller's own shell, and no boundary of this target.
 SKELETON_REMOTE ?= https://github.com/OSS-Ventures/oss-skeleton.git
-SKELETON_REMOTE_QUOTED = '$(subst ','\'',$(SKELETON_REMOTE))'
+SKELETON_REMOTE_QUOTED = '$(subst ','\'',$(value SKELETON_REMOTE))'
 REF_QUOTED = '$(subst ','\'',$(value REF))'
 SKELETON_UPDATE_CMD = .skeleton/update --remote $(SKELETON_REMOTE_QUOTED) --ref $(REF_QUOTED)
 

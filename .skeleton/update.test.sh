@@ -78,7 +78,7 @@ commit_all "$P"
 echo "-- lineage refusals"
 UPD --ref "$C1" "$P"; rc=$?
 check "going back to c1 is refused" '[ $rc -eq 1 ] && refused && grep -q "never goes back" "$TMP/out"'
-check "…naming c2 as the remote's default branch" 'grep -q "$C2" "$TMP/out"'
+check "…naming c2 as the remote's default branch, in the way through" 'grep -q "Pass REF=$C2" "$TMP/out"'
 check "…the project is clean and the lock still says c2" 'untouched && lock_says "$C2"'
 UPD --ref "$SIDE" "$P"; rc=$?
 check "a side branch is refused with the same message" '[ $rc -eq 1 ] && grep -q "never goes back" "$TMP/out" && untouched'
@@ -158,6 +158,13 @@ new_project; UPD --ref "0000000000000000000000000000000000000001" "$P"; rc=$?
 check "a well-formed sha the remote does not serve is refused as not a commit" \
     '[ $rc -eq 1 ] && grep -q "not a commit" "$TMP/out" && untouched'
 
+new_project; rm -rf "$CACHE"
+printf '[protocol "ext"]\n\tallow = always\n' > "$GIT_CONFIG_GLOBAL"
+"$P/.skeleton/update" --remote "ext::sh -c touch% $TMP/ext-pwned" --ref "$C1" "$P" >"$TMP/out" 2>&1; rc=$?
+: > "$GIT_CONFIG_GLOBAL"
+check "an ext:: remote is refused even where the user's git allows ext, and its command never ran" \
+    '[ $rc -eq 1 ] && refused && [ ! -e "$TMP/ext-pwned" ] && untouched'
+
 echo "-- the lock, interrupted and shallow clones"
 new_project; rm -rf "$CACHE"; mkdir -p "$C/lock"
 UPD --ref "$C1" "$P"; rc=$?
@@ -217,8 +224,15 @@ commit_all "$P"
 MK skeleton-update REF="x'; touch $TMP/pwned; '" SKELETON_REMOTE="$URL"; rc=$?
 check "a REF with a quote and a command is refused as malformed, and nothing ran" \
     '[ $rc -ne 0 ] && grep -q "40-character" "$TMP/out" && [ ! -e "$TMP/pwned" ]'
-MK skeleton-update REF='$(shell touch '"$TMP/pwned2"')' SKELETON_REMOTE="$URL"; rc=$?
-check "a REF holding a make function is data too" '[ $rc -ne 0 ] && [ ! -e "$TMP/pwned2" ]'
+REF='$(shell touch '"$TMP/pwned2"')' MK skeleton-update SKELETON_REMOTE="$URL"; rc=$?
+check "a REF holding a make function, passed in the environment, is refused as malformed and nothing ran" \
+    '[ $rc -ne 0 ] && grep -q "40-character" "$TMP/out" && [ ! -e "$TMP/pwned2" ]'
+printf 'show-ref:\n\t@echo "ref=$$REF"\n' >> "$P/Makefile"; commit_all "$P"
+MK show-ref REF=v1; rc=$?
+check "a project recipe still sees REF given on the command line (must remain allowed)" \
+    '[ $rc -eq 0 ] && grep -qx "ref=v1" "$TMP/out"'
+REF=v1 MK show-ref; rc=$?
+check "…and REF given in the environment" '[ $rc -eq 0 ] && grep -qx "ref=v1" "$TMP/out"'
 MK skeleton-update SKELETON_REMOTE="$URL"; rc=$?
 check "an unset REF is refused, naming c2" '[ $rc -ne 0 ] && grep -q "$C2" "$TMP/out"'
 rm -f "$TMP/mk.out"
