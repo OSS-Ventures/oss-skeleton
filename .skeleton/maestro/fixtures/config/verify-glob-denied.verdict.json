@@ -1,5 +1,4 @@
 {
   "verdict": "refused",
-  "reason": "verify.test_paths.gate: \"src/vite.config.ts\", read as a path, matches no write_paths entry or matches a deny_paths entry",
-  "maestro": "25429c8"
+  "reason": "verify.test_paths.gate: \"src/vite.config.ts\", read as a path, matches no write_paths entry or matches a deny_paths entry"
 }

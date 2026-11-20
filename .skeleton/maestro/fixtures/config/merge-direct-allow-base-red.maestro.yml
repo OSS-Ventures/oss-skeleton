@@ -1,0 +1,14 @@
+version: 1
+project: acme
+repo: acme/widgets
+claude_code_version: 2.1.296
+workdir: /opt/work/acme
+image_family: maestro-sandbox-acme
+gate: {command: make all}
+steps:
+  implement: {machine: e2-standard-4}
+  gate: {machine: e2-standard-4}
+write_paths: ["src/**"]
+merge:
+  mode: direct
+  allow_base_red: true

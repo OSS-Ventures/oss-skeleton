@@ -1,0 +1,4 @@
+{
+  "verdict": "refused",
+  "reason": "merge.required_checks: is the queue's; merge.mode: direct reads no CI and makes no batch"
+}
