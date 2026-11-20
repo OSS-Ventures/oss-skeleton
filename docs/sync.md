@@ -17,7 +17,7 @@ bounds it states rather than leaves to be discovered.
 | **merged-codex** — `.codex/rules/default.rules` | the block between `# skeleton:begin` and `# skeleton:end` is replaced — the Codex form of the `Bash` entries the skeleton requires in `settings.json` — and the sync refuses when that would drop a forbidden or prompt rule put inside it | everything below the block |
 | **merged-gitignore** — `.gitignore` | the block of `.skeleton/required-gitignore`, between `# oss-skeleton:gitignore:begin` and `# oss-skeleton:gitignore:end` — markers of its own, so a section of the project's between generic `skeleton:` markers stays its own — is replaced where it is; a file without one gets it appended after its last line, every line of its own left in place; an absent file becomes the block alone | every line outside the block |
 | **seeded** — `Makefile`, `CLAUDE.md`, `.codex/config.toml`, `.skeleton/project.json`, `.skeleton/rules.project.tsv`, `.skeleton/settings-lift`, `.skeleton/gcloud-read-narrow` (the gcloud read forms the project removes: `docs/guards.md` § The gcloud read wrapper), `.github/agent-migrations`, `.skeleton/project-spec-check` (a no-op stub, the project's own check of a lot body: `docs/agent-loop.md` § The project's spec checker; never listed for a hand diff, being entirely the project's), `.maestro.yml` (`docs/agent-loop.md` § `.maestro.yml` is the one source of the path lists) | copied only when absent; listed for a hand diff when the skeleton's copy differs — with the lock's commit at hand, only when the skeleton's copy changed since, and then as that change (`git diff <old>..<new> -- <file>`), since a project's own edits are not news; an upstream change is announced on one sync only, the lock moving forward on it, so to see it again run that `git diff` from the previous lock's commit. With no such commit, or when `.skeleton/manifest` changed since it (a path may have become seeded with its bytes unmoved), every file is listed with the whole-file comparison. `.skeleton/project.json` is listed only while the skeleton's renderer refuses it, since a filled one differs from the skeleton's by design, and the `Makefile` as § The bounds says | the project's |
-| **skeleton-only** — tracked in the skeleton, never shipped to a project; today the decision history (its decisions archive file and the one-file-per-decision directory beside it), the preview example root, the agents-eval baselines directory, the artifact-port browser workflow (`.github/workflows/artifact-port.yml`, advisory, run in the skeleton only) and the downstream-names list (`.skeleton/downstream-names`, the names `docs-check` forbids in the skeleton's tracked files, the vendored `.skeleton/maestro/` directory excepted) | never shipped, never locked, and it wins over an owned or seeded pattern that also matches. A copy the project already holds goes when its bytes match any version the skeleton shipped — the synced commit, an earlier commit touching the path, or the lock's — so a template copy made at an older commit, which has no lock, goes too; a file matching none stays and is printed as matching no version the skeleton shipped. After the removals the sync prints one line telling the project to check its own files for references to the removed paths (an old README linking the removed decisions file, say) | the project's own history under those paths, untouched |
+| **skeleton-only** — tracked in the skeleton, never shipped to a project; today the decision history (its decisions archive file and the one-file-per-decision directory beside it), the preview example root, the agents-eval baselines directory, the artifact-port browser workflow (`.github/workflows/artifact-port.yml`, advisory, run in the skeleton only) and the downstream-names list (`.skeleton/downstream-names`, the names `docs-check` forbids in the skeleton's tracked files, the vendored `.skeleton/maestro/` directory excepted) | never shipped, never locked, and it wins over an owned or seeded pattern that also matches. A copy the project already holds goes when its bytes match any version the skeleton shipped — the synced commit, an earlier commit touching the path, or the lock's — so a template copy made at an older commit, which has no lock, goes too; a file matching none stays and is printed as matching no version the skeleton shipped; `--preview` lists each such file as `would delete:` or `would keep:` (§ Modules). A path the retirement ledger retires as `seeded` is never deleted, whatever its bytes. After the removals the sync prints one line telling the project to check its own files for references to the removed paths (an old README linking the removed decisions file, say) | the project's own history under those paths, untouched |
 | **`AGENTS.md`** | the block between the markers is replaced, composed for the modules that are on (§ Modules) | everything outside the markers |
 
 **The `skeleton-` prefix in `.claude/rules/` is reserved for the skeleton.** The
@@ -1444,15 +1444,25 @@ the project's own at a path the skeleton owns refuses too**, writing nothing:
 `--preview` lists each as `would refuse:` (§ The project's own file at an owned
 path).
 
-In order. A template copy skips steps 2, 5 and 6: its `Makefile` already
-includes `skeleton.mk` and defines `PARALLEL`, and `AGENTS.md` § Setup's per-clone
-lines are steps 5 and 6. It still owes steps 3 and 4, the `Makefile`'s gate
-targets, and step 1 once: a copy carries no `.skeleton/lock`, so until its first
-sync writes one, `make harness` checks only the rendered files and an edit to a
-skeleton-owned file goes unnoticed (§ The lock and `--check`).
+In order. A template copy runs step 1 first: right after `AGENTS.md` § Setup's
+`core.hooksPath`, before it fills in or renders `project.json`, because a copy
+that renders its workflow before syncing meets the migration guard once the
+template has moved, and only `--adopt-rendered` passes that guard, which
+`/skeleton-sync` never does. It then skips steps 2, 5 and 6: its `Makefile`
+already includes `skeleton.mk` and defines `PARALLEL`, and `AGENTS.md` § Setup's
+per-clone lines are steps 5 and 6. It still owes steps 3 and 4 and the
+`Makefile`'s gate targets. A copy carries no `.skeleton/lock`, so until its
+first sync writes one, `make harness` checks only the rendered files and an edit
+to a skeleton-owned file goes unnoticed (§ The lock and `--check`).
 
 1. Run the sync **from a skeleton checkout**, on a clean tree, and review its
-   diff:
+   diff. Use `/skeleton-sync <project>` from a Claude Code session in a full
+   checkout of the skeleton; without Claude Code, the same route is the plain
+   command below, which refuses until every module is answered (§ Modules):
+   write the answers file it prints outside both trees and pass
+   `--features-from <file>`, plus any `--retire module-<slug>` flag a later
+   refusal names. The plain command stays the one for a project whose modules
+   are all answered:
 
    ```bash
    git -C ../oss-skeleton pull               # or clone OSS-Ventures/oss-skeleton there
@@ -1632,7 +1642,9 @@ uncommitted, the skeleton's sync once it is committed — the sync alone for the
 edits too.
 
 A template copy carries no lock, so its first sync is what turns the owned-file
-check on; the generated files are checked from the first copy.
+check on, and it is the step 1 that runs first, through `/skeleton-sync`
+(§ Importing into an existing project); the generated files are checked from the
+first copy.
 
 **Which files are the skeleton's.** `.github/scripts/owned-files` is the one
 derivation: the lock's list once a sync wrote one. Without a lock it lists the
@@ -1729,6 +1741,9 @@ prints the questions (`features questions --format text`) and the answers file's
 shape. An absent `features` key means every module is new, and so does a
 module added to the catalogue after the project answered: the block that
 named every older module stays valid, and the sync stops on the new one.
+With no lock the pre-fill ignores weak presence, because a template copy holds
+every module's files: a stored answer and a strong signal count with or without
+one, and the rest get the catalogue's default.
 
 **What an unanswered module costs until a sync answers it.** It reads off
 wherever the project's own tools read the selection (`selected`, `withheld`,
@@ -1791,7 +1806,11 @@ for a ledger group, `would remove from settings: …`, `would put back an edit:
 <path>` for a stamped file edited here, `would restore: <path>` for one deleted
 here, and, for the project's own file at an owned path, `would refuse: <path>`
 followed by a line saying the real sync would stop there and write nothing —
-`would replace the project's own: <path>` with `--replace-owned`. It exits 1
+`would replace the project's own: <path>` with `--replace-owned`. For each
+skeleton-only file the project holds that no lock records, it prints `would
+delete: <path> (skeleton-only, never shipped to projects)` when the real sync
+removes it, or `would keep: <path> (…)` when it keeps it as the project's own
+(or as unverifiable, on a shallow skeleton checkout). It exits 1
 when the real sync would refuse to turn a module off, 0 otherwise, a `would
 refuse:` line included: read the lines, not the status.
 
