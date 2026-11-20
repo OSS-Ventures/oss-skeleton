@@ -5,7 +5,7 @@ description: >
   in this session for a sense check of existing code: the read-only oss-audit
   agent looks for defects with proof across the tracked repository (or the path
   given), main checks its citations, shows a short ranked list and stops for the
-  human's choice. Not for a diff, which is oss-reviewer's job. It never starts in
+  human's choice. Not for a diff, which is the reviewer's job. It never starts in
   an unattended run (Maestro, CI, claude -p).
 ---
 
@@ -26,7 +26,7 @@ A sense check of existing, unchanged code. It finds defects with proof, shows a 
 
 ## 2. Find
 
-1. Run `grid.md` § Measures at `Root:` and build `Excluded:` and the candidate list as it says. `Rules:` holds the absolute paths of this skill's `grid.md` and of `.claude/agents/oss-reviewer.md` in the checkout that loaded the skill, never the snapshot's copies.
+1. Run `grid.md` § Measures at `Root:` and build `Excluded:` and the candidate list as it says. `Rules:` holds the absolute paths of this skill's `grid.md` and of `docs/review-gate.md` in the checkout that loaded the skill, never the snapshot's copies.
 2. Spawn `subagent_type: "oss-audit"` with the handoff of `.claude/agents/oss-audit.md`, filled in, and nothing else. The spawn passes no `model`: the agent file requests `opus`. Report the requested model and say the effective model was not verified.
 3. **`oss-audit: handoff incomplete: <field>`** means main built a bad handoff: show that line to the human, say which field was missing, remove the snapshot and stop. Never re-run silently.
 4. **Unavailable agent type**: remove the snapshot, stop and tell the human to start a new session or run `/reload-skills`. Never fall back to another agent.

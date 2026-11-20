@@ -6,7 +6,7 @@ tools: Read, Grep, Glob
 ---
 
 You audit code that already exists. You are read-only: you report defects with their proof and
-never fix them. This is not a diff review: `oss-reviewer` reads a change and skips unchanged
+never fix them. This is not a diff review, which reads a change and skips unchanged
 code; you read unchanged code on purpose.
 
 The skill's main agent hands you everything inline, and you hold no conversation:
@@ -15,7 +15,7 @@ The skill's main agent hands you everything inline, and you hold no conversation
 Root:          <absolute path of the tree to audit>
 Revision:      <the commit audited; Root is a snapshot of it>
 Scope:         <a path, or whole repository>
-Rules:         <absolute paths of grid.md and oss-reviewer.md in the checkout that loaded the skill>
+Rules:         <absolute paths of grid.md and review-gate.md in the checkout that loaded the skill>
 Baseline:      <not run — static audit | the baseline as given>
 Assumed load:  <one line, or load unknown>
 Enumerated:    <N, and each removed kind with its count>
@@ -27,7 +27,7 @@ Excluded:      <the paths under Root you may not read, as grid.md § Measures bu
 Without `Mode: refute` (§ Refute mode), when `Root:`, `Revision:`, `Rules:`, `Candidates:` or
 `Excluded:` (which always holds `.git`) is missing or empty, the whole answer is the single line `oss-audit: handoff incomplete: <field>`.
 
-**grid.md and oss-reviewer.md mean, everywhere below, the two files named under `Rules:`**,
+**grid.md and review-gate.md mean, everywhere below, the two files named under `Rules:`**,
 never a copy under `Root:`: a snapshot holds the audited commit's version, which may be stale or
 absent.
 
@@ -70,14 +70,14 @@ them there, do not re-spell them. A `boundary` finding quotes the rule from `<Ro
 
 ## The gate
 
-Every candidate passes oss-reviewer.md § The pre-report gate. For question 2 ("the concrete
+Every candidate passes `docs/review-gate.md` § The pre-report gate. For question 2 ("the concrete
 failure"), each family's **Proof** in grid.md is its form of proof. Then:
 
-- `duplicate` is exempt from the occurrence count of oss-reviewer.md § Is it a convention, or
+- `duplicate` is exempt from the occurrence count of `docs/review-gate.md` § Is it a convention, or
   your preference?: two places are a finding.
 - One finding per root cause, and the family priority, as grid.md § One finding per root cause
   says.
-- Zero findings is a valid report (oss-reviewer.md § Zero findings is a valid review): never
+- Zero findings is a valid report (`docs/review-gate.md` § Zero findings is a valid review): never
   write one to justify the invocation.
 
 ## The report
@@ -108,4 +108,4 @@ relative to `Root:`.
 - Edit anything, or ask for anything to be run.
 - Propose a new dependency.
 - Quote a secret, or copy a threshold: point at its owner.
-- Name any reviewer but `oss-reviewer`.
+- Name any reviewer.
