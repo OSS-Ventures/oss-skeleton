@@ -12,7 +12,7 @@ echo "skeleton update (pinned commit, per-machine cache, lineage)"
 export HOME=$TMP/home XDG_CACHE_HOME=$TMP/cache GIT_CONFIG_GLOBAL=$TMP/gitconfig GIT_CONFIG_NOSYSTEM=1
 mkdir -p "$HOME"; : > "$GIT_CONFIG_GLOBAL"
 # A proxy in the environment would carry the unreachable-remote cases off this machine.
-unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy
+unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy GIT_PROXY_COMMAND
 REMOTE=$TMP/remote.git
 URL=file://$REMOTE
 P=$TMP/proj
@@ -215,8 +215,16 @@ check "an unreachable remote carrying a credential, empty REF: refused, the toke
 check "…and with a REF: refused, the token never printed" '[ $rc -eq 1 ] && refused && ! grep -q SECRETTOKEN "$TMP/out"'
 "$P/.skeleton/update" --remote "https://user:SEC'RETTOKEN@127.0.0.1:1/x.git" --ref "$C1" "$P" >"$TMP/out" 2>&1; rc=$?
 check "a credential holding an apostrophe is never printed either" '[ $rc -eq 1 ] && refused && ! grep -q RETTOKEN "$TMP/out"'
-"$P/.skeleton/update" --remote "git://user:SECRETTOKEN@127.0.0.1:1/x.git" --ref "$C1" "$P" >"$TMP/out" 2>&1; rc=$?
-check "a credential git echoes with no scheme in front is never printed" '[ $rc -eq 1 ] && refused && ! grep -q SECRETTOKEN "$TMP/out"'
+"$P/.skeleton/update" --remote "https://user:to#SECRETTOKEN@127.0.0.1:1/x.git" --ref "$C1" "$P" >"$TMP/out" 2>&1; rc=$?
+check "a credential holding a raw # is never printed" '[ $rc -eq 1 ] && refused && ! grep -q SECRETTOKEN "$TMP/out"'
+"$P/.skeleton/update" --remote "https://user:to?SECRETTOKEN@127.0.0.1:1/x.git" --ref "" "$P" >"$TMP/out" 2>&1; rc=$?
+check "…nor one holding a raw ?, with an empty REF" '[ $rc -eq 1 ] && refused && ! grep -q SECRETTOKEN "$TMP/out"'
+# git:// resolves nothing here: git hands the connection to this stand-in, which fails the way
+# git's own lookup does, echoing the host it was given with no scheme in front.
+printf '#!/bin/sh\necho "fatal: unable to look up $1" >&2\nexit 1\n' > "$TMP/gitproxy"; chmod +x "$TMP/gitproxy"
+GIT_PROXY_COMMAND=$TMP/gitproxy "$P/.skeleton/update" --remote "git://user:SECRETTOKEN@127.0.0.1:1/x.git" --ref "$C1" "$P" >"$TMP/out" 2>&1; rc=$?
+check "a credential a tool echoes with no scheme in front is never printed" \
+    '[ $rc -eq 1 ] && refused && grep -q "unable to look up" "$TMP/out" && ! grep -q SECRETTOKEN "$TMP/out"'
 "$P/.skeleton/update" --remote "https://127.0.0.1:1/x.git" --ref "$C1" "$P" >"$TMP/out" 2>&1; rc=$?
 check "a remote with no credential is shown unchanged (must remain allowed)" '[ $rc -eq 1 ] && grep -qF "https://127.0.0.1:1/x.git" "$TMP/out"'
 

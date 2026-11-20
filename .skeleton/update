@@ -20,13 +20,15 @@ trap release_lock EXIT
 refuse() { echo "skeleton-update: $*" >&2; exit 1; }
 # Credentials in a remote's URL (scheme://user:token@host) are never printed:
 # `redact` drops the userinfo from any text, SHOWN is the remote as messages show it.
+# The userinfo ends at the last @ before the first slash, wider than the URL grammar
+# on purpose: a password typed with a raw ? or # is still hidden.
 redact() {
     local in=$1 out="" tok=""
     while :; do
         case "$in" in *://*) ;; *) break ;; esac
         out=$out${in%%://*}://
         in=${in#*://}
-        tok=${in%%[/?#[:space:]]*}
+        tok=${in%%[/[:space:]]*}
         case "$tok" in *@*) in=${in#"${tok%@*}@"} ;; esac
     done
     printf '%s%s' "$out" "$in"
@@ -77,7 +79,7 @@ if [ -n "$IS_LOCAL" ]; then
     REMOTE=$(cd -- "$REMOTE" && pwd -P) || refuse "cannot enter the remote $REMOTE"
 fi
 case "$REMOTE" in
-    *://*) CRED=${REMOTE#*://}; CRED=${CRED%%[/?#]*}
+    *://*) CRED=${REMOTE#*://}; CRED=${CRED%%/*}
            case "$CRED" in *@*) CRED=${CRED%@*} ;; *) CRED="" ;; esac ;;
 esac
 SHOWN=$(redact "$REMOTE")
