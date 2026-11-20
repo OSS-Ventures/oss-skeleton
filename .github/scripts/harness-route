@@ -13,7 +13,7 @@ GITHUB_REF_TYPE (tag), never the event payload: this only widens the harness.
 Only a pull request into the default branch (HEAD^1 and HEAD^2 both present) or a push of exactly one
 commit (SKELETON_BEFORE is 40 hex and equals HEAD^1) is classified. The diff is `HEAD^1 HEAD`; a status other
 than A or M, a symlink or a gitlink on either side, and any path the sibling harness-inputs calls an input,
-cannot classify or does not parse, all route full. See docs/sync.md.
+cannot classify or does not parse, all route full. See docs/project-json.md § Routing the harness.
 """
 import os
 import re

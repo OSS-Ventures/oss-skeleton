@@ -407,7 +407,7 @@ codex_cap_of() {  # <lead> <raised root ceiling> <docs-check's default root ceil
     fi
     rm -f "$cerr"
     [ "${#cap}" -le 7 ] && [ "$cap" -lt "$2" ] || return 1
-    echo "$1the docs_check derogation raises ROOT_MAX to $2, past the $cap bytes Codex reads of AGENTS.md: Codex would drop the tail silently. Raise project_doc_max_bytes in .codex/config.toml to at least $2 too (docs/sync.md § Raising the AGENTS.md ceilings)"
+    echo "$1the docs_check derogation raises ROOT_MAX to $2, past the $cap bytes Codex reads of AGENTS.md: Codex would drop the tail silently. Raise project_doc_max_bytes in .codex/config.toml to at least $2 too (docs/project-json.md § Raising the AGENTS.md ceilings)"
     rmax=$cap rwho='Codex reads of it'
     # Under docs-check's default, the sync still measures against the default:
     # the line then names the default as docs-check's, and the cap as Codex's.
@@ -417,7 +417,7 @@ codex_cap_of() {  # <lead> <raised root ceiling> <docs-check's default root ceil
 # <total> bytes in all, each prefixed by <lead>; nothing when both fit. The
 # ceilings are docs-check's: its defaults, raised (never lowered) by the
 # project's signed docs_check derogation, read through the reader this sync
-# ships (docs/sync.md § Raising the `AGENTS.md` ceilings). A derogation that
+# ships (docs/project-json.md § Raising the `AGENTS.md` ceilings). A derogation that
 # does not read leaves the defaults, and is named: docs-check fails on it. A
 # raised root ceiling is capped, as docs-check caps it, at what Codex reads.
 say_budgets() {  # <lead> <outside> <total>

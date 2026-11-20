@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for the ready-to-copy gate.cache entries of docs/sync.md (§ Restoring a
+# Tests for the ready-to-copy gate.cache entries of docs/project-json.md (§ Restoring a
 # toolchain cache in the gate, #### Ready-to-copy entries per toolchain): each
 # fenced block whose info string is `json gate-cache-model` is read from the doc
 # itself and run through the renderer's own validation, so a key or a path the
@@ -29,7 +29,7 @@ cache_mod = render.CACHE
 MAX = cache_mod.MAX_CACHE_ENTRIES
 DIRS = cache_mod.CACHE_DIRS
 
-DOC = os.path.join(root, "docs", "sync.md")
+DOC = os.path.join(root, "docs", "project-json.md")
 FX = os.path.join(root, ".skeleton", "render-fixtures", "configs")
 EXPECTED = [
     ("go", "go.sum", ["~/go/pkg/mod", "~/.cache/go-build"]),
@@ -135,7 +135,10 @@ check("the block reader reports two objects in one block as a bad block, not a t
 check("the block reader reads no entry from a plain json block", read_blocks(plain) == [])
 check("the block reader reads an entry from a fenced gate-cache-model block",
       len(read_blocks("text\n```json gate-cache-model\n{\"name\": \"x\"}\n```\n")) == 1)
-check("the block reader reads %d entries from docs/sync.md" % len(EXPECTED), len(entries) == len(EXPECTED))
+check("the block reader reads %d entries from docs/project-json.md" % len(EXPECTED), len(entries) == len(EXPECTED))
+with open(os.path.join(root, "docs", "sync.md"), encoding="utf-8") as fh:
+    left_behind = read_blocks(fh.read())
+check("docs/sync.md holds no gate-cache-model block, they live in docs/project-json.md", len(left_behind) == 0)
 
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

@@ -22,7 +22,7 @@ jobs:
           # Depth 2: the merge commit GitHub checks out and both its parents, so the
           # gate.skip_paths decision below can list what the pull request changes.
           fetch-depth: 2
-      # gate.skip_paths (.skeleton/project.json, docs/sync.md § Cheaper pull request runs):
+      # gate.skip_paths (.skeleton/project.json, docs/project-json.md § Cheaper pull request runs):
       # the steps under its condition below are skipped only when every file this pull
       # request changes, listed from git here and never from the event, matches a glob.
       - id: skip
