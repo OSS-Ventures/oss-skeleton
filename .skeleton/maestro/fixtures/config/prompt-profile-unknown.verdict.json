@@ -1,5 +1,4 @@
 {
   "verdict": "refused",
-  "reason": "prompt_profile: \"bogus\", want vela or generic",
-  "maestro": "25429c8"
+  "reason": "prompt_profile: \"bogus\", want vela or generic"
 }

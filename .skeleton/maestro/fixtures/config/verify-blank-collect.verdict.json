@@ -1,5 +1,4 @@
 {
   "verdict": "refused",
-  "reason": "verify.collect is required",
-  "maestro": "25429c8"
+  "reason": "verify.collect is required"
 }

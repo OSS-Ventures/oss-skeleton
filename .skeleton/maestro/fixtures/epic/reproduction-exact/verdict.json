@@ -7,6 +7,5 @@
   "open_parent": false,
   "verdict": "refused",
   "code": "epic_reproduction",
-  "reason": "**Not ready:** `epic #100: a '## Reproduction' section; an epic's lots own theirs, so move it to the lot that owes the RED run`. Nothing was built. Fix the issue, then take the `maestro:go` label off and put it back.",
-  "maestro": "25429c8"
+  "reason": "**Not ready:** `epic #100: a '## Reproduction' section; an epic's lots own theirs, so move it to the lot that owes the RED run`. Nothing was built. Fix the issue, then take the `maestro:go` label off and put it back."
 }
