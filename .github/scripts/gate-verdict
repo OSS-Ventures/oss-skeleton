@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # gate-verdict: is this pull request's head already gated? The CI side of "do not replay what is
-# already proven" (gate.skip_when_checked_by, gate.skip_when_attested; docs/sync.md). On a pull
+# already proven" (gate.skip_when_checked_by, gate.skip_when_attested; docs/project-json.md § Trusting a gate already run on the head). On a pull
 # request it says whether the head carries a proof that `make all` already passed on it, so the
 # caller may skip its own `make all` (and `make harness`). A public seam: gate.yml's `decide` job
 # runs it, and a project's own workflow may. Any doubt is

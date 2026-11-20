@@ -27,11 +27,22 @@ check "the lock does not record it" '! grep -q "docs/hist.md\|docs/log" "$TMP/pr
 check "and with nothing to remove, no reference warning is printed (must remain allowed)" '! grep -q "references to the removed paths" "$TMP/out"'
 rm -rf "$TMP/proj"; cp -R "$TMP/proj.old" "$TMP/proj"
 mkdir -p "$TMP/proj/docs/log"; printf 'mine\n' > "$TMP/proj/docs/log/0002-y.md"; commit_all "$TMP/proj"
+SYNC --preview "$TMP/proj"; rc=$?
+check "a locked project's preview lists the lock walk's deletion, no skeleton-only line for it (must remain allowed)" \
+    '[ $rc -eq 0 ] && grep -qxF "  would delete: docs/hist.md (no longer shipped; only if unchanged since the last sync)" "$TMP/out" && ! grep -qF "docs/hist.md (skeleton-only" "$TMP/out" && untouched'
 SYNC "$TMP/proj"; rc=$?
 check "a project that was shipped it before: the sync succeeds" '[ $rc -eq 0 ]'
 check "an unchanged copy the lock records is deleted" '[ ! -e "$TMP/proj/docs/hist.md" ] && [ ! -e "$TMP/proj/docs/log/a.md" ]'
 check "and the project's own file beside it stays" 'grep -qx mine "$TMP/proj/docs/log/0002-y.md"'
 check "and the sync tells the project to check its own references to removed paths" 'grep -q "check this project.s own files for references to the removed paths" "$TMP/out"'
+# The lock is the project's text: a line with a trailing space is still that path's line, as the lock walk reads it.
+rm -rf "$TMP/proj"; cp -R "$TMP/proj.old" "$TMP/proj"
+sed 's|^\([^ ]* docs/hist\.md\)$|\1 |' "$TMP/proj/.skeleton/lock" > "$TMP/lock.sp" && cp "$TMP/lock.sp" "$TMP/proj/.skeleton/lock"; commit_all "$TMP/proj"
+SYNC --preview "$TMP/proj"
+check "a lock line with a trailing space still makes the path the lock walk's: one deletion line, no skeleton-only line" \
+    'grep -q "docs/hist.md $" "$TMP/proj/.skeleton/lock" && [ "$(grep -c "would delete: docs/hist.md" "$TMP/out")" = 1 ] && ! grep -qF "docs/hist.md (skeleton-only" "$TMP/out"'
+SYNC "$TMP/proj"; rc=$?
+check "and the real sync deletes it once and succeeds" '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/docs/hist.md" ] && ! grep -q "failed part-way" "$TMP/out"'
 rm -rf "$TMP/proj"; cp -R "$TMP/proj.old" "$TMP/proj"; printf 'edited\n' > "$TMP/proj/docs/hist.md"; commit_all "$TMP/proj"
 SYNC "$TMP/proj"
 check "an edited copy stays (must remain allowed)" 'grep -qx edited "$TMP/proj/docs/hist.md"'
@@ -48,6 +59,13 @@ template_copy() {  # a lockless project already holding the skeleton's history
     printf 'h\n' > "$TMP/proj/docs/hist.md"; printf 'l\n' > "$TMP/proj/docs/log/a.md"
     printf 'mine\n' > "$TMP/proj/docs/log/0001-x.md"; commit_all "$TMP/proj"
 }
+template_copy; SYNC --preview "$TMP/proj"; rc=$?
+check "a lockless template copy's preview lists what the real sync would delete" \
+    '[ $rc -eq 0 ] && grep -qxF "  would delete: docs/hist.md (skeleton-only, never shipped to projects)" "$TMP/out" && grep -qxF "  would delete: docs/log/a.md (skeleton-only, never shipped to projects)" "$TMP/out" && ! grep -qF "docs/log/0001-x.md" "$TMP/out" && untouched'
+template_copy; printf 'edited\n' > "$TMP/proj/docs/hist.md"; commit_all "$TMP/proj"
+SYNC --preview "$TMP/proj"
+check "a lockless edited copy's preview says it would keep it" \
+    'grep -qxF "  would keep: docs/hist.md (skeleton-only path, the project'"'"'s own file: it matches no version the skeleton shipped)" "$TMP/out" && ! grep -qF "would delete: docs/hist.md" "$TMP/out" && untouched'
 template_copy; SYNC "$TMP/proj"; rc=$?
 check "a lockless template copy syncs" '[ $rc -eq 0 ]'
 check "its byte-identical copy of the skeleton's history is deleted" '[ ! -e "$TMP/proj/docs/hist.md" ] && [ ! -e "$TMP/proj/docs/log/a.md" ]'
@@ -58,6 +76,19 @@ SYNC "$TMP/proj"
 check "an edited copy on a template copy stays (must remain allowed)" 'grep -qx edited "$TMP/proj/docs/hist.md"'
 check "and is printed as the project's own, matching no version the skeleton shipped" 'grep -q "kept docs/hist.md: the project.s own file — it matches no version the skeleton shipped" "$TMP/out"'
 
+# Two skeleton-only entries matching one file (a directory and a file under it,
+# the same file twice) queue it once: one preview line, and a real sync that
+# removes it without failing on a second rm.
+make_skeleton
+printf 'skeleton-only docs/hist.md\nskeleton-only docs/hist.md\nskeleton-only docs/log/\nskeleton-only docs/log/a.md\n' >> "$TMP/skel/.skeleton/manifest"
+mkdir -p "$TMP/skel/docs/log"; printf 'h\n' > "$TMP/skel/docs/hist.md"; printf 'l\n' > "$TMP/skel/docs/log/a.md"
+commit_all "$TMP/skel"
+template_copy; SYNC --preview "$TMP/proj"; rc=$?
+check "overlapping skeleton-only entries: the preview lists each file once" \
+    '[ $rc -eq 0 ] && [ "$(grep -c "would delete: docs/log/a.md" "$TMP/out")" = 1 ] && [ "$(grep -c "would delete: docs/hist.md" "$TMP/out")" = 1 ] && untouched'
+template_copy; SYNC "$TMP/proj"; rc=$?
+check "…and the real sync exits 0 and removes both" '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/docs/log/a.md" ] && [ ! -e "$TMP/proj/docs/hist.md" ]'
+
 # A template copy made at an older skeleton commit holds bytes the source has
 # since moved past: any version the skeleton shipped goes, a project's own edit
 # matching none stays.
@@ -66,6 +97,8 @@ printf 'skeleton-only docs/hist.md\n' >> "$TMP/skel/.skeleton/manifest"
 printf 'h\n' > "$TMP/skel/docs/hist.md"; commit_all "$TMP/skel"
 printf 'h2\n' > "$TMP/skel/docs/hist.md"; commit_all "$TMP/skel"
 make_project; mkdir -p "$TMP/proj/docs"; printf 'h\n' > "$TMP/proj/docs/hist.md"; commit_all "$TMP/proj"
+SYNC --preview "$TMP/proj"
+check "an older-version copy's preview says it would delete it" 'grep -qxF "  would delete: docs/hist.md (skeleton-only, never shipped to projects)" "$TMP/out" && untouched'
 SYNC "$TMP/proj"; rc=$?
 check "an older-version template copy syncs" '[ $rc -eq 0 ]'
 check "its copy from an earlier skeleton commit is deleted" '[ ! -e "$TMP/proj/docs/hist.md" ]'
@@ -78,6 +111,9 @@ check "and is said to be the project's own, matching no version the skeleton shi
 # A shallow skeleton checkout cannot see older commits: a kept copy is unverified, not "matches no version".
 git clone -q --depth 1 "file://$TMP/skel" "$TMP/shallow" 2>/dev/null
 make_project; mkdir -p "$TMP/proj/docs"; printf 'h\n' > "$TMP/proj/docs/hist.md"; commit_all "$TMP/proj"
+"$TMP/shallow/.skeleton/sync" --preview "$TMP/proj" >"$TMP/out" 2>&1
+check "a shallow checkout's preview says the history scan was incomplete, not that no version matched" \
+    'grep -qF "  would keep: docs/hist.md (the skeleton checkout is shallow" "$TMP/out" && ! grep -qF "matches no version" "$TMP/out" && untouched'
 "$TMP/shallow/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1
 check "a shallow checkout keeps a copy it cannot place" '[ -f "$TMP/proj/docs/hist.md" ]'
 check "and says the history scan was incomplete, not that no version matched" 'grep -q "kept docs/hist.md: .*shallow.*history scan was incomplete.*clone the skeleton fully and sync again" "$TMP/out" && ! grep -q "matches no version" "$TMP/out"'
@@ -85,6 +121,18 @@ rm -rf "$TMP/shallow"
 make_project; mkdir -p "$TMP/proj/docs"; printf 'h\n' > "$TMP/proj/docs/hist.md"; commit_all "$TMP/proj"
 SYNC "$TMP/proj"
 check "a full checkout deletes that same copy (must remain allowed)" '[ ! -e "$TMP/proj/docs/hist.md" ]'
+
+# A skeleton-only path the ledger retires as seeded is the project's: never deleted, though it holds skeleton bytes.
+make_skeleton
+printf 'skeleton-only docs/hist.md\n' >> "$TMP/skel/.skeleton/manifest"
+printf 'h\n' > "$TMP/skel/docs/hist.md"
+printf '# header\n\nold-hist seeded docs/hist.md\n' > "$TMP/skel/.skeleton/retired"; commit_all "$TMP/skel"
+make_project; mkdir -p "$TMP/proj/docs"; printf 'h\n' > "$TMP/proj/docs/hist.md"; commit_all "$TMP/proj"
+SYNC --preview --retire old-hist "$TMP/proj"; rc=$?
+check "a seeded-ledger skeleton-only path: the preview prints no skeleton-only line, and still the would retire line" \
+    '[ $rc -eq 0 ] && ! grep -qF "docs/hist.md (skeleton-only" "$TMP/out" && grep -qF "would retire: docs/hist.md" "$TMP/out" && untouched'
+SYNC --retire old-hist "$TMP/proj"; rc=$?
+check "and the real sync keeps the file" '[ $rc -eq 0 ] && grep -qx h "$TMP/proj/docs/hist.md" && ! grep -qF "removed a skeleton-only file" "$TMP/out"'
 
 # The seeded half of the filter: a skeleton-only path a seeded pattern covers is not shipped.
 make_skeleton

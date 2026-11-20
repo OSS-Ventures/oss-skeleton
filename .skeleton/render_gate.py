@@ -492,7 +492,7 @@ def gate_skip_paths_lines(config):
     globs = config["gate"][SKIP_PATHS]
     if not globs:
         return ()
-    head = ("# gate.skip_paths (.skeleton/project.json, docs/sync.md § Cheaper pull request runs):",
+    head = ("# gate.skip_paths (.skeleton/project.json, docs/project-json.md § Cheaper pull request runs):",
             "# the steps under its condition below are skipped only when every file this pull",
             "# request changes, listed from git here and never from the event, matches a glob.",
             "- id: " + SKIP_STEP_ID, "  name: " + _yaml_quote(SKIP_STEP_NAME), "  env:",
@@ -640,7 +640,7 @@ def _packages_permissions(config):
 
 
 # gate.skip_make_all_job: the comment above the job it keeps, skipped.
-MAKE_ALL_OFF_NOTE = ("# gate.skip_make_all_job (.skeleton/project.json, docs/sync.md § Cheaper pull request",
+MAKE_ALL_OFF_NOTE = ("# gate.skip_make_all_job (.skeleton/project.json, docs/project-json.md § Cheaper pull request",
                      "# runs): this project runs `make all` outside GitHub Actions, so this job never runs. It",
                      "# stays, skipped, so a branch protection requiring `make all` still finds it.")
 

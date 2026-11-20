@@ -442,6 +442,47 @@ EOF
 check "questions renders every card in the card format, exactly, for a project with no project.json" \
     '[ "$rc" -eq 0 ] && diff "$TMP/want" "$TMP/out" >/dev/null'
 printf 'version: 1\nproject: "<matches ^[a-z]>"\n' > "$PROJ/.maestro.yml"
+# No .skeleton/lock: a template copy holds every module's files, so weak presence proves nothing.
+feat questions --project "$PROJ"
+check "pre-fill: with no lock, a placeholder .maestro.yml is not weak presence" \
+    'grep -qxF "Aujourd'"'"'hui : inconnu (à confirmer)" "$TMP/out" && ! grep -qF "déjà installé" "$TMP/out"'
+write_catalogue "$TMP/cat-weak.json" 'c["modules"]["gamma"]["prefill"] = {"strong": [], "weak": [{"kind": "path", "path": "g/", "signal_fr": "g/ présent"}]}'
+mkdir -p "$PROJ/g"; : > "$PROJ/g/x"
+gamma_fill() { python3 -I "$FEATURES" questions --project "$PROJ" --catalogue "$TMP/cat-weak.json" --format json >"$TMP/out" 2>"$TMP/err"; rc=$?
+    python3 -I -c 'import json,sys; print(json.dumps({m["slug"]: m["prefill"] for m in json.load(open(sys.argv[1]))["modules"]}["gamma"], ensure_ascii=False, sort_keys=True))' "$TMP/out"; }
+check "pre-fill: with no lock, a weak signal gives the catalogue default, source default" \
+    '[ "$(gamma_fill)" = "{\"answer\": false, \"signal\": \"à confirmer\", \"source\": \"default\", \"today\": \"inconnu\"}" ]'
+LOCKF=$PROJ/.skeleton/lock
+for shape in link dir empty bad; do
+    rm -rf "$LOCKF" "$TMP/real-lock"
+    case "$shape" in
+        link)  printf 'source %040d\n' 0 > "$TMP/real-lock"; ln -s "$TMP/real-lock" "$LOCKF" ;;
+        dir)   mkdir "$LOCKF" ;;
+        empty) : > "$LOCKF" ;;
+        bad)   printf 'source abc\n' > "$LOCKF" ;;
+    esac
+    check "pre-fill: a lock that is a $shape counts as no lock" \
+        '[ "$(gamma_fill)" = "{\"answer\": false, \"signal\": \"à confirmer\", \"source\": \"default\", \"today\": \"inconnu\"}" ]'
+done
+rm -rf "$LOCKF" "$TMP/real-lock"
+printf '# header\nsource %040d\n\351 stray\n' 0 > "$LOCKF"
+check "pre-fill: a lock with a valid source line and a non-UTF-8 byte is still a lock (must remain allowed)" \
+    '[ "$(gamma_fill)" = "{\"answer\": true, \"signal\": \"déjà installé : g/ présent\", \"source\": \"weak\", \"today\": \"oui\"}" ]'
+rm -f "$LOCKF"
+printf 'version: 1\nproject: "acme"\n' > "$PROJ/.maestro.yml"
+feat questions --project "$PROJ"
+check "pre-fill: with no lock, a filled .maestro.yml is still the strong signal (must remain allowed)" \
+    'grep -qxF "Aujourd'"'"'hui : oui (.maestro.yml rempli)" "$TMP/out"'
+printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "features": %s}\n' \
+    "$(block '"alpha": [false, 1], "beta": [false, 1], "gamma": [true, 1]')" > "$PROJ/.skeleton/project.json"
+feat questions --project "$PROJ" --format json
+check "pre-fill: with no lock, a stored answer is still stored (must remain allowed)" \
+    'python3 -I -c "
+import json,sys; d=json.load(open(sys.argv[1])); m={x[\"slug\"]: x for x in d[\"modules\"]}
+assert m[\"alpha\"][\"prefill\"][\"source\"]==\"stored\"" "$TMP/out"'
+rm -f "$PROJ/.skeleton/project.json" "$PROJ/.maestro.yml"; rm -rf "$PROJ/g"
+printf 'source %040d\n' 0 > "$PROJ/.skeleton/lock"
+printf 'version: 1\nproject: "<matches ^[a-z]>"\n' > "$PROJ/.maestro.yml"
 feat questions --project "$PROJ"
 check "pre-fill: a placeholder .maestro.yml is weak presence, yes — already installed" \
     'grep -qxF "Aujourd'"'"'hui : oui (déjà installé : .maestro.yml présent)" "$TMP/out"'

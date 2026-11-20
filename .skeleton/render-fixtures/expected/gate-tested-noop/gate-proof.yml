@@ -13,7 +13,7 @@ on:
     - cron: '23 4 * * *'
 jobs:
   # gate.skip_tested_tree, gate.skip_when_checked_by, gate.skip_when_attested (.skeleton/project.json,
-  # docs/sync.md § Cheaper pull request runs): may this run skip work a proof already covers? It
+  # docs/project-json.md § Cheaper pull request runs): may this run skip work a proof already covers? It
   # reads the change, never runs it. Never a required check, and only an output of exactly `true`
   # skips: a decision that failed, was skipped or was cancelled leaves its outputs empty, and every
   # job reading them runs (each opens its condition with always()).
@@ -74,7 +74,7 @@ jobs:
         name: The harness ran in full
         run: echo "full=true" >> "$GITHUB_OUTPUT"
 
-  # gate.skip_make_all_job (.skeleton/project.json, docs/sync.md § Cheaper pull request
+  # gate.skip_make_all_job (.skeleton/project.json, docs/project-json.md § Cheaper pull request
   # runs): this project runs `make all` outside GitHub Actions, so this job never runs. It
   # stays, skipped, so a branch protection requiring `make all` still finds it.
   gate:

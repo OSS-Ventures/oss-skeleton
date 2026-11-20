@@ -16,7 +16,7 @@
 # Nothing dispatches this workflow, so it takes no `workflow_dispatch`.
 #
 # Two switches in .skeleton/project.json's `gate` block cut what a pull request
-# costs, both off unless the project turns them on (docs/sync.md § Cheaper pull
+# costs, both off unless the project turns them on (docs/project-json.md § Cheaper pull
 # request runs). `skip_draft_gate` skips the job that runs `make all` (each
 # gate-shard leg) on a draft pull request, and lists `ready_for_review` among
 # the pull request types, so the gate runs the moment the draft is marked
@@ -63,7 +63,7 @@ concurrency:
 # chosen by whoever moves the tag.
 jobs:
   # gate.skip_tested_tree, gate.skip_when_checked_by, gate.skip_when_attested (.skeleton/project.json,
-  # docs/sync.md § Cheaper pull request runs): may this run skip work a proof already covers? It
+  # docs/project-json.md § Cheaper pull request runs): may this run skip work a proof already covers? It
   # reads the change, never runs it. Never a required check, and only an output of exactly `true`
   # skips: a decision that failed, was skipped or was cancelled leaves its outputs empty, and every
   # job reading them runs (each opens its condition with always()).

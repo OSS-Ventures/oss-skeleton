@@ -33,17 +33,17 @@ Required, and it must be configured rather than merely switched on:
 - require the `make harness`, `make all` and `action pins` checks, the job names
   `.github/workflows/gate.yml` reports. With `shards` in `.skeleton/project.json`
   the `make all` job is the aggregator over the `gate-shard` legs and keeps its
-  name, so the legs themselves are never required checks (`docs/sync.md`
+  name, so the legs themselves are never required checks (`docs/project-json.md`
   § Runners and shards). With `gate.skip_draft_gate`, `make all` reports
   skipped, or its aggregator success, and `make harness` and `action pins` skipped, on a draft
   pull request, and all run when the draft is marked ready for review
-  (`docs/sync.md` § Cheaper pull request runs). With `gate.skip_paths`, `make all` reports success without running
+  (`docs/project-json.md` § Cheaper pull request runs). With `gate.skip_paths`, `make all` reports success without running
   on a pull request into the default branch whose every changed file matches a
   listed glob, never on a push, another base, a protected path or a path
-  outside printable ASCII (`docs/sync.md` § Skipping `make all` on listed
+  outside printable ASCII (`docs/project-json.md` § Skipping `make all` on listed
   paths). `gate.cache` changes no check: `make all` restores its caches and
   only a run of `main` saves them (a push, and with `skip_tested_tree` the nightly run), a guard `workflows.test.sh` holds by
-  comparing every cache step whole (`docs/sync.md` § Restoring a toolchain
+  comparing every cache step whole (`docs/project-json.md` § Restoring a toolchain
   cache in the gate);
 - **`gate decision` and `tested tree` are never required checks.** They exist
   only under `gate.skip_tested_tree`, `skip_when_checked_by` or
@@ -52,7 +52,7 @@ Required, and it must be configured rather than merely switched on:
   and every skip rests on a proof: the heavy jobs open their condition with
   `always()` and skip only on a decision output of exactly `true`, so a decision
   that failed, was skipped or was cancelled leaves them running
-  (`docs/sync.md` § Skipping a tree already tested on main). `gate.skip_make_all_job`
+  (`docs/project-json.md` § Skipping a tree already tested on main). `gate.skip_make_all_job`
   keeps `make all` in the file under `if: ${{ false }}`, so a rule requiring it
   still finds a check and reads it as passing: turn it on only for a project that
   runs `make all` elsewhere and gates it there;
@@ -60,10 +60,10 @@ Required, and it must be configured rather than merely switched on:
   gate configuration of the app that posts it, and a local attestation as the
   write permission of whoever posts the status. `gate-verdict` takes
   `.permission` `admin` or `write`, never a role name, and refuses a bot, a fork
-  and a head whose merge brings code the proof never saw (`docs/sync.md` § Trusting
+  and a head whose merge brings code the proof never saw (`docs/project-json.md` § Trusting
   a gate already run on the head). Both sources are experimental until a canary
   has seen them on real GitHub, and the tested-tree record has the residual
-  `docs/sync.md` § Skipping a tree already tested on main states;
+  `docs/project-json.md` § Skipping a tree already tested on main states;
 - **no bypass for apps or administrators** — the box most often left ticked;
   any app whose token can write contents is one of those apps;
 - block force pushes.
@@ -224,7 +224,7 @@ session, and a harness truncates an oversized one silently, the rules at the
 bottom going first. It is a failure, not a warning, and the message names the
 size, the budget and the remedy: move reference detail into `docs/`. A project's
 signed `docs_check` derogation raises the outside and root budgets, never the
-block's, and every message that uses it says so (`docs/sync.md` § Raising the
+block's, and every message that uses it says so (`docs/project-json.md` § Raising the
 `AGENTS.md` ceilings).
 
 So when the guard does not cover something, the honest move is to say so and
@@ -951,6 +951,7 @@ lines are informational and leave it passing — among them a filled gate whose
 `.skeleton/project.json` `base` and `gate` profiles install nothing, so CI
 would run `make all` on a bare runner (`docs/sync.md` § Importing into an existing project). While a gate target is unfilled its last line says the gate is not set up, still passing when nothing else fails.
 Every registered worktree, the main one included, needs executable `.githooks/pre-commit`, `pre-merge-commit` and `pre-push`, and a `core.hooksPath` that resolves to `.githooks` there (a per-worktree config can point it elsewhere), or doctor prints a `✗` naming it (`.github/scripts/worktree-hooks`; git ≥ 2.36): `core.hooksPath` is the relative `.githooks`, so a worktree on a branch that predates the skeleton, or uses another hook manager, runs no hook at all and loses the protected-branch guard; a prunable worktree, or one whose directory is gone, is skipped.
+Outside the skeleton itself (`.github/scripts/is-skeleton`), a clone whose `.skeleton/lock` is missing, empty, a link, or has no `source` line gets a `✗` naming its first sync through `/skeleton-sync` (`docs/sync.md` § Importing into an existing project): a copy never synced cannot tell an edited skeleton-owned file, and the checks that need the lock skip. Whether the lock is current is `sync --check`'s question, never doctor's.
 When `PARALLEL` lists `harness-linux` and `.github/scripts/harness-linux check` says it cannot run here, a host off Linux with no reachable Docker daemon, doctor prints a `·` line: `make all` would refuse here, and with it the `local-gate run` before ready, which then leaves the gate to CI: worth knowing before that step rather than at it.
 It also reads `.maestro.yml` once its `project` is filled in: every problem the default run reports is a `✗` (epics off, an empty `write_paths`); the gaps that are not problems, such as an empty `epic.integrator_paths` or `ui_paths`, are a `·` (`docs/maestro.md`).
 

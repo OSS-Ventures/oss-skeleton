@@ -33,7 +33,7 @@ jobs:
           # Depth 2: the merge commit GitHub checks out and both its parents, so the
           # gate.skip_paths decision below can list what the pull request changes.
           fetch-depth: 2
-      # gate.skip_paths (.skeleton/project.json, docs/sync.md § Cheaper pull request runs):
+      # gate.skip_paths (.skeleton/project.json, docs/project-json.md § Cheaper pull request runs):
       # the steps under its condition below are skipped only when every file this pull
       # request changes, listed from git here and never from the event, matches a glob.
       - id: skip
@@ -158,7 +158,7 @@ jobs:
           echo "$summary" >>"$GITHUB_STEP_SUMMARY"
       - id: targets
         run: echo "filled=true" >> "$GITHUB_OUTPUT"
-      # gate.cache (.skeleton/project.json, docs/sync.md § Restoring a toolchain cache in the gate):
+      # gate.cache (.skeleton/project.json, docs/project-json.md § Restoring a toolchain cache in the gate):
       # each cache is restored here, on every run, from the newest entry main saved;
       # only a push to main saves one, after this job's own run passed (the steps at the end).
       - name: "Restore the go cache"

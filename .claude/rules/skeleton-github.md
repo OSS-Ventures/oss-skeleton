@@ -15,7 +15,7 @@ The skeleton's, replaced by every sync. The rules for changing anything under
 **`.github/workflows/gate.yml` is rendered, never hand-edited.** A project
 changes its workflows in one file, `.skeleton/project.json`: edit it, run
 `make skeleton-render`, and commit the file with what it renders. A hand edit of
-the rendered workflow fails `make harness` (`docs/sync.md` § What `make skeleton-render` writes).
+the rendered workflow fails `make harness` (`docs/project-json.md` § What `make skeleton-render` writes).
 
 ## Action pins
 
@@ -23,7 +23,7 @@ the rendered workflow fails `make harness` (`docs/sync.md` § What `make skeleto
 tag or a branch alone. `make check-actions` checks it, and resolves the tag when
 `gh` is logged in; `--fix` pins a plain tag ref in place. An org whose IP allow list
 refuses the runner is strict too, unless `.skeleton/project.json` lists it under
-`action_pins.accepted_unverifiable`, an accepted risk with who and when (`docs/sync.md` § Getting a `uses` SHA).
+`action_pins.accepted_unverifiable`, an accepted risk with who and when (`docs/project-json.md` § Getting a `uses` SHA).
 
 ## Deploy workflows
 

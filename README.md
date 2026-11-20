@@ -85,26 +85,41 @@ goes through `AGENTS.md` § Port the skeleton into a project instead.
    `gh repo create <org>/<name> --template OSS-Ventures/oss-skeleton --private --clone`
 2. `cd <name> && git config core.hooksPath .githooks` — the protected-branch
    guard is inert until this runs.
-3. `make doctor` — fix every `✗` line it prints, and run it again.
-4. Fill in `AGENTS.md` § Project, and the `Makefile`'s gate targets.
-5. Fill in `.skeleton/project.json` (the toolchain CI installs), then
+3. The first sync, before anything is filled in or rendered: open a Claude Code
+   session in the copy and run `/skeleton-sync`; it fetches the skeleton itself.
+   Review `git diff`, then open a pull request and merge it: the
+   protected-branch guard is on since step 2.
+   Without Claude Code, clone this skeleton in full beside the copy, then
+   `../oss-skeleton/.skeleton/sync .` refuses and prints
+   every question and the answers file's shape; write that file outside both
+   trees and pass `--features-from <file>`. A template copy holds every
+   module's files, so that run refuses again and names the
+   `--retire module-<slug>` flags the copy needs, one per module left off whose
+   active files it holds; pass them too. It comes first because there is no
+   `.skeleton/lock` until it runs, so `make harness` cannot tell an edited
+   skeleton-owned file.
+4. `make doctor` — fix every `✗` line it prints, and run it again.
+5. Fill in `AGENTS.md` § Project, and the `Makefile`'s gate targets.
+6. Fill in `.skeleton/project.json` (the toolchain CI installs), then
    `make skeleton-render`.
-6. From a checkout of this skeleton beside it, `../oss-skeleton/.skeleton/sync .`
-   once, and commit what it writes: a copy has no `.skeleton/lock` until then,
-   and `make harness` cannot tell an edited skeleton-owned file without it.
 7. `codegraph init` once the clone has real code in it.
 
-`make all` is **red until step 4 is done, on purpose** (`AGENTS.md` § Gate);
+`make all` is **red until step 5 is done, on purpose** (`AGENTS.md` § Gate);
 `make harness` is green from the first copy.
 
 ## An existing project, in five minutes
 
-A project made from the template copy skips this first import ("A new project" above); the sync below is still how it updates later.
+A project made from the template copy skips this first import ("A new project" above); the sync below is for the first import of an existing project.
 
 From a checkout of this skeleton beside the project, on a clean tree:
 
-1. `../oss-skeleton/.skeleton/sync .`, then review `git diff` and commit it on a
-   branch.
+1. From a Claude Code session in a full checkout of this skeleton beside the
+   project, `/skeleton-sync ../<project>`, then review `git diff` and commit it
+   on a branch. Without Claude Code, `../oss-skeleton/.skeleton/sync .` refuses
+   until every module is answered and prints every question and the answers
+   file's shape; write that file outside both trees and pass
+   `--features-from <file>`, plus any `--retire module-<slug>` flag a later
+   refusal names.
 2. In the `Makefile`, delete the targets the sync names, and add
    `include skeleton.mk` and a `PARALLEL` listing the gate targets.
 3. Fill in `AGENTS.md` § Project.
@@ -113,7 +128,14 @@ From a checkout of this skeleton beside the project, on a clean tree:
 5. `git config core.hooksPath .githooks`.
 6. `make doctor`, until it prints no `✗` line.
 
-The same sync updates a project later. Read what it prints as well as the
+Later updates need no checkout: `make skeleton-update REF=<sha>` updates the
+project from that full skeleton commit (`docs/sync.md` § Updating from a pinned
+skeleton commit), and `/skeleton-sync` from a session in the project does the
+same with its questions and preview. A module awaiting an
+answer, a retire group or a `would refuse:` path go to `/skeleton-sync` in a
+session opened in the project; the checkout route above stays for the lineage
+refusals (the lock's commit is not in the remote, or shares no history with
+`REF`). Read what a sync prints as well as the
 diff: an edit of yours to a skeleton-owned file that it put back, and any field
 the skeleton's § Project gained that yours lacks, to add by hand. `AGENTS.md`
 § Port the skeleton into a project is the rule, and `docs/sync.md` the detail.
@@ -146,7 +168,7 @@ agents [agents.md](https://agents.md) lists. The guards are not portable:
 | `AGENTS.md` | The rules — single source of truth. `CLAUDE.md` imports it |
 | `docs/` | Reference behind the rules — `AGENTS.md` § Docs map lists each doc |
 | `Makefile` | The project's gate commands; it includes `skeleton.mk` |
-| `skeleton.mk` | The gate machinery: `make all`, `make harness`, `make harness-linux`, `make doctor`, `make skeleton-render`, the `lot` targets and the repository checks |
+| `skeleton.mk` | The gate machinery: `make all`, `make harness`, `make harness-linux`, `make doctor`, `make skeleton-render`, `make skeleton-update`, the `lot` targets and the repository checks |
 | `.skeleton/` | The sync, its manifest of who owns each file, and the renderer and template that generate `gate.yml` from `project.json` |
 | `.github/workflows/gate.yml` | CI — `make harness`, `make all` and the action-pin check; rendered |
 | `.github/workflows/close-done-issues.yml` | The closer that runs after any merge |

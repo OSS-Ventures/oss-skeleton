@@ -4,7 +4,7 @@
 # The project's half — PARALLEL and the targets it lists — is the Makefile that
 # includes this file (AGENTS.md § Gate).
 
-.PHONY: all gate-shard gate-targets help doctor gate-ready flake-ready flake-check harness harness-docs harness-linux skeleton-render lot lot-list lot-remove agents-eval artifact-port-browser check-docs check-actions catalogue-profiles
+.PHONY: all gate-shard gate-targets help doctor gate-ready flake-ready flake-check harness harness-docs harness-linux skeleton-render skeleton-update skeleton-update-prepare lot lot-list lot-remove agents-eval artifact-port-browser check-docs check-actions catalogue-profiles
 
 todo = @printf '\033[31mmake %s is not configured yet.\033[0m\nFill it in: %s\nSee AGENTS.md § Gate.\n' "$@" "$(1)" >&2; exit 1
 
@@ -234,6 +234,10 @@ DOCTOR_DOCS_CEILINGS = docs_notice=$$(python3 -I .skeleton/render_docs.py --noti
 # A selection that reads but does not hold together — a missing dependency, a
 # revision ahead of the catalogue — is a ✗ with features check's last line.
 DOCTOR_FEATURES = python3 -I $(FEATURES_CLI) check >/dev/null 2>&1 || { echo "✗ module selection: $$(python3 -I $(FEATURES_CLI) check 2>&1 | tail -1)"; fail=1; };
+# A project with no usable lock skips every check that needs one, silently. The
+# test promises only a regular file with a source line, never that it is current
+# (sync --check's question); the skeleton itself, read off its origin, is exempt.
+DOCTOR_LOCK = { [ -f .skeleton/lock ] && [ ! -L .skeleton/lock ] && grep -qE '^source [0-9a-f]{40}$$' .skeleton/lock; } || bash .github/scripts/is-skeleton . || { echo "✗ no .skeleton/lock: this copy was never synced, so make harness cannot tell an edited skeleton file — run its first sync with /skeleton-sync (docs/sync.md § Importing into an existing project)"; fail=1; };
 
 # DOCTOR_HOOK runs as its own `sh -c` program, single-quoted here, so a
 # one-line hook that does not parse fails alone and a `set -e` in it holds. A
@@ -255,6 +259,7 @@ doctor:
 	$(need_features)
 	@fail=0; \
 	[ "$$(git config core.hooksPath)" = ".githooks" ] || { echo "✗ git config core.hooksPath .githooks   (main is unprotected until this runs)"; fail=1; }; \
+	$(DOCTOR_LOCK) \
 	bash .github/scripts/worktree-hooks . || fail=1; \
 	command -v jq >/dev/null 2>&1      || { echo "✗ jq missing: every .claude/hooks guard fails open"; fail=1; }; \
 	$(if $(call module_on,guards),$(DOCTOR_GUARDS)) \
@@ -284,6 +289,25 @@ doctor:
 ## .skeleton/project.json — the only way to change them; a hand edit fails make harness.
 skeleton-render:
 	@.skeleton/render --template-dir .skeleton/templates --config .skeleton/project.json --output-dir .
+
+# The skeleton an update is fetched from: a fork overrides it in the project's
+# Makefile, the environment or the command line. REF and SKELETON_REMOTE are read
+# unexpanded ($(value)) and single-quoted, so both reach the shell as data. A
+# $(...) written on make's own command line is expanded by make before any recipe
+# runs: that is the caller's own shell, and no boundary of this target.
+SKELETON_REMOTE ?= https://github.com/OSS-Ventures/oss-skeleton.git
+SKELETON_REMOTE_QUOTED = '$(subst ','\'',$(value SKELETON_REMOTE))'
+REF_QUOTED = '$(subst ','\'',$(value REF))'
+SKELETON_UPDATE_CMD = .skeleton/update --remote $(SKELETON_REMOTE_QUOTED) --ref $(REF_QUOTED)
+
+## skeleton-update: update this project from the skeleton commit REF=<40-hex sha>, no checkout beside it (docs/sync.md § Updating from a pinned skeleton commit)
+skeleton-update:
+	@$(SKELETON_UPDATE_CMD) .
+
+## skeleton-update-prepare: place the skeleton tree for REF and write its path to the file SKELETON_UPDATE_OUT names, never stdout (docs/sync.md § Updating from a pinned skeleton commit)
+skeleton-update-prepare:
+	@test -n "$$SKELETON_UPDATE_OUT" || { echo 'SKELETON_UPDATE_OUT is not set: name the file the tree path is written into — docs/sync.md § Updating from a pinned skeleton commit' >&2; exit 1; }
+	@$(SKELETON_UPDATE_CMD) --prepare "$$SKELETON_UPDATE_OUT" .
 
 ## harness-linux: `make harness` under Linux — natively on a Linux host, in a
 ## digest-pinned ubuntu:24.04 container elsewhere, refusing without Docker rather
@@ -354,6 +378,7 @@ HARNESS_SUITES = \
 	"bash .skeleton/sync-ledger.test.sh" \
 	"bash .skeleton/sync-paths.test.sh" \
 	"bash .skeleton/sync-parts.test.sh" \
+	"bash .skeleton/update.test.sh" \
 	"bash .skeleton/render.test.sh" \
 	"bash .skeleton/settings-merge.test.sh" \
 	"bash .skeleton/codex-block.test.sh" \
@@ -438,7 +463,7 @@ else
 endif
 
 ## harness-docs: the doc checks alone — what gate.yml's harness job runs when gate.route_harness finds
-## a change that touches no harness input but a doc (docs/sync.md)
+## a change that touches no harness input but a doc (docs/project-json.md § Routing the harness)
 harness-docs:
 	$(need_features)
 	@python3 -I .github/scripts/check-doc-links.py

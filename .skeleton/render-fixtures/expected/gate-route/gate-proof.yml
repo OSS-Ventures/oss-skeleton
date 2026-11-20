@@ -18,7 +18,7 @@ jobs:
           # Depth 2: the commit this run checks out and its first parent, which the router
           # below reads its scripts from.
           fetch-depth: 2
-      # gate.route_harness (.skeleton/project.json, docs/sync.md § Cheaper pull request runs): a change that
+      # gate.route_harness (.skeleton/project.json, docs/project-json.md § Cheaper pull request runs): a change that
       # touches no harness input runs the doc checks when it changes a doc, and nothing otherwise; any
       # other change, or any doubt, runs the whole harness.
       - id: route
