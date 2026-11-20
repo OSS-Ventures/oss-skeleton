@@ -219,12 +219,23 @@ check "a credential holding an apostrophe is never printed either" '[ $rc -eq 1 
 check "a credential holding a raw # is never printed" '[ $rc -eq 1 ] && refused && ! grep -q SECRETTOKEN "$TMP/out"'
 "$P/.skeleton/update" --remote "https://user:to?SECRETTOKEN@127.0.0.1:1/x.git" --ref "" "$P" >"$TMP/out" 2>&1; rc=$?
 check "…nor one holding a raw ?, with an empty REF" '[ $rc -eq 1 ] && refused && ! grep -q SECRETTOKEN "$TMP/out"'
-# git:// resolves nothing here: git hands the connection to this stand-in, which fails the way
-# git's own lookup does, echoing the host it was given with no scheme in front.
+# A tool that is handed a host echoes it with no scheme in front: the stand-ins below fail the
+# way git's own lookup does, so nothing is resolved and nothing leaves the machine.
 printf '#!/bin/sh\necho "fatal: unable to look up $1" >&2\nexit 1\n' > "$TMP/gitproxy"; chmod +x "$TMP/gitproxy"
-GIT_PROXY_COMMAND=$TMP/gitproxy "$P/.skeleton/update" --remote "git://user:SECRETTOKEN@127.0.0.1:1/x.git" --ref "$C1" "$P" >"$TMP/out" 2>&1; rc=$?
+GIT_PROXY_COMMAND=$TMP/gitproxy "$P/.skeleton/update" --remote "git://SECRETTOKEN@127.0.0.1:1/x.git" --ref "$C1" "$P" >"$TMP/out" 2>&1; rc=$?
 check "a credential a tool echoes with no scheme in front is never printed" \
     '[ $rc -eq 1 ] && refused && grep -q "unable to look up" "$TMP/out" && ! grep -q SECRETTOKEN "$TMP/out"'
+for scheme in git ssh; do
+    GIT_PROXY_COMMAND=$TMP/gitproxy GIT_SSH_COMMAND=$TMP/gitproxy "$P/.skeleton/update" \
+        --remote "$scheme://user:S%45CRETTOKEN@127.0.0.1:1/x.git" --ref "$C1" "$P" >"$TMP/out" 2>&1; rc=$?
+    check "a password in a $scheme:// URL is refused before any tool runs, and never printed" \
+        '[ $rc -eq 1 ] && refused && grep -q "carries a password" "$TMP/out" && ! grep -q CRETTOKEN "$TMP/out" && ! grep -q "unable to look up" "$TMP/out"'
+done
+"$P/.skeleton/update" --remote "https://user:a b SECRETTOKEN@127.0.0.1:1/x.git" --ref "" "$P" >"$TMP/out" 2>&1; rc=$?
+check "a URL holding whitespace is refused without being shown" '[ $rc -eq 1 ] && refused && ! grep -q SECRETTOKEN "$TMP/out"'
+GIT_SSH_COMMAND=$TMP/gitproxy "$P/.skeleton/update" --remote "ssh://git@127.0.0.1:1/x.git" --ref "$C1" "$P" >"$TMP/out" 2>&1; rc=$?
+check "an ssh:// remote with a user and no password is still tried (must remain allowed)" \
+    '[ $rc -eq 1 ] && grep -q "cannot clone ssh://127.0.0.1:1/x.git" "$TMP/out"'
 "$P/.skeleton/update" --remote "https://127.0.0.1:1/x.git" --ref "$C1" "$P" >"$TMP/out" 2>&1; rc=$?
 check "a remote with no credential is shown unchanged (must remain allowed)" '[ $rc -eq 1 ] && grep -qF "https://127.0.0.1:1/x.git" "$TMP/out"'
 

@@ -82,6 +82,15 @@ case "$REMOTE" in
     *://*) CRED=${REMOTE#*://}; CRED=${CRED%%/*}
            case "$CRED" in *@*) CRED=${CRED%@*} ;; *) CRED="" ;; esac ;;
 esac
+# Two URL shapes whose credential could not be kept out of a message are refused
+# before anything runs, and the refusal does not show the remote.
+case "$REMOTE" in
+    *://*[[:space:]]*) refuse "--remote is a URL holding whitespace: percent-encode it (not shown: it may carry a credential)" ;;
+esac
+case "$REMOTE" in
+    http://*|https://*) ;;
+    *://*) case "$CRED" in *:*) refuse "--remote carries a password in a ${REMOTE%%://*}:// URL: git never uses it there and tools echo it, remove it" ;; esac ;;
+esac
 SHOWN=$(redact "$REMOTE")
 if [ -n "$HAVE_PREPARE" ]; then
     [ -n "$PREPARE" ] || refuse "--prepare is empty: name the file the tree path is written into"
