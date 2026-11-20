@@ -227,7 +227,14 @@ def candidate_problems(jid, job):
     st = steps(job)
     if st[0].get("uses") != PINNED_CHECKOUT or (st[0].get("with") or {}).get("ref") != "${{ needs.resolve.outputs.sha }}":
         out.append("candidate job %s does not check out the resolved sha first" % jid)
-    verify = st[1] if len(st) > 1 else {}
+    # The harness job has no toolchain slot: its check follows its checkout. The gate job's is the last step
+    # before the first gate-run or shard-coverage step, so a profile step cannot check out another commit after it.
+    if jid == "harness":
+        at = 1
+    else:
+        runs = [i for i, s in enumerate(st) if s.get("run") in ("make all", "make gate-shard") or str(s.get("name", "")).startswith("Do the default branch's shards cover")]
+        at = runs[0] - 1 if runs else 1
+    verify = st[at] if 0 <= at < len(st) else {}
     if '"$(git rev-parse HEAD)" != "$TESTED_SHA"' not in verify.get("run", "") or (verify.get("env") or {}) != {"TESTED_SHA": "${{ needs.resolve.outputs.sha }}"}:
         out.append("candidate job %s has no SHA check fed through env" % jid)
     if jid == "harness":
@@ -356,6 +363,47 @@ def both(label, old, new, expect):
     for shape, text, config in SHAPES:
         mutant("%s (%s)" % (label, shape), old, new, expect, text, config)
 
+
+CHECK_BLOCK = """      - name: Check out exactly the tested commit
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$TESTED_SHA" ]; then
+            echo "checked out $(git rev-parse HEAD), not the tested commit $TESTED_SHA" >&2
+            exit 1
+          fi
+        env:
+          TESTED_SHA: ${{ needs.resolve.outputs.sha }}
+"""
+
+
+def check_before_toolchain(text):
+    """The gate job's check back at its old place, right after the checkout and before the readiness step."""
+    head, _, tail = text.partition("      - id: targets\n")
+    moved = tail.replace(CHECK_BLOCK, "", 1)
+    return head + CHECK_BLOCK + "      - id: targets\n" + moved
+
+
+for shape_name, shape_path in (("unsharded", BASE_PATH), ("sharded", SHARDED_PATH)):
+    shape_config, shape_text = render.load_config(str(shape_path)), render_with(shape_path)
+    early = check_before_toolchain(shape_text)
+    check(early != shape_text, "the check-before-toolchain mutant changes the %s render" % shape_name)
+    found = problems(early, shape_config)
+    check(any("SHA check" in f for f in found), "a gate job whose check precedes the toolchain slot is refused (%s): %s" % (shape_name, "; ".join(found) or "passed"))
+
+REFLESS = {"version": 3, "toolchain": {"profiles": {"base": [{"name": "Full history", "uses": "actions/checkout", "sha": "3d3c42e5aac5ba805825da76410c181273ba90b1", "tag": "v7.0.1", "with": {"fetch-depth": "0"}}]}}}
+with tempfile.TemporaryDirectory() as tmp:
+    for shape_name, shards in (("unsharded", None), ("sharded", json.loads((SHARDED_PATH).read_text()).get("gate", {}).get("shards"))):
+        cfg = json.loads(json.dumps(REFLESS))
+        if shards:
+            cfg = json.loads(SHARDED_PATH.read_text())
+            cfg.setdefault("toolchain", {}).setdefault("profiles", {})["base"] = REFLESS["toolchain"]["profiles"]["base"]
+        cfg_path = Path(tmp) / (shape_name + ".json")
+        cfg_path.write_text(json.dumps(cfg))
+        text = render_with(cfg_path)
+        gate_steps = steps(yaml.safe_load(text)["jobs"]["gate-shard" if shards else "gate"])
+        names = [s.get("name") for s in gate_steps]
+        slot = names.index("Full history")
+        verify = names.index("Check out exactly the tested commit")
+        check(verify > slot, "a ref-less checkout profile step renders before the check on the %s shape" % shape_name)
 
 HARNESS_NEEDS = 'make harness"\n    needs: resolve\n'
 POST_TESTED_SHA = "          TESTED_SHA: ${{ needs.resolve.outputs.sha }}\n          PR_NUMBER:"

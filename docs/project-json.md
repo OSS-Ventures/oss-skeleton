@@ -1277,6 +1277,8 @@ followed by `make skeleton-render`, and `project.json` and the rendered workflow
 A project whose `Makefile` does not include `skeleton.mk` has no
 `skeleton-render` target of its own: run `make -f skeleton.mk skeleton-render`.
 
+A profile step that checks out into the workspace (an `actions/checkout` with no `ref`) fails the on-demand run: the tested-commit check runs right after the toolchain steps and finds the default branch's commit, not the pull request's.
+
 ## A database for the gate
 
 Tests that need a database have no `services:` block to lean on: the schema
