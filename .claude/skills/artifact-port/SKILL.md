@@ -32,10 +32,10 @@ measurement condition, not the deliverable.** Real data keeps flowing through
 the app untouched; a preview page standing in for the integration is exactly the
 outcome this shape exists to prevent.
 
-Nothing here replaces the pipeline. The ordinary review cycle, the gate and the
-80% floor still bind (`AGENTS.md` § Review cycle, § Gate, § TDD). The stop in §1
-is step 1's sign-off arriving where the facts are, not a second gate, and it
-replaces nothing: where the project runs a plan challenge, the stop does not stand
+Nothing here replaces how the project already works. The review cycle, the gate
+and the test floor that `AGENTS.md` sets, where it sets them (§ Review cycle,
+§ Gate, § TDD), still bind. The stop in §1 is a sign-off arriving where the
+facts are, not a second gate, and it replaces nothing: where the project runs a plan challenge, the stop does not stand
 in for it, and where it does not, the stop is not one.
 
 ## Prerequisites — what the target project must already have

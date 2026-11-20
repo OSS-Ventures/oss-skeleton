@@ -1,6 +1,6 @@
 ---
 name: full-review
-description: Two independent reviews of the same diff — the project oss-reviewer, on Opus or on Sonnet as AGENTS.md § Reviewer tiers decides, and the Codex built-in reviewer — then each side's findings handed to the other model to refute, the survivors verified against the real code, fixed, and pushed to the PR. One pass, with a second cycle only when AGENTS.md § Review cycle owes one. Standing for anything built in lots — once per lot at the lot's tier, once on the assembled diff on Opus. Otherwise use when the user explicitly asked for a full, double, adversarial, or Opus+Codex review, when the diff is on a run row of the threshold in this skill's § The threshold (a size row only offers it), or when your own judgement says the change warrants it — a key feature, a critical debug, a failure that would be expensive to find later. Not the default review for a small change. Attended sessions only unless asked — an unattended run under Maestro never starts it.
+description: Two independent reviews of the same diff — the project's Claude reviewer (oss-reviewer at the tier AGENTS.md § Reviewer tiers gives, else a general-purpose Opus agent), and the Codex built-in reviewer — then each side's findings handed to the other model to refute, the survivors verified against the real code, fixed, and pushed to the PR. One pass, with a second cycle only when AGENTS.md § Review cycle owes one. Standing for anything built in lots — once per lot at the lot's tier, once on the assembled diff on Opus. Otherwise use when the user explicitly asked for a full, double, adversarial, or Opus+Codex review, when the diff is on a run row of the threshold in this skill's § The threshold (a size row only offers it), or when your own judgement says the change warrants it — a key feature, a critical debug, a failure that would be expensive to find later. Not the default review for a small change. Attended sessions only unless asked — an unattended run under Maestro never starts it.
 ---
 
 # Full review
@@ -59,7 +59,7 @@ Pick the Codex scope from the tree: dirty → `--uncommitted`, clean → `--base
 
 If the tree carries modified files unrelated to the branch's work, list them separately and say they are out of scope — a finding against pre-existing work attributed to this branch wastes a fix cycle.
 
-**Scoping a lot run.** A lot is reviewed in its own worktree, against its own base, and the caller has both. Run every command from inside the worktree and pass the absolute path *and* the base to `oss-reviewer`: a linked worktree shares the repo's refs, so `main...HEAD` inside one spans every wave already merged, and a sub-agent resolves every path against the main repo until the worktree path anchors it.
+**Scoping a lot run.** A lot is reviewed in its own worktree, against its own base, and the caller has both. Run every command from inside the worktree and pass the absolute path *and* the base to the Claude reviewer: a linked worktree shares the repo's refs, so `main...HEAD` inside one spans every wave already merged, and a sub-agent resolves every path against the main repo until the worktree path anchors it.
 
 ```bash
 cd <absolute worktree path>
@@ -78,6 +78,12 @@ Concurrency is the point; two tool calls in a single message, never sequentially
 ```
 Agent(subagent_type: "oss-reviewer", prompt: "<scope + file list + what the branch is trying to do>")
 Agent(subagent_type: "oss-reviewer", model: "sonnet", prompt: "<same>")   # presentation front-end, or a mechanical diff
+```
+
+**Where `oss-reviewer` is not installed** (the review module is off: `.claude/agents/oss-reviewer.md` is absent), run a `general-purpose` agent on Opus instead, here and wherever the skill says `oss-reviewer` below. Its prompt carries the scope and file list, what the branch is trying to do, `AGENTS.md` § Conventions and § Security, and `docs/review-gate.md`, which it reads whole before it reports:
+
+```
+Agent(subagent_type: "general-purpose", model: "opus", prompt: "<scope + file list + what the branch is trying to do + AGENTS.md § Conventions and § Security + read docs/review-gate.md whole before reporting>")
 ```
 
 An assembled lot diff is Opus whatever its lots ran at — a composition defect is the one no lot review could have seen. **Name the tier you ran in the report**; a review whose model is not stated cannot be weighed.
@@ -112,7 +118,7 @@ Batch per side, not per finding: one call carrying that side's whole list. Both 
 **Codex findings → the Claude reviewer:**
 
 ```
-Agent(subagent_type: "oss-reviewer", model: <same tier as §2>, prompt: "Refute each of these findings against the real code. For each: quote the code that confirms or refutes it, and state a concrete failure (inputs/state → wrong output) or say there is none. Default to REFUTED when uncertain. <findings>")
+Agent(subagent_type: "oss-reviewer" (or the §2 fallback), model: <same tier as §2>, prompt: "Refute each of these findings against the real code. For each: quote the code that confirms or refutes it, and state a concrete failure (inputs/state → wrong output) or say there is none. Default to REFUTED when uncertain. <findings>")
 ```
 
 **Claude findings → Codex** — `ask` is correct here (a free-form claim, not a diff review); it forces `--sandbox read-only`:
@@ -176,8 +182,8 @@ Then **commit and push what survived, onto the branch under review** — the sam
 - Stage explicit paths, never `git add -A`. Conventional-commit format, no attribution trailer, no issue-reference footer.
 - **No `make all` before this commit**: a commit runs no gate (`AGENTS.md` § Gate); the run that counts is `land`'s, on the head it marks ready.
 - One commit for the review pass is usually right; split it when the fixes are unrelated to each other. The message says what the review found, not "address review comments".
-- Push to the same branch (`git push`), then update the PR body: the findings, and what was refuted or dropped and why. A reviewer reading the PR later should not have to reconstruct that from the commits. **Every edit of the body updates its `## Récap en français` too** (`AGENTS.md` pipeline step 9): a residual added to `## Limitations`, or anything a human must now act on, also goes under « À savoir » in plain words, since the recap alone is what a human decides on. Check the result with `python3 .github/scripts/recap.py --profile pr <body file>` before `gh pr edit --body-file`. An old-format body with no recap gains one the first time it is edited; the checker refuses it until it does.
-- **The PR stays a draft**: push the fixes to it and never run `gh pr ready` — `land` marks it ready, once (`.claude/skills/land/SKILL.md` § Ready for review). If the branch has no PR yet, open one as a draft. If the work is not on a branch at all, say so and stop — do not commit to `main`.
+- Push to the same branch (`git push`), then update the PR body: the findings, and what was refuted or dropped and why. A reviewer reading the PR later should not have to reconstruct that from the commits. **When the body carries a `## Récap en français`, every edit of the body updates it too** (`AGENTS.md` pipeline step 9; a project that runs the pipeline has one on every body): a residual added to `## Limitations`, or anything a human must now act on, also goes under « À savoir » in plain words, since the recap alone is what a human decides on. Check the result with `python3 .github/scripts/recap.py --profile pr <body file>` before `gh pr edit --body-file`. On such a project an old-format body with no recap gains one the first time it is edited, and the checker refuses it until it does; a body with none on a project without the pipeline gets none added.
+- **The PR stays a draft**: push the fixes to it and never run `gh pr ready` — `land` marks it ready, once, where the project has it (`.claude/skills/land/SKILL.md` § Ready for review). If the branch has no PR yet, open one as a draft. If the work is not on a branch at all, say so and stop — do not commit to `main`.
 
 **Do not merge**, and do not close the PR. Landing the fixes is the review finishing its job; deciding the change ships is the human's.
 

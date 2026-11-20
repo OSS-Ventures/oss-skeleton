@@ -141,14 +141,15 @@ Before writing anything new:
 ### 1. Spec
 <!-- module:pipeline -->
 
-Brainstorm, then plan mode; with the codex module on, Codex challenges the plan first (§ Plan challenge). Get sign-off before writing non-trivial code.
+Brainstorm, then plan mode. Get sign-off before writing non-trivial code.
+Codex challenges the plan first (§ Plan challenge). <!-- module:codex -->
 
 **Every issue and PR body opens with a plain French recap, then carries all its detail in English only.** <!-- rule:pr-body-recap-three-sections -->
 Its very first line is `## Récap en français`; anything a human must act on, or a residual risk that matters, also goes under « À savoir ». The labels and the grammar: `.claude/skills/land/SKILL.md` § The recap.
 <!-- /module -->
 <!-- module:maestro -->
 
-**A feature built in lots goes through `/specify`**, which asks before `maestro:go`.
+**A feature that needs several pull requests goes through `/specify`**, which asks before `maestro:go`.
 <!-- /module -->
 <!-- module:pipeline -->
 
@@ -241,7 +242,7 @@ the PR and stop. A standing "merge it
 when it's green" from the human is the only standing instruction that counts, and it
 lasts for the change it was given for, not the next one. Closing a PR is theirs
 too.
-The lot merges of step 2 are **not** this and need no permission: the line is `main`. <!-- module:lots -->
+The lot merges are **not** this and need no permission: the line is `main`. <!-- module:lots -->
 <!-- module:pipeline -->
 
 **After the human merges, a delivered plan leaves no open issue** — the `land` skill (`.claude/skills/land/`, Codex `.agents/skills/land/`).
@@ -251,7 +252,7 @@ The lot merges of step 2 are **not** this and need no permission: the line is `m
 <!-- /module -->
 <!-- module:lots -->
 
-It also leaves every `lot/*` branch and worktree: `make lot-remove name=<slug>` each (`docs/lots.md` § After the merge).
+A merge also leaves every `lot/*` branch and worktree: `make lot-remove name=<slug>` each (`docs/lots.md` § After the merge).
 <!-- /module -->
 <!-- module:post-deploy -->
 
@@ -263,9 +264,9 @@ rollback) runs only on the human's go for that step, unless the field lists that
 environment under `no go on:`. A step that does not say how to verify it, why
 running it twice is safe and how to roll it back does not run; a failed check
 stops the run and is reported. A step is a data operation against the deployed
-app, never a change to a Terraform-managed resource (§ Infrastructure). `none`, a
-missing field or a placeholder means nothing runs. The cleanup above does not
-wait for a deploy (`.claude/skills/land/SKILL.md` § After a deploy).
+app. `none`, a missing field or a placeholder means nothing runs.
+A Terraform-managed resource is never a step (§ Infrastructure). <!-- module:terraform -->
+The cleanup above does not wait for a deploy (`.claude/skills/land/SKILL.md` § After a deploy). <!-- module:pipeline -->
 <!-- /module -->
 <!-- module:release-tags -->
 
@@ -289,7 +290,8 @@ it printed, coverage included; never report a gate you did not run.
 
 **`PARALLEL` is the project's whole say over `make all`**: plain target names, at least one, never `all`, none that contends for a real resource; what the gate needs goes in `PARALLEL`, never in an extension of `all`.
 
-**`make all` runs the guard suites under Linux; native `make harness` is a diagnostic, never the gate.** Where it cannot run (a Mac with no Docker), CI is the gate at ready (`land` says how).
+**`make all` runs the guard suites under Linux; native `make harness` is a diagnostic, never the gate.** Where it cannot run (a Mac with no Docker), CI is the gate at ready.
+The `land` skill says how. <!-- module:pipeline -->
 
 **CI calls `make all` too**, never a re-listing of its steps, and hands the guard suites to its required `make harness` job; shards partition `PARALLEL` exactly (`docs/project-json.md` § Runners and shards). It does not live in a Git hook: if discipline fails, the fix is a CI job that blocks the merge.
 
@@ -411,8 +413,7 @@ Implement → spawn **oss-reviewer** on the complete diff → challenge its find
 against the real code → fix what survives → repeat while a finished cycle still
 finds something → freeze → docs → gate (§ Gate).
 
-**Docs are not in that loop.** They come after the source freezes, at pipeline <!-- rule:docs-after-freeze -->
-step 6.
+**Docs are not in that loop.** They come after the source freezes. <!-- rule:docs-after-freeze -->
 <!-- /module -->
 <!-- module:review+lots -->
 
@@ -455,7 +456,7 @@ Neither agent? Skip this, and say the plan was not challenged. Only plan challen
 
 ### full-review
 
-The `full-review` skill: `oss-reviewer` and Codex refute each other on one diff, you referee. **One pass by default**; a second only when § Review cycle owes one.
+The `full-review` skill: a Claude review and Codex refute each other on one diff, you referee. **One pass by default**; a second only when the review cycle owes one (`docs/standards.md` § Review cycle).
 
 **Anything built in lots needs no door** (`docs/lots.md` § Reviewing lots). <!-- module:lots -->
 The ordinary single-reviewer cycle is the default. **Three doors:** <!-- rule:full-review-doors -->

@@ -1,5 +1,7 @@
 # Per-PR previews
 
+> **Deprecated.** The `previews` module moves to Maestro, which will run previews itself. Nothing here changes today, and a project that has the module on keeps working and is not asked again; do not turn it on in a new project.
+
 A **preview** is a throwaway copy of a project's services for one pull request:
 one Cloud Run service per entry of `preview.services`, a Neon database branch
 made from a hand-prepared base, and a comment on the pull request that lists the

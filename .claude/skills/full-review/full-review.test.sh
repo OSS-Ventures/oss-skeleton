@@ -164,8 +164,12 @@ check "the adapter points at the review budgets" \
 
 echo "full-review: every path and § pointer the two skills name resolves"
 paths=$(cat "$SKILL" "$ADAPTER" 2>/dev/null | grep -oE '`(\.claude|\.agents|\.github|docs|\.codex)/[A-Za-z0-9_./*-]+`' | tr -d '`' | sort -u)
+# A module that is off withholds its active files, so a path of one is skipped, never failed: the skill names
+# `land`'s file whether or not the pipeline module is on. The skeleton's own tree withholds nothing.
+withheld=$(printf '%s\n' "$paths" | python3 -I "$ROOT/.skeleton/features" withheld --config "$ROOT/.skeleton/project.json" 2>/dev/null)
 missing=""
 for p in $paths; do
+    grep -qxF "$p" <<<"$withheld" && continue
     case "$p" in *'*'*) ls $ROOT/$p >/dev/null 2>&1 || missing="$missing $p" ;; *) [ -e "$ROOT/$p" ] || missing="$missing $p" ;; esac
 done
 check "no named path is missing (missing:$missing)" none "$missing"
@@ -185,8 +189,7 @@ check "docs/codex.md has a '## When to reach for Codex' section" \
 check "docs/codex.md has a '## Challenging a plan' section" \
     bash -c 'grep -qx "## Challenging a plan" "$1"' _ "$CODEX_DOC"
 
-echo "full-review: the rules the gate and the ledger rely on stay visible in AGENTS.md"
-check "the plan-challenge marker is in AGENTS.md" bash -c 'grep -q "rule:plan-challenge " "$1"' _ "$ROOT/AGENTS.md"
+echo "full-review: the rule the ledger relies on stays visible in AGENTS.md (the plan-challenge rule is pinned by the codex-owned plan gate suite)"
 check "the full-review-doors marker is in AGENTS.md" bash -c 'grep -q "rule:full-review-doors " "$1"' _ "$ROOT/AGENTS.md"
 check "no other project's name in the skill, the adapter or this test" \
     none "$(grep -niE 'v[e]la|st[e]ero' "$SKILL" "$ADAPTER" "$HERE/full-review.test.sh" 2>/dev/null)"

@@ -413,6 +413,16 @@ With no lock the pre-fill ignores weak presence, because a template copy holds
 every module's files: a stored answer and a strong signal count with or without
 one, and the rest get the catalogue's default.
 
+**Each module stands alone.** `requires` is still a field of the catalogue, and
+today only `previews` declares one, on `terraform`: every other module is usable
+with every other module off, and what its text names of another is worded to
+read right when that one is off. The review gate they share, `docs/review-gate.md`,
+belongs to no module and always ships. A module's default is its card's
+`recommande`: `oss-audit` and `artifact-port` are on by default, which only
+pre-fills a module a project has not answered; an answer already stored, off
+included, is never changed. `previews` is deprecated and moves to Maestro: its
+card says so, its `rev` did not move, and a project that has it on keeps it.
+
 **What an unanswered module costs until a sync answers it.** It reads off
 wherever the project's own tools read the selection (`selected`, `withheld`,
 `suites`, `rules-off`: the Make targets, the harness filtering, docs-check, lot,

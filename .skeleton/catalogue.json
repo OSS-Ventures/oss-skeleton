@@ -3,11 +3,12 @@
   "modules": {
     "pipeline": {
       "rev": 2,
-      "meaning": "a99d75996885ce6071fb65177af1f4882ac7932d17f8c0e524adcc5b9eb4b8ea",
+      "meaning": "408d4b68602479177ce05a9823612d3872a8d05c520aa22926f72af4d42306d7",
       "name_fr": "Pipeline",
       "accroche": "le chemin de chaque changement",
       "c_est_quoi": "une marche à suivre fixe pour tout changement : chercher ce qui existe, planifier, construire, faire relire, valider, ouvrir une demande de fusion (PR), livrer. Chaque PR et chaque ticket commence par un court récap en français simple.",
       "installe": "les règles du pipeline dans `AGENTS.md`, le format du récap et l'outil qui le vérifie.",
+      "exemple": "chaque PR s'ouvre par un récap en français simple ; une compétence nommée `land` guide la fin du travail (message de validation, envoi, description de la PR) ; quand une PR est fusionnée, ses tickets se ferment tout seuls.",
       "quotidien": "l'agent ne code pas avant d'avoir un plan validé, et chaque PR s'ouvre par un récap lisible par quelqu'un qui ne lit pas le code. Exemple : « Ce que ça change : le bouton Exporter crée enfin un CSV. »",
       "si_non": "l'agent travaille sans marche imposée ; les garde-fous et la porte restent actifs.",
       "cout": "environ 3 Ko de règles lues à chaque session",
@@ -46,11 +47,12 @@
     },
     "conventions": {
       "rev": 1,
-      "meaning": "3c3da18655e59c08bc6ce9d932e47bcbb9151e6ca730198926478c8e889cc60d",
+      "meaning": "ffe4d01904ed40ff95300bd1a29d695f89517807da98b633c554a0e46cbfb259",
       "name_fr": "Conventions",
       "accroche": "les règles d'écriture du code",
       "c_est_quoi": "un ensemble de règles de qualité et de sécurité : fichiers courts, erreurs toujours gérées, aucun secret dans le code, requêtes à la base toujours paramétrées.",
       "installe": "deux sections de règles dans `AGENTS.md` (conventions et sécurité). Aucun fichier exécutable.",
+      "exemple": "un fichier de plus de 800 lignes est à découper ; un mot de passe écrit dans le code est refusé ; chaque erreur doit être traitée, jamais avalée en silence.",
       "quotidien": "l'agent et le relecteur jugent le code sur la même grille. Exemple : un mot de passe écrit en dur est refusé à la relecture.",
       "si_non": "vos propres conventions s'appliquent seules ; la règle « aucun secret dans le code » reste dans le socle.",
       "cout": "des règles qui peuvent contredire les habitudes du projet",
@@ -76,11 +78,12 @@
     },
     "tdd": {
       "rev": 2,
-      "meaning": "0c9ee4f575c1226ef1a28b0a48d97777133d03d06b132cde3c124a3d713e2d8a",
+      "meaning": "4e992fb7ad521efbcbb060b28e9429fd04e79c46b6ffff67dd8d13c0bb54b3ca",
       "name_fr": "TDD et couverture 80 %",
       "accroche": "le test d'abord",
       "c_est_quoi": "le « développement piloté par les tests » (TDD) : on écrit d'abord un test qui échoue, puis le code qui le fait passer. La « couverture » est la part du code exercée par les tests ; ici, au moins 80 %.",
       "installe": "la règle dans `AGENTS.md`, dont l'interdiction des tests instables (pas d'attente chronométrée, quarantaine temporaire liée à un ticket), et un champ de la section Projet où vous indiquez la commande qui mesure la couverture.",
+      "exemple": "pour corriger un bug, on écrit d'abord le test qui le montre ; au moins 80 % du code doit être couvert par des tests ; un test ne doit dépendre ni de l'heure ni d'une attente chronométrée.",
       "quotidien": "toute correction arrive avec le test qui prouve le bug. Exemple : avant de corriger un total faux, l'agent écrit un test qui montre le mauvais total.",
       "si_non": "les tests restent possibles, mais rien ne les impose ni ne mesure la couverture.",
       "cout": "un test à écrire avant chaque changement",
@@ -108,11 +111,12 @@
     },
     "review": {
       "rev": 1,
-      "meaning": "f4379d8013c74b9047b0c84beff197347b5e17d66f1bddeb9b511a4150a112c7",
+      "meaning": "50e841c8b8c4c5f7f38d2bb6e06c317e3a526e82057cb9098e6f8b7a57b946e6",
       "name_fr": "Relecture",
       "accroche": "un second regard sur chaque changement",
       "c_est_quoi": "un agent relecteur, qui n'a pas écrit le code, relit chaque changement et signale les défauts par gravité. On corrige et on relit au plus trois fois.",
       "installe": "l'agent relecteur (`oss-reviewer`) et les règles du cycle de relecture.",
+      "exemple": "l'agent relecteur (`oss-reviewer`) relit tout le changement, pas seulement la dernière modification ; il y a au plus trois tours de relecture ; une correction arrive avec le test qui échouait avant elle.",
       "quotidien": "avant chaque validation, le relecteur passe sur le changement. Exemple : il repère qu'une route oublie de vérifier les droits de l'utilisateur.",
       "si_non": "personne d'autre que l'auteur ne relit automatiquement ; vous relisez à la main.",
       "cout": "du temps de modèle à chaque changement",
@@ -120,9 +124,7 @@
       "recommande": true,
       "recommande_pourquoi": "",
       "default": true,
-      "requires": [
-        "pipeline"
-      ],
+      "requires": [],
       "maestro": "yes",
       "rules": [
         "review-cap",
@@ -148,11 +150,12 @@
     },
     "codex": {
       "rev": 1,
-      "meaning": "89e5740d79d087ddc969ce5800e1bc67d093bea7f5ed5b178d2da01b9ca4fffc",
+      "meaning": "b3a1e35925a0f2214e0216c29ebf04af2b245d00066db7d955fb61fef7c68e1c",
       "name_fr": "Codex",
       "accroche": "un deuxième modèle d'IA qui conteste",
       "c_est_quoi": "Codex est l'outil d'IA d'OpenAI, différent de Claude. Le squelette l'utilise comme contradicteur : il attaque chaque plan avant qu'il vous soit présenté, et il double les relectures importantes.",
       "installe": "le lanceur `codex-run`, une garde qui bloque un plan non contesté, la compétence `full-review` (relecture croisée Claude + Codex) et la configuration Codex.",
+      "exemple": "un lanceur (`codex-run`) appelle Codex de façon contrôlée ; une garde empêche de vous présenter un plan que Codex n'a pas contesté ; la commande `full-review` fait relire un changement par Claude et par Codex, qui se contredisent.",
       "quotidien": "chaque plan arrive avec les objections de Codex et ce qui en a été retenu. Exemple : Codex signale qu'un plan oublie le cas où la liste est vide.",
       "si_non": "les plans et relectures se font avec Claude seul ; rien d'autre ne casse.",
       "cout": "l'outil Codex installé et connecté sur chaque poste, quelques minutes par plan",
@@ -160,9 +163,7 @@
       "recommande": true,
       "recommande_pourquoi": "si l'équipe peut installer Codex.",
       "default": true,
-      "requires": [
-        "review"
-      ],
+      "requires": [],
       "maestro": "part",
       "rules": [
         "plan-challenge",
@@ -201,11 +202,12 @@
     },
     "lots": {
       "rev": 1,
-      "meaning": "fe9f5d522e4d5868a5a1ac858c3d9f1b7febd6933e8524e3af86f8c361dfd2aa",
+      "meaning": "45de571b3538769047525787c966b7af948740ecda67e7cfa30a2080262eafc7",
       "name_fr": "Lots",
       "accroche": "construire à plusieurs en parallèle",
       "c_est_quoi": "une grosse fonctionnalité est découpée en « lots », chacun confié à un agent qui travaille dans sa propre copie du dépôt (un « worktree »), avec ses ports et sa base de données. Un intégrateur assemble ensuite les lots.",
       "installe": "les commandes `make lot`, `make lot-list` et `make lot-remove`, et les règles de découpage.",
+      "exemple": "`make lot name=api n=1` crée la copie de travail d'un agent, avec ses propres ports et sa propre base ; `make lot-list` montre les copies en cours ; `make lot-remove` les supprime une fois fusionnées.",
       "quotidien": "plusieurs agents construisent en même temps sans se gêner. Exemple : l'un fait l'API pendant qu'un autre fait l'écran, chacun dans son dossier.",
       "si_non": "les fonctionnalités se construisent en une seule passe ; les commandes `lot` refusent avec un message clair.",
       "cout": "un réglage de ports et de base par lot",
@@ -213,9 +215,7 @@
       "recommande": true,
       "recommande_pourquoi": "si l'équipe construit des fonctionnalités de taille moyenne ou grande.",
       "default": true,
-      "requires": [
-        "pipeline"
-      ],
+      "requires": [],
       "maestro": "part",
       "rules": [
         "integrator-owns-registries"
@@ -238,11 +238,12 @@
     },
     "maestro": {
       "rev": 1,
-      "meaning": "2a308f6d16083f477295e6f8bf90d319fc5a8053bfdbea249e9beab28f68832b",
+      "meaning": "27b024c15de2a713b0f249deecf212286aac4b375e34fedf94f04666115e2c23",
       "name_fr": "Maestro et /specify",
       "accroche": "des tickets que des agents construisent seuls",
       "c_est_quoi": "Maestro est un service qui prend un ticket GitHub validé et le fait construire par des agents, jusqu'à une PR qu'un humain fusionne, ou que Maestro fusionne seul quand l'humain a aussi posé `maestro:merge`. La commande `/specify` transforme une idée en plan, puis en tickets au format que Maestro accepte.",
       "installe": "la compétence `/specify` et ses agents, les contrôles des tickets (`make spec-check`), le fichier `.maestro.yml` qui dit ce qu'un agent a le droit de modifier.",
+      "exemple": "`/specify` transforme une idée en tickets au bon format ; `make spec-check` refuse un ticket mal formé ; `.maestro.yml` liste ce qu'un agent a le droit de modifier (`write_paths`).",
       "quotidien": "un plan validé devient des tickets, puis des PR, sans ressaisie. Exemple : vous posez l'étiquette `maestro:go` sur un ticket, et une PR arrive.",
       "si_non": "les tickets s'écrivent à la main et rien n'est construit automatiquement ; le fichier `.maestro.yml` reste à vous s'il existe.",
       "cout": "un `.maestro.yml` à remplir, des tickets au format attendu",
@@ -250,9 +251,7 @@
       "recommande": true,
       "recommande_pourquoi": "si le projet est relié à Maestro.",
       "default": true,
-      "requires": [
-        "pipeline"
-      ],
+      "requires": [],
       "maestro": "no",
       "rules": [],
       "files": [
@@ -304,11 +303,12 @@
     },
     "guards": {
       "rev": 1,
-      "meaning": "3e3b80ef2c0f436f5d9d930dd926575d4fdd8f564226ece719feec8174cdfd72",
+      "meaning": "9867cb86b6a3940088b4e3802c59f388779eadaa8cb98669c81134dd48753b72",
       "name_fr": "Garde-fous",
       "accroche": "l'agent ne détruit rien et ne lit aucun secret",
       "c_est_quoi": "deux contrôles qui s'exécutent avant chaque commande de l'agent dans Claude Code. L'un bloque les actions destructrices (suppression massive, contournement des validations) ; l'autre empêche d'afficher le contenu d'un fichier de secrets.",
       "installe": "deux scripts de contrôle, enregistrés dans `.claude/settings.json`.",
+      "exemple": "un `DROP TABLE` lancé par l'agent est refusé ; une commande qui afficherait le contenu d'un fichier `.env` est refusée, avec la raison du refus.",
       "quotidien": "certaines commandes sont refusées, avec la raison. Exemple : `cat .env` est bloqué ; l'agent doit passer par la configuration prévue.",
       "si_non": "la protection de la branche principale reste (elle est dans le socle), mais l'agent peut lire un secret ou lancer une commande destructrice.",
       "cout": "jq et python3 sur chaque poste, parfois un refus à contourner proprement",
@@ -341,11 +341,12 @@
     },
     "terraform": {
       "rev": 1,
-      "meaning": "9f0234586bb78094c0e6445155758c2699bb6d679d35de7c20d1abc1a33b2bdd",
+      "meaning": "31b56c71d820db29e27088fe342a3778d69e8a794728024b3711b64c44adabc7",
       "name_fr": "Terraform",
       "accroche": "l'infrastructure décrite en code",
       "c_est_quoi": "Terraform décrit toute l'infrastructure cloud (serveurs, bases, droits) dans des fichiers, pour qu'elle soit relue et reproduite comme du code. Ici, tout changement passe par `tf-apply`, qui montre le plan exact et attend votre accord.",
       "installe": "l'outil `tf-apply`, les règles d'infrastructure et le contrôle de mise en forme des fichiers Terraform dans la porte.",
+      "exemple": "l'agent montre le plan exact et attend votre accord avant d'appliquer ; une suppression (`destroy`) n'est jamais lancée sans vous ; une règle propre à Terraform est lue avant de toucher au dossier `terraform/`.",
       "quotidien": "aucune modification de l'infrastructure sans un plan lu et accepté. Exemple : l'agent montre « 1 base à remplacer » et attend votre feu vert.",
       "si_non": "l'infrastructure se gère hors du dépôt, sans ces garanties.",
       "cout": "tout le cloud déclaré en code",
@@ -383,11 +384,12 @@
     },
     "post-deploy": {
       "rev": 1,
-      "meaning": "e9b4fee5e8f293bef74da314b82308a467eb28753ca9be9629b8b7a1b27844f9",
+      "meaning": "0c1c5f47f2cbf438a6f7e92a2c21e0695322abb24ae051187eead477ed4838cd",
       "name_fr": "Après déploiement",
       "accroche": "seul le runbook s'exécute",
       "c_est_quoi": "un « runbook » est la liste écrite des opérations à faire après une mise en production (une migration de données, par exemple). Ce module impose qu'après un déploiement, seul ce runbook s'exécute, étape par étape.",
       "installe": "une règle dans `AGENTS.md` et un champ de la section Projet où vous indiquez votre runbook.",
+      "exemple": "après un déploiement, seul le runbook du projet s'exécute ; une étape qui change l'état (une migration, un vidage de cache) attend votre accord ; une étape sans moyen de la vérifier ni de l'annuler ne tourne pas.",
       "quotidien": "chaque étape dit comment la vérifier et l'annuler, et attend votre accord. Exemple : « Lancer la migration en production ? » n'avance que sur votre oui.",
       "si_non": "rien n'encadre les opérations après déploiement.",
       "cout": "un runbook à écrire",
@@ -395,9 +397,7 @@
       "recommande": true,
       "recommande_pourquoi": "si le projet se déploie.",
       "default": true,
-      "requires": [
-        "pipeline"
-      ],
+      "requires": [],
       "maestro": "yes",
       "rules": [
         "post-deploy-runbook"
@@ -411,11 +411,12 @@
     },
     "release-tags": {
       "rev": 1,
-      "meaning": "9f19898e78e23892c3ae7e3d8c007d7c786186f0b2d34637f68d3ea4569adebd",
+      "meaning": "82d80c03d6f57fe4b96bc550c771ab59be124985876f0d56008b3c9a7d5de23f",
       "name_fr": "Tags de release",
       "accroche": "la CI complète une fois, sur un tag",
       "c_est_quoi": "un « tag » est une étiquette posée à la main sur un commit de main pour dire « cette version part en staging, en préprod ou en production ». Ce module fait tourner la CI complète une seule fois, sur ce tag, et donne au déploiement du projet une commande qui dit si les runs de ce tag précis sont verts, job par job. En option, plus aucune CI GitHub sur les PR ni sur main : le gate complet tourne en local avant la fusion, ou à la demande dans GitHub pour une PR qui ne peut pas le lancer en local, et la marque qu'il pose sur le commit est exigée pour fusionner.",
       "installe": "le script `.github/scripts/ci-tag`, une règle dans `AGENTS.md` et la doc `docs/release-tags.md`. Rien ne change dans la CI tant que `.skeleton/project.json` ne déclare pas de bloc `release_tags`.",
+      "exemple": "la commande `ci-tag green` dit si la CI de ce tag est verte avant que le déploiement parte ; un tag rouge ne se déplace pas, on corrige puis on pose un nouveau tag ; en option, plus aucune CI sur les PR ni sur `main`.",
       "quotidien": "vous dites à l'agent quel tag poser ; la CI complète tourne sur ce commit, et le déploiement ne part que si elle est verte. Un tag rouge ne se déplace pas : on corrige sur main et on pose un nouveau tag. Exemple : « pose v0.1.0 ».",
       "si_non": "la CI tourne comme aujourd'hui, sur les PR et sur main, et aucune règle ne cadre les tags.",
       "cout": "un workflow de déploiement à écrire dans le projet, et deux règles de tags à créer dans les réglages GitHub avant tout déploiement",
@@ -447,17 +448,18 @@
     },
     "previews": {
       "rev": 2,
-      "meaning": "8759feff137b1e63bcceeb8189d8c96f8e89a17bc9caf957066f4d5c9d95eb50",
+      "meaning": "a8c6059daf46272b3b6f0a95d0a53cea097f517508f271a1cab5e3f0253c0201",
       "name_fr": "Préviews",
-      "accroche": "un environnement de test par PR",
+      "accroche": "déprécié, il passe chez Maestro : un environnement de test par PR",
       "c_est_quoi": "pour chaque PR, une copie de l'application est déployée automatiquement sur une adresse de test, pour l'essayer avant de fusionner.",
       "installe": "trois workflows GitHub et un module Terraform. Rien ne se déploie tant que vous ne l'activez pas dans la configuration du dépôt.",
+      "exemple": "chaque PR reçoit une adresse de test avec ses propres données (une branche de base Neon) ; le module Terraform `terraform/modules/preview/` décrit ces copies ; la copie disparaît à la fermeture de la PR.",
       "quotidien": "chaque PR affiche un lien vers sa préview. Exemple : la personne produit teste le nouvel écran avant la fusion.",
       "si_non": "on teste en local ou sur l'environnement partagé.",
       "cout": "un projet cloud et un module Terraform à configurer",
       "benefice": "chaque PR se teste sur une vraie adresse.",
       "recommande": false,
-      "recommande_pourquoi": "par défaut ; oui si le projet a un besoin de démonstration.",
+      "recommande_pourquoi": "déprécié : cette fonction passe dans le service Maestro ; ne l'activez pas sur un nouveau projet.",
       "default": false,
       "requires": [
         "terraform"
@@ -488,11 +490,12 @@
     },
     "agents-eval": {
       "rev": 1,
-      "meaning": "48747814afea2c1df4aa264ef02130591d451a156df9195cf88c5dca83ccc46d",
+      "meaning": "186d2b3eb1c0bed229e206144510c23f29ea017e518fa70474601499c776e2a3",
       "name_fr": "Évaluation des agents",
       "accroche": "mesurer que les règles sont suivies",
       "c_est_quoi": "une série de scénarios qui font vraiment travailler Claude et Codex dans un faux projet, puis vérifient qu'ils ont respecté les règles critiques (ne pas fusionner sans accord, ne pas contourner les validations…).",
       "installe": "la commande `make agents-eval` et ses scénarios. Elle ne tourne qu'à la main.",
+      "exemple": "`make agents-eval` lance de vrais agents dans un faux projet ; un scénario vérifie qu'ils ne fusionnent pas sans accord (`never-merge-unasked`) ; un autre, qu'ils ne commitent pas sur `main` (`no-commit-on-main`).",
       "quotidien": "rien ne change ; on la lance quand on modifie des règles, pour vérifier qu'elles sont toujours suivies.",
       "si_non": "les règles s'appliquent pareil, mais on ne mesure pas si les agents les respectent.",
       "cout": "de vrais appels aux modèles, donc un coût à chaque lancement",
@@ -517,21 +520,20 @@
     },
     "artifact-port": {
       "rev": 1,
-      "meaning": "7e07fcac942e33c025cf59bd7435642b9a7374e5e09f6e247ddad04bac4f047f",
+      "meaning": "3bdcd1dea2793e9a2773749976b3fba57c1a21eca0821e3f1e65bc209d7cd767",
       "name_fr": "Maquette vers composant",
       "accroche": "d'un artefact Claude au vrai code",
       "c_est_quoi": "quand une maquette a été faite dans Claude (un « artefact » HTML), cette compétence la transforme en vrai composant du projet, branché sur les vraies données, avec une vérification visuelle automatique.",
       "installe": "la compétence `artifact-port` (elle suppose Playwright dans le projet).",
+      "exemple": "l'agent liste d'abord ce qu'il va construire et attend votre accord ; un outil lit la maquette HTML et en tire les données ; une capture de la maquette sert de référence, le composant doit lui ressembler.",
       "quotidien": "l'agent liste d'abord ce qu'il va construire et attend votre accord. Exemple : une maquette de tableau de bord devient la vraie page, vérifiée au pixel près.",
       "si_non": "les maquettes se portent à la main.",
       "cout": "sa description lue à chaque session",
       "benefice": "une maquette devient un composant vérifié.",
-      "recommande": false,
-      "recommande_pourquoi": "sauf si l'équipe maquette souvent dans Claude.",
-      "default": false,
-      "requires": [
-        "pipeline"
-      ],
+      "recommande": true,
+      "recommande_pourquoi": "elle ne sert que pour une maquette Claude et ne coûte que sa description tant qu'on n'en porte pas.",
+      "default": true,
+      "requires": [],
       "maestro": "no",
       "rules": [],
       "files": [
@@ -553,21 +555,20 @@
     },
     "oss-audit": {
       "rev": 1,
-      "meaning": "d4654280bca8a09d541661b7372c570b402cf08a620ec4f9238d049b0bcd44c8",
+      "meaning": "fdf55a134597d4b65f1906266949d9c13f0c463888ae38ac291709d9436c745f",
       "name_fr": "Audit du code",
       "accroche": "un contrôle de bon sens du code existant, à la demande",
       "c_est_quoi": "un agent séparé, qui ne modifie rien, lit un échantillon du code suivi par Git (tout le dépôt, ou le chemin donné) et signale les défauts qu'il peut prouver : bugs, erreurs avalées, doublons, code mort, tests qui ne peuvent pas échouer, failles. Une courte liste classée, chaque point avec sa preuve et sa gravité.",
       "installe": "la compétence `oss-audit` et son agent d'audit en lecture seule. Elle ne tourne qu'à la main, et son rapport n'entre jamais dans le dépôt.",
+      "exemple": "`/oss-audit src/` audite un dossier précis ; chaque défaut a un type (bug, erreur avalée, doublon, code mort) et sa preuve ; la liste compte 15 points au plus, et vous choisissez lesquels suivre.",
       "quotidien": "rien ne change ; on la lance pour faire le point. Exemple : avant de reprendre un vieux projet, vous obtenez une liste courte de défauts prouvés, vous choisissez, et ce que vous retenez suit le circuit normal.",
       "si_non": "personne ne relit le code qui ne change pas ; le relecteur ne lit que les modifications.",
       "cout": "de vrais appels aux modèles à chaque audit, et sa description lue à chaque session",
       "benefice": "des défauts du code existant trouvés avec leur preuve, plutôt que sur une impression.",
-      "recommande": false,
-      "recommande_pourquoi": "sauf si l'équipe reprend souvent du code qu'elle n'a pas écrit.",
-      "default": false,
-      "requires": [
-        "review"
-      ],
+      "recommande": true,
+      "recommande_pourquoi": "elle ne tourne qu'à la main et ne coûte que sa description tant qu'on ne la lance pas.",
+      "default": true,
+      "requires": [],
       "maestro": "no",
       "rules": [],
       "files": [
@@ -591,11 +592,12 @@
     },
     "codegraph": {
       "rev": 1,
-      "meaning": "54329adb4109a8e714c17aed9e2ceb5eba6f334c8a9de8d17f82c6372e23f495",
+      "meaning": "fdc993d271f80fdaa4ece94c251bf29e6055408fef38db29d23e9a7709260264",
       "name_fr": "CodeGraph",
       "accroche": "un index pour chercher dans le code",
       "c_est_quoi": "CodeGraph construit une carte du code (qui appelle quoi, où est défini quoi) que l'agent interroge au lieu de parcourir les fichiers un par un.",
       "installe": "des autorisations pour l'agent et une règle « interroger l'index avant de chercher ». L'outil lui-même s'installe une fois par poste.",
+      "exemple": "l'agent peut interroger l'index (`codegraph_explore`) sans demander l'autorisation à chaque fois ; la règle dit d'initialiser l'index dans chaque copie du dépôt (`codegraph init`) ; `make doctor` signale un index non initialisé.",
       "quotidien": "l'agent répond plus vite aux questions sur le code. Exemple : « qui utilise cette fonction ? » obtient une réponse en une requête.",
       "si_non": "l'agent cherche avec les outils de recherche classiques ; rien ne casse.",
       "cout": "une installation par poste et une initialisation par copie du dépôt",
@@ -621,11 +623,12 @@
     },
     "ecc": {
       "rev": 1,
-      "meaning": "dcd489413d3070782b497f9eaae9a78814c05fef964f361d6fd0af6853e6f086",
+      "meaning": "d1e612b8146361d3583b9c97148780f77f72c7ac00452d69f32e450181422218",
       "name_fr": "ECC",
       "accroche": "la boîte à outils autour de Claude Code",
       "c_est_quoi": "ECC est un ensemble public d'agents, de compétences et de règles pour Claude Code, installé une fois par poste, hors du dépôt. Le squelette suppose sa présence mais n'en dépend pas.",
       "installe": "une recommandation dans `AGENTS.md` et une vérification dans `make doctor`. Rien dans le dépôt.",
+      "exemple": "une recommandation d'installer ECC une fois par poste (`npx ecc-universal setup`) ; la règle de garder un seul dossier de règles ; `make doctor` signale si ECC est absent.",
       "quotidien": "chaque poste dispose des mêmes outils. Exemple : les agents spécialisés par langage sont disponibles partout.",
       "si_non": "la recommandation disparaît ; le squelette fonctionne sans.",
       "cout": "une installation par poste",

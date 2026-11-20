@@ -321,7 +321,7 @@ features-not-object	features: must be an object of modules, or absent
 features-unknown-slug	features.delta: unknown module `delta`: not in the catalogue
 features-core	features.core: `core` is never a choice: it is always on
 features-partial	features.delta: unknown module `delta`: not in the catalogue
-features-missing-dependency	features.review: `review` requires `pipeline`, which is off
+features-missing-dependency	features.previews: `previews` requires `terraform`, which is off
 features-rev-ahead	features.pipeline.rev: rev 3 is ahead of the catalogue's 2
 features-entry-not-object	features.pipeline: must be an object
 features-entry-unknown-key	features.pipeline: unknown key `default`

@@ -42,7 +42,7 @@ BLOCK = "features"
 CORE = "core"
 CATALOGUE_FILE = "catalogue.json"
 CATALOGUE_VERSION = 1
-CARD_KEYS = ("name_fr", "accroche", "c_est_quoi", "installe", "quotidien", "si_non", "cout", "benefice")
+CARD_KEYS = ("name_fr", "accroche", "c_est_quoi", "installe", "exemple", "quotidien", "si_non", "cout", "benefice")
 MODULE_KEYS = ("rev", "meaning") + CARD_KEYS + ("recommande", "recommande_pourquoi", "default", "requires",
                                                 "maestro", "rules", "files", "active", "prefill")
 MAESTRO_VALUES = ("yes", "part", "no")
@@ -400,6 +400,7 @@ def card_lines(slug, catalogue, today=None):
         "%s — %s" % (module["name_fr"], module["accroche"]),
         "C'est quoi : %s" % module["c_est_quoi"],
         "Ce que ça installe : %s" % module["installe"],
+        "Par exemple : %s" % module["exemple"],
         "Au quotidien : %s" % module["quotidien"],
         "Si vous dites non : %s" % module["si_non"],
         "Coût : %s · Bénéfice : %s" % (module["cout"], module["benefice"]),

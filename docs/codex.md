@@ -106,6 +106,12 @@ An agent that is Claude Code or Codex runs the review procedure from its own
 skill: `.claude/skills/full-review/SKILL.md` or `.agents/skills/full-review/SKILL.md`.
 Both call `codex-run review` and `codex-run ask` and nothing else of Codex.
 
+**The codex module needs nothing of the review module.** The plan challenge,
+`codex-run ask` and the plan gate's hook read no reviewer agent and no review
+rule; only `full-review` spawns a Claude reviewer, and it falls back to a
+`general-purpose` agent on Opus where `oss-reviewer` is not installed
+(`.claude/skills/full-review/SKILL.md` § 2. Launch both).
+
 ## Challenging a plan
 
 On Claude Code the call comes before `ExitPlanMode`; on another agent, before the

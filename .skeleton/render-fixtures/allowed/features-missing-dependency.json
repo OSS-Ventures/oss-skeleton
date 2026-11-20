@@ -24,7 +24,7 @@
   },
   "features": {
     "pipeline": {
-      "on": false,
+      "on": true,
       "rev": 2
     },
     "conventions": {
@@ -36,19 +36,19 @@
       "rev": 2
     },
     "review": {
-      "on": false,
+      "on": true,
       "rev": 1
     },
     "codex": {
-      "on": false,
+      "on": true,
       "rev": 1
     },
     "lots": {
-      "on": false,
+      "on": true,
       "rev": 1
     },
     "maestro": {
-      "on": false,
+      "on": true,
       "rev": 1
     },
     "guards": {
@@ -56,11 +56,11 @@
       "rev": 1
     },
     "terraform": {
-      "on": true,
+      "on": false,
       "rev": 1
     },
     "post-deploy": {
-      "on": false,
+      "on": true,
       "rev": 1
     },
     "release-tags": {
@@ -68,7 +68,7 @@
       "rev": 1
     },
     "previews": {
-      "on": true,
+      "on": false,
       "rev": 2
     },
     "agents-eval": {
@@ -76,11 +76,11 @@
       "rev": 1
     },
     "artifact-port": {
-      "on": false,
+      "on": true,
       "rev": 1
     },
     "oss-audit": {
-      "on": false,
+      "on": true,
       "rev": 1
     },
     "codegraph": {

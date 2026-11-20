@@ -272,5 +272,14 @@ else
     FAIL=$((FAIL + 1))
 fi
 
+# The rule this hook enforces stays in AGENTS.md under the codex module, where the ledger expects it.
+if grep -q "rule:plan-challenge " "$PROJECT_DIR/AGENTS.md"; then
+    echo "  ok   the plan-challenge rule marker is in AGENTS.md"
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL the plan-challenge rule marker is missing from AGENTS.md"
+    FAIL=$((FAIL + 1))
+fi
+
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
