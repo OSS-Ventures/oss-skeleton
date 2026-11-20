@@ -234,6 +234,10 @@ DOCTOR_DOCS_CEILINGS = docs_notice=$$(python3 -I .skeleton/render_docs.py --noti
 # A selection that reads but does not hold together — a missing dependency, a
 # revision ahead of the catalogue — is a ✗ with features check's last line.
 DOCTOR_FEATURES = python3 -I $(FEATURES_CLI) check >/dev/null 2>&1 || { echo "✗ module selection: $$(python3 -I $(FEATURES_CLI) check 2>&1 | tail -1)"; fail=1; };
+# A project with no usable lock skips every check that needs one, silently. The
+# test promises only a regular file with a source line, never that it is current
+# (sync --check's question); the skeleton itself, read off its origin, is exempt.
+DOCTOR_LOCK = { [ -f .skeleton/lock ] && [ ! -L .skeleton/lock ] && grep -qE '^source [0-9a-f]{40}$$' .skeleton/lock; } || bash .github/scripts/is-skeleton . || { echo "✗ no .skeleton/lock: this copy was never synced, so make harness cannot tell an edited skeleton file — run its first sync with /skeleton-sync (docs/sync.md § Importing into an existing project)"; fail=1; };
 
 # DOCTOR_HOOK runs as its own `sh -c` program, single-quoted here, so a
 # one-line hook that does not parse fails alone and a `set -e` in it holds. A
@@ -255,6 +259,7 @@ doctor:
 	$(need_features)
 	@fail=0; \
 	[ "$$(git config core.hooksPath)" = ".githooks" ] || { echo "✗ git config core.hooksPath .githooks   (main is unprotected until this runs)"; fail=1; }; \
+	$(DOCTOR_LOCK) \
 	bash .github/scripts/worktree-hooks . || fail=1; \
 	command -v jq >/dev/null 2>&1      || { echo "✗ jq missing: every .claude/hooks guard fails open"; fail=1; }; \
 	$(if $(call module_on,guards),$(DOCTOR_GUARDS)) \
