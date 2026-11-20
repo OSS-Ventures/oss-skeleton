@@ -39,7 +39,10 @@ fixture() {
     cp "$ROOT/.github/scripts/maestro-config-check" "$TMP/$1/.github/scripts/"
     cp "$ROOT/.github/scripts/spec-check" "$TMP/$1/.github/scripts/"
     cp "$ROOT/.github/scripts/recap.py" "$TMP/$1/.github/scripts/"
+    cp "$ROOT/.github/scripts/is-skeleton" "$TMP/$1/.github/scripts/"
     cp "$ROOT/.github/agent-issue-brief" "$TMP/$1/.github/"
+    mkdir -p "$TMP/$1/.skeleton"
+    printf '# Written by .skeleton/sync — do not edit.\nsource %s\n' "$(printf '0%.0s' $(seq 40))" > "$TMP/$1/.skeleton/lock"
     printf '%s' "$2" > "$TMP/$1/Makefile"
 }
 
@@ -846,6 +849,36 @@ if [ "$rc" = 0 ] && grep -q "clone is set up" <<<"$out"; then
     check "a selection that reads but fails features check is a ✗ line, naming the check's message" \
         '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "^✗ .*partial keys" <<<"$out"'
     rm "$TMP/hooked-modules/.skeleton/stub-check-fails"
+    LOCK_LINE='✗ no .skeleton/lock: this copy was never synced, so make harness cannot tell an edited skeleton file — run its first sync with /skeleton-sync (docs/sync.md § Importing into an existing project)'
+    inner "$TMP/hooked" doctor
+    check "a hooked clone with its lock passes doctor with no lock line (must remain allowed)" \
+        '[ "$rc" = 0 ] && ! grep -q "no .skeleton/lock" <<<"$out"'
+    cp -R "$TMP/hooked" "$TMP/hooked-lock"
+    lock_case() {
+        inner "$TMP/hooked-lock" doctor
+        check "$1" '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qxF "$LOCK_LINE" <<<"$out" && ! grep -q "clone is set up" <<<"$out"'
+    }
+    rm "$TMP/hooked-lock/.skeleton/lock"
+    lock_case "doctor without .skeleton/lock prints the first-sync line and fails"
+    : > "$TMP/hooked-lock/.skeleton/lock"
+    lock_case "doctor with an empty lock prints the same line and fails"
+    printf '# Written by .skeleton/sync — do not edit.\nsource %s\n' "$(printf '0%.0s' $(seq 40))" > "$TMP/outside-lock"
+    ln -s "$TMP/outside-lock" "$TMP/hooked-lock/.skeleton/lock" 2>/dev/null || { rm -f "$TMP/hooked-lock/.skeleton/lock"; ln -s "$TMP/outside-lock" "$TMP/hooked-lock/.skeleton/lock"; }
+    lock_case "doctor with a lock that is a link prints the same line and fails"
+    rm "$TMP/hooked-lock/.skeleton/lock"
+    printf 'source abc\n' > "$TMP/hooked-lock/.skeleton/lock"
+    lock_case "doctor with a lock holding source abc prints the same line and fails"
+    rm "$TMP/hooked-lock/.skeleton/lock"
+    git -C "$TMP/hooked-lock" remote add origin https://github.com/OSS-Ventures/oss-skeleton.git
+    inner "$TMP/hooked-lock" doctor
+    check "lockless with the skeleton's https origin is exempt (must remain allowed)" \
+        '[ "$rc" = 0 ] && ! grep -q "no .skeleton/lock" <<<"$out"'
+    git -C "$TMP/hooked-lock" remote set-url origin git@github.com:OSS-Ventures/oss-skeleton
+    inner "$TMP/hooked-lock" doctor
+    check "lockless with the skeleton's ssh origin is exempt (must remain allowed)" \
+        '[ "$rc" = 0 ] && ! grep -q "no .skeleton/lock" <<<"$out"'
+    git -C "$TMP/hooked-lock" remote set-url origin https://github.com/someone/oss-skeleton.git
+    lock_case "lockless with a fork's origin gets the line: the fork limit, pinned"
 else
     check "doctor passes the clean fixture (needs jq here): $out" 'false'
 fi
