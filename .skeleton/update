@@ -18,7 +18,7 @@ LOCKDIR=""
 release_lock() { [ -n "$LOCKDIR" ] && rmdir "$LOCKDIR" 2>/dev/null; LOCKDIR=""; return 0; }
 trap release_lock EXIT
 refuse() { echo "skeleton-update: $*" >&2; exit 1; }
-first_line() { printf '%s\n' "$1" | head -n 1; }
+first_line() { local l=""; IFS= read -r l <<< "$1" || true; printf '%s\n' "$l"; }
 
 # The remote is data: never let git open a transport that runs a command.
 export GIT_ALLOW_PROTOCOL=file:git:ssh:http:https
