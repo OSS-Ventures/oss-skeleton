@@ -35,6 +35,14 @@ check "a project that was shipped it before: the sync succeeds" '[ $rc -eq 0 ]'
 check "an unchanged copy the lock records is deleted" '[ ! -e "$TMP/proj/docs/hist.md" ] && [ ! -e "$TMP/proj/docs/log/a.md" ]'
 check "and the project's own file beside it stays" 'grep -qx mine "$TMP/proj/docs/log/0002-y.md"'
 check "and the sync tells the project to check its own references to removed paths" 'grep -q "check this project.s own files for references to the removed paths" "$TMP/out"'
+# The lock is the project's text: a line with a trailing space is still that path's line, as the lock walk reads it.
+rm -rf "$TMP/proj"; cp -R "$TMP/proj.old" "$TMP/proj"
+sed 's|^\([^ ]* docs/hist\.md\)$|\1 |' "$TMP/proj/.skeleton/lock" > "$TMP/lock.sp" && cp "$TMP/lock.sp" "$TMP/proj/.skeleton/lock"; commit_all "$TMP/proj"
+SYNC --preview "$TMP/proj"
+check "a lock line with a trailing space still makes the path the lock walk's: one deletion line, no skeleton-only line" \
+    'grep -q "docs/hist.md $" "$TMP/proj/.skeleton/lock" && [ "$(grep -c "would delete: docs/hist.md" "$TMP/out")" = 1 ] && ! grep -qF "docs/hist.md (skeleton-only" "$TMP/out"'
+SYNC "$TMP/proj"; rc=$?
+check "and the real sync deletes it once and succeeds" '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/docs/hist.md" ] && ! grep -q "failed part-way" "$TMP/out"'
 rm -rf "$TMP/proj"; cp -R "$TMP/proj.old" "$TMP/proj"; printf 'edited\n' > "$TMP/proj/docs/hist.md"; commit_all "$TMP/proj"
 SYNC "$TMP/proj"
 check "an edited copy stays (must remain allowed)" 'grep -qx edited "$TMP/proj/docs/hist.md"'

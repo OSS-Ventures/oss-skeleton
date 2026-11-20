@@ -1164,7 +1164,7 @@ for path in ${SKONLY[@]+"${SKONLY[@]}"}; do
     [ -f "$DST/$path" ] || continue
     safe_rel "$path" && ! through_symlink "$path" || continue
     git -C "$DST" --literal-pathspecs ls-files --error-unmatch -- "$path" >/dev/null 2>&1 || continue
-    grep -qxF -- "$path" <<< "$(printf '%s\n' "$OLD_LOCK" | sed 's/^[^ ]* //')" && continue
+    [ -n "$(lock_stamp_of "$path")" ] && continue   # the lock walk's own parse: one reading of a lock line
     ledger_seeded "$path" && continue
     if skeleton_bytes "$path"; then SKONLY_GO+=("$path"); else SKONLY_KEEP+=("$path"); fi
 done
