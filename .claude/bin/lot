@@ -19,6 +19,10 @@
 #   LOT_HOOK_REMOVE   before the worktree goes — drop what the create hook made;
 #                     it must tolerate a create hook that failed half-way.
 #
+# LOT_INFO (optional, written by the create hook to .env.lot) is one short line of
+# names, never credentials, that `list` prints after the branch; a value outside
+# the allow-list below shows as "(LOT_INFO refused)", never as itself.
+#
 # LOT_ENV_STRIP (default "PORT DATABASE_URL") names the keys removed from the
 # copied env files. Env loaders are commonly first-wins, so a value appended
 # after an inherited one is dead: the lot's own value has to be the ONLY
@@ -410,6 +414,21 @@ cmd_create() {
     fi
 }
 
+# Why this allow-list: `list` prints what a hook wrote, so the value must carry
+# no credential (no space, no @: user:password@host is refused), no terminal
+# escape and no flood. Only A-Z a-z 0-9 _ . : , / = + - and at most 120 characters.
+LOT_INFO_MAX=120
+
+# Succeeds when $1 is allowed. LC_ALL=C makes the class mean bytes; call it in a
+# subshell so the setting does not leak.
+lot_info_allowed() {
+    [ "${#1}" -le "$LOT_INFO_MAX" ] || return 1
+    LC_ALL=C
+    case "$1" in
+        *[!A-Za-z0-9_.:,/=+-]*) return 1 ;;
+    esac
+}
+
 lot_value() {                             # lot_value <dir> <KEY>
     [ -f "$1/$LOT_ENV_FILE" ] || return 0
     sed -n "/^$2=/{s///p;q;}" "$1/$LOT_ENV_FILE"
@@ -417,7 +436,7 @@ lot_value() {                             # lot_value <dir> <KEY>
 
 cmd_list() {
     [ $# -eq 0 ] || usage
-    local root line dir n branch seen=" " dup=""
+    local root line dir n branch info seen=" " dup=""
     root=$(repo_root)
     if ! grep -qF "worktree $root/worktrees/" <<<"$(git -C "$root" worktree list --porcelain)"; then
         printf 'no lots checked out under %s/worktrees\n' "$root"
@@ -434,7 +453,12 @@ cmd_list() {
                 if [ -z "$n" ]; then
                     printf '  %-20s (no %s — not made by %s)  %s\n' "$(basename "$dir")" "$LOT_ENV_FILE" "$SELF" "$branch"
                 else
-                    printf '  %-20s n=%s  ports +%s  %s\n' "$(basename "$dir")" "$n" "$n" "$branch"
+                    printf '  %-20s n=%s  ports +%s  %s' "$(basename "$dir")" "$n" "$n" "$branch"
+                    info=$(lot_value "$dir" LOT_INFO)
+                    if [ -z "$info" ]; then :
+                    elif (lot_info_allowed "$info"); then printf '  %s' "$info"
+                    else printf '  (LOT_INFO refused)'; fi
+                    printf '\n'
                     case "$seen" in *" $n "*) printf '  ^ n=%s is used by two live lots: their ports collide\n' "$n" ;; esac
                     seen="$seen$n "
                 fi

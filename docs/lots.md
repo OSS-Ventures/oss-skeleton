@@ -292,6 +292,13 @@ goes. Each is a shell command run through `sh -c`, and:
 and is where a create hook appends the lot's own values. `make lot` refuses to
 start unless the repository's `.gitignore` ignores it.
 
+**`LOT_INFO`** is an optional line the create hook may append there: names,
+never credentials, that `make lot-list` prints after the branch, for example
+`LOT_INFO=api:8081,web:4201,db:app_lot_auth-api`. Only the characters
+`A-Z a-z 0-9 _ . : , / = + -` are allowed, at most 120 of them: no space and no
+`@`, so a `user:password@host` URL never prints. A value outside that shows as
+`(LOT_INFO refused)`, never as itself; an absent or empty one changes nothing.
+
 **The project's env loader must read it**, after or instead of `.env`. A loader
 that never opens `.env.lot` never sees the lot's database or ports, and the app
 silently binds its defaults — the failure `make lot` exists to prevent. A hook
@@ -353,6 +360,7 @@ create)
     printf 'DATABASE_URL=%s\n' "$url"
     printf 'PORT=%s\nWEB_PORT=%s\nAPI_PROXY_TARGET=http://localhost:%s\n' \
       "$API_PORT" "$WEB_PORT" "$API_PORT"
+    printf 'LOT_INFO=api:%s,web:%s,db:%s\n' "$API_PORT" "$WEB_PORT" "$DB"
   } >>"$LOT_DIR/.env.lot"
   # The clone carries the template's migration level, not the base's. The URL
   # is passed explicitly: this hook never relies on the env loader.
