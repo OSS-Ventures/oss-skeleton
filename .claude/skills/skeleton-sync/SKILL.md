@@ -7,7 +7,7 @@ description: Import oss-skeleton into a project, or update a project to the skel
 
 **Unattended run:** never started there; with no human to answer, stop and say it needs an attended session.
 
-From a skeleton checkout to a synced project, with the human choosing the modules. **Nothing is written inside the project or the skeleton checkout before step 9**, and step 9 is the sync itself, run only after the human said yes at step 8. Every earlier step reads, or writes to a scratch file outside both trees.
+From a skeleton checkout, or from a session in the project itself, to a synced project, with the human choosing the modules. **Nothing is written inside the project or the skeleton checkout before step 9**, and step 9 is the sync itself, run only after the human said yes at step 8. Every earlier step reads, or writes to a scratch file outside both trees. One exception, outside the project: the per-machine skeleton cache that step 1's `make skeleton-update-prepare` fills.
 
 `AGENTS.md` § Port the skeleton into a project and `docs/sync.md` own the rules of a sync (what it writes, refuses and never touches); this skill drives it and restates none of them. Where they disagree with this file, they win.
 
@@ -18,6 +18,7 @@ From a skeleton checkout to a synced project, with the human choosing the module
 - `.skeleton/features questions --project DIR --format json`
 - `.skeleton/features check --answers A`
 - every `features` call takes `--config P` (the project's `.skeleton/project.json`) and `--catalogue C` (default: beside the script, the skeleton's own)
+- `make -s --no-print-directory -C <project> skeleton-update-prepare [REF=<sha>]`, `SKELETON_UPDATE_OUT` in its environment: the project route of step 1 only
 - `.skeleton/sync --preview --features-from A [--retire module-<slug>|<group>]… [--replace-owned] <project>` — writes nothing
 - `.skeleton/sync --features-from A [--retire module-<slug>|<group>]… [--replace-owned] <project>` — the real sync
 
@@ -41,24 +42,55 @@ No other subcommand, no other flag: `--replace-owned` only on the human's explic
 ## 1. Locate `$SK` and `$P`
 
 ```bash
-SK=$(git rev-parse --show-toplevel)          # the skeleton checkout: the one holding .skeleton/features
+TOP=$(git rev-parse --show-toplevel)          # the tree this session runs in
+bash "$TOP/.github/scripts/is-skeleton" "$TOP"   # exit 0: a skeleton checkout; exit 1: a project
+```
+
+Scratch space, defined before any route's first make call: the session scratchpad directory, or `mktemp -d` when there is none. **Never a path inside `$P` or `$SK`.**
+
+```bash
+SCRATCH=<the session scratchpad directory>    # or: SCRATCH=$(mktemp -d)
+A=$SCRATCH/skeleton-sync-answers.json
+OUT=$SCRATCH/skeleton-tree
+```
+
+**Exit 0, the skeleton route.** `$SK` is `$TOP`, the checkout this session runs in, and `$P` is the argument of `/skeleton-sync`, as an absolute path. With no argument, ask for it (« Quel projet synchroniser ? »). If the checkout lacks `.skeleton/features`, ask the human where the skeleton checkout is (« Où se trouve la copie du squelette ? ») — never clone one yourself.
+
+```bash
+SK=$TOP
 P=$(cd "<project argument>" && pwd)          # the project, as an absolute path
 test -x "$SK/.skeleton/features" && test -x "$SK/.skeleton/sync"
 test "$SK" != "$P"
 git -C "$P" status --porcelain                # must print nothing
 ```
 
-- `$SK` is the checkout this session runs in when it holds `.skeleton/features`. Otherwise ask the human where the skeleton checkout is (« Où se trouve la copie du squelette ? ») — never clone one yourself.
-- `$P` is the argument of `/skeleton-sync`. With no argument, ask for it (« Quel projet synchroniser ? »).
-- **A dirty project stops here**: the sync refuses a dirty tree, and the preview would lie. Tell the human (« Le projet a des modifications non validées : validez-les ou mettez-les de côté, puis relancez. ») and stop. Never stash, commit or clean it yourself.
 - Pull the skeleton only if the human asks; say which commit `$SK` is on (`git -C "$SK" log -1 --oneline`).
 
-Scratch space: the session scratchpad directory, or `mktemp -d` when there is none. **Never a path inside `$P` or `$SK`.**
+**Exit 1, the project route.** `$P` is `$TOP`; an argument naming another tree is refused, and you say so. The skeleton comes from the per-machine cache, never from a clone of yours. First call with no REF: it refuses, and its `skeleton-update:` line names the commit the remote's default branch is on.
 
 ```bash
-SCRATCH=<the session scratchpad directory>    # or: SCRATCH=$(mktemp -d)
-A=$SCRATCH/skeleton-sync-answers.json
+P=$TOP
+git -C "$P" status --porcelain                # must print nothing
+SKELETON_UPDATE_OUT="$OUT" make -s --no-print-directory -C "$P" skeleton-update-prepare
 ```
+
+Show that `skeleton-update:` line and ask « Synchroniser depuis ce commit du squelette ? », options « Oui » / « Un autre commit »; the latter asks for the 40-character SHA. Then, with `REF` set to the chosen SHA:
+
+```bash
+SKELETON_UPDATE_OUT="$OUT" make -s --no-print-directory -C "$P" skeleton-update-prepare REF="$REF"
+```
+
+Once that exits 0, read the tree path from the file, never from make's output:
+
+```bash
+SK=$(head -n 1 "$OUT")
+```
+
+- **Any refusal is shown as is and stops the run.**
+- When make has no such target ("No rule to make target"), fall back to the skeleton route's « Où se trouve la copie du squelette ? ».
+- This skill never clones, never names the script behind the target, and never runs `make skeleton-update`, which writes in `$P`.
+
+**A dirty project stops here**: the sync refuses a dirty tree, and the preview would lie. Tell the human (« Le projet a des modifications non validées : validez-les ou mettez-les de côté, puis relancez. ») and stop. Never stash, commit or clean it yourself.
 
 ## 2. Read the questions
 
@@ -129,7 +161,7 @@ Shortened here: the real file holds one key per catalogue slug, a boolean each, 
 
 ## 7. Preview — nothing written
 
-Run it with the Bash tool's `timeout: 600000` and tell the human the preview takes about two minutes: the default 2-minute timeout cuts a mature project's run short.
+Run it with the Bash tool's `timeout: 600000` and tell the human the preview takes well under a minute on a fresh copy and can take longer on a mature project: the default 2-minute timeout cuts a longer run short.
 
 ```bash
 "$SK/.skeleton/sync" --preview --features-from "$A" "$P"
@@ -158,7 +190,7 @@ Then anything the preview refused or warned about, verbatim.
 
 - the preview says `the skeleton checkout is shallow`: clone the skeleton fully;
 - `git -C <skeleton> ls-remote <its upstream remote> <its upstream branch>` names a commit that `git -C <skeleton> merge-base --is-ancestor <that commit> HEAD` does not confirm (absent locally, or not an ancestor): pull it — never read `git status`, whose remote ref is only as fresh as the last fetch;
-- the checkout has no upstream, its HEAD is detached, or `ls-remote` fails: freshness cannot be checked, so ask the human to confirm the checkout is current before going on.
+- the checkout has no upstream, its HEAD is detached, or `ls-remote` fails: freshness cannot be checked, so ask the human to confirm the checkout is current before going on. **On the project route a detached HEAD is by design, not that case**: if `git -C "$SK" ls-remote origin HEAD` names a commit that `git -C "$SK" merge-base --is-ancestor <that commit> HEAD` does not confirm, stop before any per-path question: the tree is older than the remote's default branch. Restart step 1 with that commit if the human wants it.
 
 Otherwise show every such path to the human, then ask, one question per path (at most 4 per call): « <path> est un fichier propre au projet, à un emplacement que le squelette possède. Que faire ? », options « Le mettre de côté » / « Remplacer le fichier ».
 

@@ -21,12 +21,14 @@ has() { grep -qF -- "$1" "$SKILL"; }
 FEATURES_SUBCOMMANDS="selected check pending questions apply describe withheld suites rules-off"
 FEATURES_FLAGS="--answers --project --format --config --catalogue"
 SYNC_FLAGS="--features-from --preview --retire --replace-owned"
+MAKE_TARGETS="skeleton-update-prepare"
 
 # scan <mode>: one python pass over SKILL.md (or over stdin when SKILL_STDIN=1), printing offenders.
 # read -d '': bash 3.2 misparses a heredoc inside $(…).
 IFS= read -r -d '' SCAN_PY <<'PY'
 import os, re, sys
-mode, path, subs, fflags, sflags = sys.argv[1:6]
+mode, path, subs, fflags, sflags, mtargets = sys.argv[1:7]
+mtargets = set(mtargets.split())
 subs, fflags, sflags = set(subs.split()), set(fflags.split()), set(sflags.split())
 text = sys.stdin.read() if os.environ.get("SKILL_STDIN") == "1" else open(path, encoding="utf-8").read()
 lines = text.splitlines()
@@ -47,7 +49,8 @@ TREE = re.compile(r'\$\{?(P|SK)\b')
 WRITE = re.compile(
     r'(^|[^0-9&<])>>?(?!&)\s*[^ ]|\btee\b|\b(cp|mv|rm|rmdir|mkdir|touch|ln|install|chmod|truncate|dd)\s'
     r'|\bsed\s+-i|\bperl\s+-[a-z]*i|\bgit\b.*\b(add|commit|checkout|switch|stash|reset|clean|branch|push|pull|merge|rebase|restore|rm|mv|tag|init|config)\b'
-    r'|features"?\s+apply\b')
+    r'|features"?\s+apply\b'
+    r'|\bmake\b.*\bskeleton-update(?![\w-])')
 SYNC = re.compile(r'\.skeleton/sync"?\s+--')  # an invocation, not a mention
 
 if mode == "subcommands":
@@ -87,10 +90,18 @@ elif mode == "previewsync":
     print("\n".join(s for s, l in code_lines() if SYNC.search(l) and "--preview" in l))
 elif mode == "nofrom":
     print("\n".join(l for _s, l in code_lines() if SYNC.search(l) and "--features-from" not in l))
+elif mode == "maketargets":
+    # Every target a bash fence passes to make: a bare word after `make`, flags and VAR=value skipped.
+    named = set()
+    for _s, l in code_lines():
+        m = re.search(r'\bmake\b(.*)', l)
+        if m:
+            named |= {w for w in m.group(1).split() if re.fullmatch(r'[a-z][a-z0-9-]*', w)}
+    print(" ".join(sorted(named - mtargets)))
 elif mode == "steps":
     print(" ".join(m.group(1) for l in lines for m in [re.match(r'^## (\d+)\. ', l)] if m))
 PY
-scan() { python3 -I -c "$SCAN_PY" "$1" "$SKILL" "$FEATURES_SUBCOMMANDS" "$FEATURES_FLAGS" "$SYNC_FLAGS"; }
+scan() { python3 -I -c "$SCAN_PY" "$1" "$SKILL" "$FEATURES_SUBCOMMANDS" "$FEATURES_FLAGS" "$SYNC_FLAGS" "$MAKE_TARGETS"; }
 
 echo "skeleton-sync: frontmatter"
 check "the name is skeleton-sync" grep -qx 'name: skeleton-sync' "$SKILL"
@@ -104,7 +115,14 @@ for sub in questions check; do
 done
 check "the skill never runs features apply in a command" none "$(grep -nE 'features"? +apply' "$SKILL")"
 check "every features and sync flag named is in the seams (extra: $(scan flags))" none "$(scan flags)"
+check "every make target a bash fence names is in the seams (extra: $(scan maketargets))" none "$(scan maketargets)"
 check "--retire is only ever passed module-<slug> or <group>" none "$(scan retire)"
+for s in 'is-skeleton' 'skeleton-update-prepare' 'SKELETON_UPDATE_OUT' '« Synchroniser depuis ce commit du squelette ? »' \
+         '« Où se trouve la copie du squelette ? »'; do
+    check "step 1 names $s" has "$s"
+done
+check "no bash line reads the tree path off make's stdout" none "$(grep -n 'SK=\$(make' "$SKILL")"
+check "the skill never names .skeleton/update" none "$(grep -n '\.skeleton/update' "$SKILL")"
 check "a ledger group is asked about, from the sync's own refusal" has 'each group needs your say'
 check "…with the French question and both answers" has '« Retirer ces fichiers que le squelette ne livre plus ? »'
 check "…and keeping a group means the sync cannot proceed" has 'Garder pour l'"'"'instant'
@@ -121,6 +139,8 @@ check "skeleton freshness is read off the remote, never off a cached ref" has 'm
 check "…and git status is named only as what not to trust" has 'never read `git status`'
 check "a shallow preview stops before any per-path question" has 'the preview says `the skeleton checkout is shallow`'
 check "unknowable freshness asks the human to confirm" has 'freshness cannot be checked'
+check "a cache tree's detached HEAD is by design, and its freshness is read with ls-remote origin HEAD" \
+    has 'git -C "$SK" ls-remote origin HEAD'
 check "questions are read as json" has '--format json'
 check "the check reads the answers file" has 'check --answers "$A"'
 
@@ -142,6 +162,10 @@ check "the write detector flags a commit in \$P" \
     test -n "$(printf '```bash\ngit -C "$P" commit -m x\n```\n' | SKILL_STDIN=1 scan writes)"
 check "the write detector lets a read of \$P through" \
     none "$(printf '```bash\ngit -C "$P" status --porcelain 2>/dev/null >&2\n```\n' | SKILL_STDIN=1 scan writes)"
+check "the write detector flags make skeleton-update, which writes in \$P" \
+    test -n "$(printf '```bash\nmake -C "$P" skeleton-update REF="$REF"\n```\n' | SKILL_STDIN=1 scan writes)"
+check "the write detector lets the prepare target through (must remain allowed)" \
+    none "$(printf '```bash\nSKELETON_UPDATE_OUT="$OUT" make -s --no-print-directory -C "$P" skeleton-update-prepare REF="$REF"\n```\n' | SKILL_STDIN=1 scan writes)"
 check "the scratch check flags an answers file inside \$P" \
     test -n "$(printf '```bash\nSCRATCH=/x\nA=$P/answers.json\n```\n' | SKILL_STDIN=1 scan scratch)"
 
@@ -162,7 +186,7 @@ done
 check "at most 4 questions per AskUserQuestion call" has 'at most 4 questions per call'
 
 echo "skeleton-sync: a long run is not cut by the Bash tool's default timeout"
-check "the preview runs with timeout: 600000" has 'with the Bash tool'"'"'s `timeout: 600000` and tell the human the preview takes about two minutes'
+check "the preview runs with timeout: 600000" has 'with the Bash tool'"'"'s `timeout: 600000` and tell the human the preview takes well under a minute on a fresh copy and can take longer on a mature project'
 check "the real sync runs with timeout: 600000" has 'with the Bash tool'"'"'s `timeout: 600000` and tell the human the sync takes about two minutes'
 
 echo "skeleton-sync: hygiene"

@@ -85,11 +85,12 @@ goes through `AGENTS.md` § Port the skeleton into a project instead.
    `gh repo create <org>/<name> --template OSS-Ventures/oss-skeleton --private --clone`
 2. `cd <name> && git config core.hooksPath .githooks` — the protected-branch
    guard is inert until this runs.
-3. The first sync, before anything is filled in or rendered: clone this
-   skeleton in full beside the copy, open a Claude Code session in that clone
-   and run `/skeleton-sync ../<name>`. Review `git diff`, then open a pull
-   request and merge it: the protected-branch guard is on since step 2.
-   Without Claude Code, `../oss-skeleton/.skeleton/sync .` refuses and prints
+3. The first sync, before anything is filled in or rendered: open a Claude Code
+   session in the copy and run `/skeleton-sync`; it fetches the skeleton itself.
+   Review `git diff`, then open a pull request and merge it: the
+   protected-branch guard is on since step 2.
+   Without Claude Code, clone this skeleton in full beside the copy, then
+   `../oss-skeleton/.skeleton/sync .` refuses and prints
    every question and the answers file's shape; write that file outside both
    trees and pass `--features-from <file>`. A template copy holds every
    module's files, so that run refuses again and names the
@@ -127,7 +128,10 @@ From a checkout of this skeleton beside the project, on a clean tree:
 5. `git config core.hooksPath .githooks`.
 6. `make doctor`, until it prints no `✗` line.
 
-The same sync updates a project later. Read what it prints as well as the
+Later updates need no checkout: `make skeleton-update REF=<sha>` updates the
+project from that full skeleton commit (`docs/sync.md` § Updating from a pinned
+skeleton commit), and `/skeleton-sync` from a session in the project does the
+same with its questions and preview. Read what a sync prints as well as the
 diff: an edit of yours to a skeleton-owned file that it put back, and any field
 the skeleton's § Project gained that yours lacks, to add by hand. `AGENTS.md`
 § Port the skeleton into a project is the rule, and `docs/sync.md` the detail.
@@ -160,7 +164,7 @@ agents [agents.md](https://agents.md) lists. The guards are not portable:
 | `AGENTS.md` | The rules — single source of truth. `CLAUDE.md` imports it |
 | `docs/` | Reference behind the rules — `AGENTS.md` § Docs map lists each doc |
 | `Makefile` | The project's gate commands; it includes `skeleton.mk` |
-| `skeleton.mk` | The gate machinery: `make all`, `make harness`, `make harness-linux`, `make doctor`, `make skeleton-render`, the `lot` targets and the repository checks |
+| `skeleton.mk` | The gate machinery: `make all`, `make harness`, `make harness-linux`, `make doctor`, `make skeleton-render`, `make skeleton-update`, the `lot` targets and the repository checks |
 | `.skeleton/` | The sync, its manifest of who owns each file, and the renderer and template that generate `gate.yml` from `project.json` |
 | `.github/workflows/gate.yml` | CI — `make harness`, `make all` and the action-pin check; rendered |
 | `.github/workflows/close-done-issues.yml` | The closer that runs after any merge |
