@@ -232,7 +232,7 @@ def candidate_problems(jid, job):
     if jid == "harness":
         at = 1
     else:
-        runs = [i for i, s in enumerate(st) if s.get("run") in ("make all", "make gate-shard") or str(s.get("name", "")).startswith("Do the default branch's shards cover")]
+        runs = [i for i, s in enumerate(st) if s.get("run") in ("make all", "make gate-shard") or COVER_ENV in (s.get("env") or {})]
         at = runs[0] - 1 if runs else 1
     verify = st[at] if 0 <= at < len(st) else {}
     if '"$(git rev-parse HEAD)" != "$TESTED_SHA"' not in verify.get("run", "") or (verify.get("env") or {}) != {"TESTED_SHA": "${{ needs.resolve.outputs.sha }}"}:
@@ -391,7 +391,7 @@ for shape_name, shape_path in (("unsharded", BASE_PATH), ("sharded", SHARDED_PAT
 
 REFLESS = {"version": 3, "toolchain": {"profiles": {"base": [{"name": "Full history", "uses": "actions/checkout", "sha": "3d3c42e5aac5ba805825da76410c181273ba90b1", "tag": "v7.0.1", "with": {"fetch-depth": "0"}}]}}}
 with tempfile.TemporaryDirectory() as tmp:
-    for shape_name, shards in (("unsharded", None), ("sharded", json.loads((SHARDED_PATH).read_text()).get("gate", {}).get("shards"))):
+    for shape_name, shards in (("unsharded", None), ("sharded", json.loads((SHARDED_PATH).read_text())["shards"])):
         cfg = json.loads(json.dumps(REFLESS))
         if shards:
             cfg = json.loads(SHARDED_PATH.read_text())
@@ -399,7 +399,9 @@ with tempfile.TemporaryDirectory() as tmp:
         cfg_path = Path(tmp) / (shape_name + ".json")
         cfg_path.write_text(json.dumps(cfg))
         text = render_with(cfg_path)
-        gate_steps = steps(yaml.safe_load(text)["jobs"]["gate-shard" if shards else "gate"])
+        jobs = yaml.safe_load(text)["jobs"]
+        check(("gate-shard" in jobs) == bool(shards), "the ref-less profile fixture renders the %s shape" % shape_name)
+        gate_steps = steps(jobs["gate-shard" if shards else "gate"])
         names = [s.get("name") for s in gate_steps]
         slot = names.index("Full history")
         verify = names.index("Check out exactly the tested commit")

@@ -82,7 +82,7 @@ described in its own rows below the profiles.
 | `gate.harness_inputs` | list of globs | no, default `[]` | the verdict's `VERDICT_EXTRA_INPUTS`, and the classifier's reading of `project.json` | paths that count as harness inputs besides the defaults; at most `MAX_HARNESS_INPUTS` (32), the `skip_paths` grammar with protected roots accepted, no repeats; refused when none of `route_harness`, `skip_when_checked_by` and `skip_when_attested` is set: § Routing the harness |
 | `toolchain` | object | yes | — | holds `profiles` and nothing else |
 | `toolchain.profiles` | object | yes | — | steps per profile; the keys are `PROFILES` and the profiles shards name, and `final`, `fallback`, `implementer`, `opencode` or `referee` is refused by name (`RETIRED_PROFILES`) |
-| `toolchain.profiles.base` | list of steps | yes (may be `[]`) | `gate.yml`'s `gate` job | installs what the gate needs, ahead of `gate`'s own steps. Its steps, like `gate`'s, are skipped until the gate is filled (`ROLE_IF`, keyed by role) |
+| `toolchain.profiles.base` | list of steps | yes (may be `[]`) | `gate.yml`'s `gate` job | installs what the gate needs, ahead of `gate`'s own steps. Its steps, like `gate`'s, are skipped until the gate is filled (`ROLE_IF`, keyed by role). A step that moves the workspace's own checkout fails the on-demand run (§ What `make skeleton-render` writes). |
 | `toolchain.profiles.gate` | list of steps | no | `gate.yml`'s `gate` job | what `make all` needs beyond `base`; its steps are skipped until the gate is filled (`ROLE_IF`). `base` and `gate` may cache nothing (`NO_CACHE_PROFILES`). A database for the tests goes here: § A database for the gate |
 | `toolchain.profiles.<profile>` | list of steps | only when a shard names it | the `gate-shard` legs of the shards naming it | a shard's own toolchain, named like a shard (`SHARD_NAME_RE`); the same step rules as `gate`, no cache either. One no shard names would render nowhere, so it is refused as an unknown key. § A toolchain per shard |
 | a run step: `run` | list of strings | yes | a `run: \|` block scalar | the shell lines, one per element; the first is non-empty and does not start with a space |
@@ -1277,7 +1277,7 @@ followed by `make skeleton-render`, and `project.json` and the rendered workflow
 A project whose `Makefile` does not include `skeleton.mk` has no
 `skeleton-render` target of its own: run `make -f skeleton.mk skeleton-render`.
 
-A profile step that checks out into the workspace (an `actions/checkout` with no `ref`) fails the on-demand run: the tested-commit check runs right after the toolchain steps and finds the default branch's commit, not the pull request's.
+A profile step that leaves the workspace root on another commit than the pull request's head fails the on-demand run: the tested-commit check runs after the toolchain steps. That is an `actions/checkout` with no `path` (with no `ref` it takes the default branch's commit on a dispatch), or a `run` step that checks out another commit. A checkout of another repository under its own `path` leaves the workspace root alone and passes.
 
 ## A database for the gate
 
