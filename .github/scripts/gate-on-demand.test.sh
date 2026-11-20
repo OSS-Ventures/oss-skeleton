@@ -181,6 +181,34 @@ reset; pr_fx 7 open "$REPO" main "${SHA:0:7}"; same_blobs
 expect "resolve, short head sha, no contents read" 1 rv
 [[ $(grep -c . "$GHLOG") -eq 1 ]] || fail "resolve, short head sha: a contents call followed a refused head"
 
+# ---- resolve: a fork's head, when the project accepted the packages token ----
+# head_fx <number> <head repository: owner/name, or null> <sha>: a pull request answer with its head repository.
+head_fx() {
+  local repo=null
+  [[ $2 == null ]] || repo="{\"full_name\": \"$2\"}"
+  printf '{"state": "open", "base": {"ref": "main", "repo": {"full_name": "%s"}}, "head": {"sha": "%s", "repo": %s}}\n' "$REPO" "$3" "$repo" \
+    > "$FX/$(printf %s "repos/$REPO/pulls/$1" | tr -c A-Za-z0-9 _)"
+}
+TOKEN_DECL='{"version": 3, "toolchain": {"profiles": {"base": [{"run": ["npm ci"], "packages_token": true}]}}, "release_tags": {"workflow": ".github/workflows/gate.yml", "kinds": ["production"], "required_jobs": ["tag verdict"], "skip_default_branch_push": true, "skip_pull_requests": true, "on_demand_packages_token": true}}'
+reset; decl "$TOKEN_DECL"; head_fx 7 other/app "$SHA"; same_blobs; : > "$GHLOG"
+expect "resolve, token accepted, a fork's head" 1 rv
+grep -q 'local gate' "$tmp/err" && grep -q 'fork' "$tmp/err" || fail "resolve, a fork's head: the line does not name the fork and the local gate"
+[[ $(grep -c . "$GHLOG") -eq 1 ]] || fail "resolve, a fork's head: a contents call followed the pull request read"
+[[ ! -s $OUTF ]] || fail "resolve, a fork's head: wrote GITHUB_OUTPUT"
+reset; decl "$TOKEN_DECL"; head_fx 7 null "$SHA"; same_blobs; : > "$GHLOG"
+expect "resolve, token accepted, a null head repository" 1 rv
+[[ $(grep -c . "$GHLOG") -eq 1 && ! -s $OUTF ]] || fail "resolve, a null head repository: a contents call or an output followed"
+reset; decl "$TOKEN_DECL"; pr_fx 7 open "$REPO" main "$SHA"; same_blobs
+expect "resolve, token accepted, a head with no repository field" 1 rv
+reset; decl "$TOKEN_DECL"; head_fx 7 "$REPO" "$SHA"; same_blobs
+expect "resolve, token accepted, a same-repository head (must remain allowed)" 0 rv
+[[ $(grep -c '^number=7$' "$OUTF") -eq 1 && $(grep -c "^sha=$SHA\$" "$OUTF") -eq 1 ]] || fail "resolve, same-repository head: no number= and sha="
+reset; head_fx 7 other/app "$SHA"; same_blobs
+expect "resolve, no token key, a fork's head resolves as today (must remain allowed)" 0 rv
+[[ $(grep -c "^sha=$SHA\$" "$OUTF") -eq 1 ]] || fail "resolve, no token key, a fork's head: no sha="
+reset; head_fx 7 null "$SHA"; same_blobs
+expect "resolve, no token key, a null head repository resolves as today (must remain allowed)" 0 rv
+
 # ---- post: withheld on any result but success ----
 reset
 for v in RESOLVE_RESULT HARNESS_RESULT MAKE_ALL_RESULT; do

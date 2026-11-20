@@ -41,6 +41,10 @@ POST_ENV = {"RESOLVE_RESULT": "${{ needs.resolve.result }}", "HARNESS_RESULT": "
 AGGREGATOR_STEP = {"name": "Every shard passed", "env": {"SHARDS_RESULT": "${{ needs.gate-shard.result }}"},
                    "run": 'if [ "$SHARDS_RESULT" != success ]; then\n  echo "gate-shard finished as $SHARDS_RESULT" >&2\n  exit 1\nfi\n'}
 COVER_ENV = "SHARD_TARGETS"
+# The one widening a project may accept in writing (release_tags.on_demand_packages_token): the run's own token on
+# the one packages_token step of the gate job (or of each leg), and `packages: read` on that job.
+TOKEN_ENV = {"GITHUB_PACKAGES_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+GRANTED_PERMS = {"contents": "read", "packages": "read"}
 SHA_USE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}")
 passed = failed = 0
 
@@ -90,6 +94,32 @@ def guarded(doc, jid):
     return bool(needs) and all(guarded(doc, n) for n in needs)
 
 
+def granted_of(config):
+    block = config["release_tags"]
+    return bool(block and block["on_demand_packages_token"])
+
+
+def strip_token(doc, config, sharded):
+    """The doc with the one pinned env removed from the configured step of the gate job, and what is wrong with
+    that env. The substring scans then run on the copy, so every other secret or token is still refused."""
+    if not granted_of(config):
+        return doc, []
+    doc = json.loads(json.dumps(doc))
+    configured = [s for p in config["profiles"].values() for s in p if s.get("packages_token")]
+    want_run = "\n".join(configured[0]["run"]) + "\n" if configured else None
+    jid = "gate-shard" if sharded else "gate"
+    holders = [s for j in jobs_of(doc).values() for s in steps(j) if "GITHUB_PACKAGES_TOKEN" in json.dumps(s.get("env", {}))]
+    own = [s for s in steps(jobs_of(doc)[jid]) if s.get("env") == TOKEN_ENV]
+    out = []
+    if len(holders) != 1 or len(own) != 1 or own[0] != holders[0]:
+        out.append("the packages token env is not on exactly one step of the %s job" % jid)
+    elif own[0].get("run") != want_run:
+        out.append("the packages token env is not on the configured packages_token step")
+    for step in own[:1]:
+        del step["env"]
+    return doc, out
+
+
 def problems(text, config):
     """Every rule of this suite that the rendered `text` breaks, each as one short sentence."""
     out = []
@@ -118,6 +148,10 @@ def problems(text, config):
     if set(jobs) != expected:
         out.append("job ids are %s, not %s" % (sorted(jobs), sorted(expected)))
         return out
+    granted = granted_of(config)
+    doc, token_out = strip_token(doc, config, sharded)
+    jobs = jobs_of(doc)
+    out.extend(token_out)
     names = {"resolve": "gate on demand: resolve", "harness": "gate on demand: make harness",
              "gate": "gate on demand: make all", "post": "gate on demand: post"}
     if sharded:
@@ -141,7 +175,7 @@ def problems(text, config):
             out.append("job %s has no 10-minute timeout" % jid)
     wanted = {"resolve": {"contents": "read", "pull-requests": "read"}, "harness": {"contents": "read"},
               "post": {"contents": "read", "pull-requests": "read", "statuses": "write"}}
-    wanted["gate-shard" if sharded else "gate"] = {"contents": "read"}
+    wanted["gate-shard" if sharded else "gate"] = dict(GRANTED_PERMS if granted else {"contents": "read"})
     for jid, perms in wanted.items():
         if jobs[jid].get("permissions") != perms:
             out.append("job %s permissions are %s, not %s" % (jid, jobs[jid].get("permissions"), perms))
@@ -150,9 +184,12 @@ def problems(text, config):
     if jobs["post"].get("needs") != ["resolve", "harness", "gate"]:
         out.append("post does not need resolve, harness and gate")
     for jid in ("harness", "gate-shard" if sharded else "gate"):
-        out.extend(candidate_problems(jid, jobs[jid]))
+        out.extend(candidate_problems(jid, jobs[jid], granted and jid != "harness"))
     for jid in ("harness", "gate") + (("gate-shard",) if sharded else ()):
         out.extend(candidate_shape_problems(jid, jobs[jid]))
+    for jid in ("harness", "gate-shard" if sharded else "gate"):
+        if STATUS_FN.search(str(jobs[jid].get("if", ""))):
+            out.append("candidate job %s holds a status function, so it could run when resolve failed" % jid)
     out.extend(coverage_problems(jobs, config))
     if sharded:
         if jobs["gate"].get("needs") != "gate-shard" or steps(jobs["gate"]) != [AGGREGATOR_STEP]:
@@ -216,13 +253,13 @@ def coverage_problems(jobs, config):
     return out
 
 
-def candidate_problems(jid, job):
+def candidate_problems(jid, job, packages_granted=False):
     out = []
     text = json.dumps(job)
     for bad in ("secrets", "github.token", "GITHUB_TOKEN", "GH_TOKEN", "id-token", "write"):
         if bad in text:
             out.append("candidate job %s holds %s" % (jid, bad))
-    if "packages" in (job.get("permissions") or {}):
+    if "packages" in (job.get("permissions") or {}) and not packages_granted:
         out.append("candidate job %s holds packages permission" % jid)
     st = steps(job)
     if st[0].get("uses") != PINNED_CHECKOUT or (st[0].get("with") or {}).get("ref") != "${{ needs.resolve.outputs.sha }}":
@@ -436,6 +473,82 @@ both("e: a third-party artifact action", HARNESS_RUN, "      - uses: acme/share-
 both("f: always() on a candidate job", HARNESS_NEEDS, HARNESS_NEEDS + "    if: ${{ always() }}\n", "holds no guard")
 both("f: failure() on a candidate job", HARNESS_NEEDS, HARNESS_NEEDS + "    if: ${{ failure() || cancelled() }}\n", "holds no guard")
 mutant("f: always() on a gate-shard leg (sharded)", LEG_NEEDS, LEG_NEEDS + "    if: always()\n", "holds no guard", SHARDED, SHARDED_CONFIG)
+
+print("the accepted packages token (release_tags.on_demand_packages_token), on the granted renders")
+GRANTED = (("unsharded", "on-demand-token"), ("sharded, shared gate profile", "on-demand-token-shards"),
+           ("sharded, named profile", "on-demand-token-shards-profile"))
+GRANT_TEXT = {}
+for label, name in GRANTED:
+    path = FX / "configs" / (name + ".json")
+    config, text = render.load_config(str(path)), render_with(path)
+    GRANT_TEXT[name] = (text, config)
+    gjobs = yaml.safe_load(text)["jobs"]
+    gate_id = "gate-shard" if config["shards"] else "gate"
+    check(granted_of(config) and not problems(text, config), "%s: the granted render holds every rule (must remain allowed): %s" % (label, "; ".join(problems(text, config))))
+    check(gjobs[gate_id]["permissions"] == GRANTED_PERMS and [j for j, v in gjobs.items() if "packages" in (v.get("permissions") or {})] == [gate_id],
+          "%s: only %s holds packages: read" % (label, gate_id))
+    holders = [st for j in gjobs.values() for st in j.get("steps", []) if "env" in st and "GITHUB_PACKAGES_TOKEN" in st["env"]]
+    check(len(holders) == 1 and holders[0]["env"] == TOKEN_ENV, "%s: one step holds the env, GITHUB_PACKAGES_TOKEN: secrets.GITHUB_TOKEN" % label)
+    check("not_ready=\"" not in text and "not_ready=\n" in text and "make -s gate-ready" in text,
+          "%s: the readiness step keeps its not_ready initialisation and its gate-ready capture, and has no packages refusal line" % label)
+    check(text.count("secrets.") == 1 and "github.token" not in "".join(json.dumps(j) for k, j in gjobs.items() if k not in ("resolve", "post")),
+          "%s: exactly one secrets reference, no github.token on a candidate job" % label)
+leg_text, leg_config = GRANT_TEXT["on-demand-token-shards-profile"]
+check(len(leg_config["shard_profiles"]) > 0 and not any(st.get("packages_token") for st in leg_config["profiles"]["gate"]) and any(st.get("packages_token") for st in leg_config["profiles"]["node"]),
+      "the named-profile fixture holds the packages_token step in a named profile, not in gate")
+check(yaml.safe_load(leg_text)["jobs"]["gate-shard"]["permissions"] == GRANTED_PERMS,
+      "every leg holds packages: read, a leg whose profile holds no packages_token step included")
+for name in ("packages", "packages-shards"):
+    text = render_with(FX / "configs" / (name + ".json"))
+    check(PACKAGES_LINE in text and "packages:" not in text and "secrets." not in text,
+          "%s: no key: the not_ready= packages line stays, no permission, no env (must remain refused at run time)" % name)
+
+print("the granted render, one refused mutant each, on the unsharded render and on a sharded one")
+G_BASE, G_BASE_CONFIG = GRANT_TEXT["on-demand-token"]
+G_SHARD, G_SHARD_CONFIG = GRANT_TEXT["on-demand-token-shards"]
+G_SHAPES = (("unsharded", G_BASE, G_BASE_CONFIG), ("sharded", G_SHARD, G_SHARD_CONFIG))
+
+
+def granted_both(label, old, new, expect, only=None):
+    for shape, text, config in G_SHAPES:
+        if only in (None, shape):
+            mutant("%s (%s)" % (label, shape), old, new, expect, text, config)
+
+
+PERM_GRANT = "      contents: read\n      packages: read\n"
+ENV_BLOCK = "        env:\n          GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
+granted_both("packages: write", "      packages: read\n", "      packages: write\n", "permissions")
+granted_both("the grant without the step", ENV_BLOCK, "", "exactly one step")
+granted_both("the step without the grant", PERM_GRANT, "      contents: read\n", "permissions")
+granted_both("a second step holding the env", HARNESS_RUN, HARNESS_RUN + ENV_BLOCK, "exactly one step")
+granted_both("another env key beside it", ENV_BLOCK, ENV_BLOCK + "          OTHER: value\n", "exactly one step")
+granted_both("another secret", ENV_BLOCK, ENV_BLOCK + "          OTHER: ${{ secrets.OTHER }}\n", "secrets")
+granted_both("github.token on a candidate step", HARNESS_RUN, HARNESS_RUN + "        env:\n          X: ${{ github.token }}\n", "github.token")
+granted_both("id-token on the gate job", PERM_GRANT, PERM_GRANT + "      id-token: write\n", "id-token")
+granted_both("packages: read on harness", 'make harness"\n    needs: resolve\n    permissions:\n      contents: read\n',
+             'make harness"\n    needs: resolve\n    permissions:\n      contents: read\n      packages: read\n', "holds packages permission")
+granted_both("packages: read on resolve", "      pull-requests: read\n    runs-on", "      pull-requests: read\n      packages: read\n    runs-on", "permissions")
+granted_both("packages: read on post", "      statuses: write\n", "      statuses: write\n      packages: read\n", "permissions")
+granted_both("the env on a harness step", HARNESS_RUN, HARNESS_RUN + ENV_BLOCK, "secrets")
+MOVE_AT = '        run: echo "SKELETON_HARNESS_JOB=1" >> "$GITHUB_ENV"\n'
+for shape, text, config in G_SHAPES:
+    moved = text.replace(ENV_BLOCK, "", 1).replace(MOVE_AT, MOVE_AT + ENV_BLOCK, 1)
+    found = problems(moved, config)
+    check(moved != text and any("configured packages_token step" in f for f in found),
+          "the env moved to another step of the gate job is refused (%s): %s" % (shape, "; ".join(found) or "passed"))
+mutant("packages: read on the aggregator (sharded)", "    needs: gate-shard\n", "    needs: gate-shard\n    permissions:\n      packages: read\n",
+       "aggregator holds a permission", G_SHARD, G_SHARD_CONFIG)
+granted_both("a status function beside the guard on harness", HARNESS_NEEDS,
+             HARNESS_NEEDS + "    if: ${{ always() && " + GUARD + " }}\n", "status function")
+mutant("a status function beside the guard on a gate-shard leg (sharded)", LEG_NEEDS,
+       LEG_NEEDS + "    if: ${{ always() && " + GUARD + " }}\n", "status function", G_SHARD, G_SHARD_CONFIG)
+GATE_NEEDS = 'gate on demand: make all"\n    needs: resolve\n'
+mutant("a status function beside the guard on the unsharded gate job", GATE_NEEDS, GATE_NEEDS + "    if: ${{ always() && " + GUARD + " }}\n",
+       "status function", G_BASE, G_BASE_CONFIG)
+ungranted_gate = BASE.replace('gate on demand: make all"\n    needs: resolve\n    permissions:\n      contents: read\n',
+                              'gate on demand: make all"\n    needs: resolve\n    permissions:\n      contents: read\n      packages: read\n', 1)
+check(ungranted_gate != BASE and any("packages permission" in f for f in problems(ungranted_gate, BASE_CONFIG)),
+      "on the ungranted render, packages: read on the gate job is still refused")
 
 print("the sharded legs check the candidate's targets against the default branch's shards")
 COVER_UNION_LINE = re.search(r"SHARD_TARGETS: .*", SHARDED).group(0)

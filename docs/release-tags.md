@@ -27,7 +27,7 @@ The opt-in module `release-tags`, rev 1, off by default. The rules live in `.ske
 
 ## The `release_tags` block
 
-The block is declared in `.skeleton/project.json`, with five keys and their bounds as in the `docs/project-json.md` § `project.json`, field by field rows: `workflow`, `kinds`, `required_jobs`, `skip_default_branch_push` and `skip_pull_requests`. `skip_pull_requests` needs `skip_default_branch_push: true` and is refused beside the gate keys listed in the `release_tags.skip_pull_requests` row of `docs/project-json.md` (`TAGS_ONLY_REFUSED` in `.skeleton/render_tags.py` is the one list), each named with its reason; with `true`, `gate.yml` runs on a release tag alone and renders no flake check (§ Tags only, with a merge lock). **Set it only by the steps of that section**: set earlier, the sync that brings the mode drops the pull request runs while the repository still requires `make all`, `make harness` and `action pins`, and every pull request stays pending. The block is refused beside `gate.skip_make_all_job` and beside `gate.skip_tested_tree`, because the module has no nightly run. It is validated whatever the module's answer.
+The block is declared in `.skeleton/project.json`, with six keys and their bounds as in the `docs/project-json.md` § `project.json`, field by field rows: `workflow`, `kinds`, `required_jobs`, `skip_default_branch_push`, `skip_pull_requests` and `on_demand_packages_token` (§ Private packages in the on-demand run). `skip_pull_requests` needs `skip_default_branch_push: true` and is refused beside the gate keys listed in the `release_tags.skip_pull_requests` row of `docs/project-json.md` (`TAGS_ONLY_REFUSED` in `.skeleton/render_tags.py` is the one list), each named with its reason; with `true`, `gate.yml` runs on a release tag alone and renders no flake check (§ Tags only, with a merge lock). **Set it only by the steps of that section**: set earlier, the sync that brings the mode drops the pull request runs while the repository still requires `make all`, `make harness` and `action pins`, and every pull request stays pending. The block is refused beside `gate.skip_make_all_job` and beside `gate.skip_tested_tree`, because the module has no nightly run. It is validated whatever the module's answer.
 
 `python3 -I .skeleton/render_tags.py --declaration .skeleton/project.json` prints the declaration as one JSON line. It exits 0 for a valid block, 1 when the block is absent and 2 when it is invalid or unreadable.
 
@@ -296,7 +296,7 @@ An option of this module: `"skip_pull_requests": true` in the `release_tags` blo
 1. The module is on, the block declares `skip_default_branch_push: true`, both tag rulesets exist (§ The tag rulesets, before any deploy), and a tag of each declared kind passed `ci-tag green`.
 2. Every `required_jobs` entry reports on a tag, read off the last tag's run (§ Job names in `required_jobs`). Check again after install step 2.
 3. `make gate-ready` passes, and `PARALLEL` names `harness-linux` (`harness` counts on a Linux machine only).
-4. No step sets `packages_token`, and the gate needs no secret; otherwise the team accepts that the on-demand run refuses (§ Known limits below).
+4. No step sets `packages_token`, and the gate needs no secret; otherwise either the team accepts that the on-demand run refuses (§ Known limits below), or the project accepts the packages token in writing (`on_demand_packages_token`, § Private packages in the on-demand run). A gate that needs any other secret still refuses.
 5. No merge queue: GitHub's is off on the default branch, and `.maestro.yml` `merge.mode` is not `queue` (`maestro-config-check` refuses it). The tag's full run is what tests the merged combination.
 6. Local gates at once: three per clone by default, one per worktree. Set `git config --global skeleton.localGateSlots <n>` (1 to 16, read from the global scope only) only to change that number; a value that cannot be read or is out of range is refused as `config` (header of `.github/scripts/local-gate`). The limit is per clone, so two projects open on one machine each run their own. Whatever the number, the project's gate targets must not contend across worktrees for a real resource: a fixed port, a shared database or schema, a Docker container, volume or network name, or a fixed path outside the worktree (the lot env file's offsets, `docs/lots.md` § The lot env file).
 7. The project's own tag and deploy workflows restore no Actions cache (a default the human may overturn). The on-demand run executes a pull request's code in the default branch's cache scope; if that code can write the cache with no cache step (documented, not observed), a workflow that restores it on a tag or at a deploy would read what it wrote. `gate.cache` is refused for the same reason and covers `gate.yml` alone (see also § The cache on a tag, and warming it).
@@ -323,12 +323,12 @@ An option of this module: `"skip_pull_requests": true` in the `release_tags` blo
 
 ### Who posts the status, and the administrator bypass
 - **`land`, the local gate:** for work on a machine that runs `make all` (Docker, or Linux), by an author with write access. `local-gate` prints a code; `land` posts only after a `recorded` result for that head, once the project's own pull request workflows have shown their runs and the head is still the pull request's. The codes and the steps are `land`'s (`.claude/skills/land/SKILL.md` § Ready for review), and `docs/project-json.md` § Running the gate locally before ready.
-- **The on-demand run, `gate-on-demand.yml`:** for a pull request of a robot other than Maestro, a head changed on GitHub's site ("Update branch", an accepted suggestion), a machine with no Docker, an author without write access, `land`'s codes `unrecorded`, `no-docker` or `git` (a tree `gate-attest` refuses), or a Maestro pull request a human pushed to. Someone with write access starts it for one pull request. It runs `make harness` and `make all` on that head with no secret and no write token, posts only when both are green, on the exact SHA it resolved, and never posts a failure. What it checks and when it withholds: the header of `.github/scripts/gate-on-demand`.
+- **The on-demand run, `gate-on-demand.yml`:** for a pull request of a robot other than Maestro, a head changed on GitHub's site ("Update branch", an accepted suggestion), a machine with no Docker, an author without write access, `land`'s codes `unrecorded`, `no-docker` or `git` (a tree `gate-attest` refuses), or a Maestro pull request a human pushed to. Someone with write access starts it for one pull request. It runs `make harness` and `make all` on that head with no secret and no write token (the one exception: the packages token a project accepted, § Private packages in the on-demand run), posts only when both are green, on the exact SHA it resolved, and never posts a failure. What it checks and when it withholds: the header of `.github/scripts/gate-on-demand`.
 - **Maestro, once it posts the status** (as Maestro's session reported, not verified here)**:** its publisher posts after its gate, when the head it checked is still the pull request's. Drafts with a green gate and docs-only runs carry the status. Its App needs "Commit statuses: write" (`docs/maestro.md` § 2. The GitHub App). With `maestro:go` and `maestro:merge` both given, a direct merge mode exists on Maestro's side and reaches this skeleton's contract at a later sync (as reported, not verified here); until then a human merges.
 - **The administrator bypass:**
   - Maestro pull requests nobody pushed to, until Maestro posts the status;
   - after that, as Maestro's session reported: a Maestro gate excused because `main`'s own tip is red, and a stacked pull request;
-  - a pull request of a `packages_token` or secrets project that cannot run locally.
+  - a pull request of a secrets project that cannot run locally, or of a `packages_token` project that did not accept the token in the on-demand run, or whose pull request changes that acceptance or comes from a fork.
   - Outside Maestro's own pull requests while Maestro posts no status, it is never the routine path.
 
 ### What still runs outside `gate.yml`
@@ -349,16 +349,27 @@ The mode is not a kill switch for Actions.
 
 The on-demand workflow stays, inert.
 
+### Private packages in the on-demand run
+An option of the same block: `"on_demand_packages_token": true`, valid only with `skip_pull_requests: true` and with a toolchain step carrying `packages_token` (`docs/project-json.md` § Private packages for the gate). It is the project's written acceptance that the on-demand run hands its own read-only `GITHUB_TOKEN` to its `make all` job, as `gate.yml` already does. Without it the run fails closed on a `packages_token` project, as before.
+
+- **What renders.** The `gate` job, or every `gate-shard` leg, holds `permissions: contents: read, packages: read`; the one `packages_token` step holds `env: GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}`; the readiness step no longer refuses private packages. The `make harness`, `resolve`, `post` and aggregator jobs never change. The permission belongs to the job, so with shards every leg holds it, a leg whose profile has no `packages_token` step included: the same trade-off as `gate.yml`. `gate-on-demand-workflow.test.sh` accepts that widening and nothing near it.
+- **The cost, accepted.** The whole gate job can obtain the token while it runs, the pull request's own Makefile and any pinned action included. It is read-only, `contents` and `packages`, and reads every package the repository was granted.
+- **A fork's head never receives it.** With the key on, `gate-on-demand resolve` refuses a pull request whose head repository is not this one, a null one included, with a line naming the local gate. A dispatch runs in the base repository with the base's token, so GitHub's own rule for a fork's pull request does not apply: the refusal is the boundary.
+- **A project that reads its packages through a stored token today** first grants its repository access to each package (the package's settings, Manage Actions access); the run's own token reads only what the repository was granted. The experiment behind this design was run with a repository that published the package, not with that setting.
+- **Turning the key on or off changes the rendered `gate-on-demand.yml`**, so that pull request cannot be gated on demand (the run refuses a head whose workflow differs from the default branch's) and takes the local gate or the administrator bypass. A re-run of an earlier run keeps that run's own workflow, so removing the key does not withdraw a run already started.
+- **The rendered header changed for every project**, the key off included: a pull request opened before that sync must take the default branch's workflow again (update the branch) before the on-demand run accepts it.
+
 ### What the lock does not prove
 - The merge result: the status proves that the head's tree passed, not what `main` becomes with what it gained since. The tag's full run is the net, and a red tag is fixed forward.
 - The action pins' remote resolution, which now happens at the tag's `action pins`.
 - Honesty: anyone with write access can post the status.
 
 ### Known limits
-- A gate that needs a secret or private packages cannot use the on-demand run. Its candidate jobs hold no secret, packages token or OIDC, so the run fails and posts nothing. Such a project keeps the local gate or the administrator bypass; the follow-up is `OSS-Ventures/oss-skeleton#367`.
+- A gate that needs a secret cannot use the on-demand run, and neither can a gate that needs private packages without `on_demand_packages_token`. Its candidate jobs hold no secret, packages token or OIDC, so the run fails and posts nothing. Such a project keeps the local gate or the administrator bypass.
 - A gate that needs a submodule's files fails in the on-demand run as it does in `gate.yml`, and posts nothing: neither workflow's checkouts initialise a submodule. A tree that merely holds a gitlink the gate does not read is gated on demand, although `gate-attest` refuses it for the local gate.
 - A pull request that changes `gate-on-demand.yml` (its toolchain, runner, shards or pins) is refused by the on-demand run and needs the local gate: the dispatched file is the default branch's, so the head would otherwise be posted for a configuration it never ran under. `gate-on-demand resolve` compares the file's git blob at the default branch's commit and at the head.
 - The project's own caches: prerequisite 7 is a default, documented and not observed.
+- With `on_demand_packages_token`, a pull request from a fork is refused by the on-demand run and takes the local gate (§ Private packages in the on-demand run).
 - GitHub behaviours read from its documentation, not observed:
   - who may dispatch, and which file a dispatch runs;
   - the base token posting a status on a fork's or a robot's head;
@@ -367,6 +378,11 @@ The on-demand workflow stays, inert.
   - an App in a bypass list merging with no status;
   - the adoption pull request's merge ref;
   - a merge queue waiting on its own commit.
+- Not observed on GitHub, for the packages token of the on-demand run (§ Private packages in the on-demand run):
+  - that a repository granted a package through its Manage Actions access setting, rather than as the package's publisher, reads it on a dispatch;
+  - that a robot-authored pull request's run of `gate.yml` receives `packages: read`;
+  - whether the token also reads organisation packages of internal visibility that were never granted;
+  - that the pulls API gives a null head repository for a deleted fork (the refusal fails closed either way).
 - Maestro's status and its direct merge mode are built in Maestro's own repository, and reach this skeleton at a later contract sync.
 - `gate.yml`'s fixed header still describes pull request runs, and nothing checks that the GitHub lock is set.
 

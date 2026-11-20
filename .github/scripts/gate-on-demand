@@ -13,7 +13,9 @@
 #                            branch's file says (toolchain, runner, shards, pins), so a head that changes that file
 #                            was never tested under its own configuration: refused, it needs the local gate. No gh
 #                            call happens before the declaration is read, and none of the two contents reads before
-#                            the pull request read has passed. Appends number= and sha= to $GITHUB_OUTPUT, once
+#                            the pull request read has passed. With `on_demand_packages_token` declared, a head whose
+#                            repository is not this one (a null one included) is refused too, right after that read.
+#                            Appends number= and sha= to $GITHUB_OUTPUT, once
 #                            each.
 #   gate-on-demand post      post $CONTEXT as `success` on TESTED_SHA, only when RESOLVE_RESULT, HARNESS_RESULT and
 #                            MAKE_ALL_RESULT are each exactly `success` and the pull request still is open, still
@@ -65,13 +67,18 @@ need() {
   done
 }
 
-# pull_head <number>: prints head.sha when the pull request is open and based on this repository's DEFAULT_BRANCH.
+# pull_head <number> [own_repo_only]: prints head.sha when the pull request is open and based on this repository's
+# DEFAULT_BRANCH; with a second argument, also only when head.repo is this repository (a null one is a fork's).
 pull_head() {
   local ans sha
   ans=$(gh api --hostname "$GH_HOSTNAME" "repos/$GITHUB_REPOSITORY/pulls/$1" 2> /dev/null) || { refuse "cannot read the pull request"; return 1; }
   jq -e --arg r "$GITHUB_REPOSITORY" --arg b "$DEFAULT_BRANCH" 'type == "object" and .state == "open"
       and .base.repo.full_name == $r and .base.ref == $b' <<< "$ans" > /dev/null 2>&1 \
     || { refuse "the pull request is not open on this repository's $DEFAULT_BRANCH"; return 1; }
+  if [[ -n ${2:-} ]]; then
+    jq -e --arg r "$GITHUB_REPOSITORY" '.head.repo.full_name == $r' <<< "$ans" > /dev/null 2>&1 \
+      || { refuse "the pull request head is not on this repository (a fork's): the packages token is never handed to it, it needs the local gate"; return 1; }
+  fi
   sha=$(jq -r '.head.sha | strings' <<< "$ans" 2> /dev/null)
   [[ $sha =~ $SHA_RE ]] || { refuse "the pull request head is not a full commit id"; return 1; }
   printf '%s\n' "$sha"
@@ -96,12 +103,16 @@ same_workflow() {
     || { refuse "this pull request changes the on-demand workflow (its toolchain, runner, shards or pins): it needs the local gate"; return 1; }
 }
 
+# Set by declared_mode: the project accepted, in writing, that the run's own packages token reaches the gate job.
+PACKAGES_TOKEN=""
+
 declared_mode() {
   local decl
   decl=$(python3 -I "$READER" --declaration "$ROOT/.skeleton/project.json" 2> /dev/null) \
     || { refuse "the default branch does not declare a valid release_tags block"; return 1; }
   jq -e '.skip_pull_requests == true' <<< "$decl" > /dev/null 2>&1 \
     || { refuse "the default branch does not declare skip_pull_requests"; return 1; }
+  ! jq -e '.on_demand_packages_token == true' <<< "$decl" > /dev/null 2>&1 || PACKAGES_TOKEN=1
 }
 
 cmd_resolve() {
@@ -113,7 +124,7 @@ cmd_resolve() {
   [[ $GITHUB_REF == "refs/heads/$DEFAULT_BRANCH" ]] || { refuse "not run from the default branch"; return 1; }
   [[ ${GATE_ON_DEMAND_PR:-} =~ $PR_RE ]] || { refuse "the pull request number is not a plain number"; return 1; }
   declared_mode || return 1
-  sha=$(pull_head "$GATE_ON_DEMAND_PR") || return 1
+  sha=$(pull_head "$GATE_ON_DEMAND_PR" "$PACKAGES_TOKEN") || return 1
   same_workflow "$sha" || return 1
   { printf 'number=%s\n' "$GATE_ON_DEMAND_PR"; printf 'sha=%s\n' "$sha"; } >> "$GITHUB_OUTPUT" \
     || { refuse "cannot write GITHUB_OUTPUT"; return 1; }
