@@ -33,7 +33,7 @@ audited as an epic's, a standalone issue as its own integrator, and across the s
     owns it) and only listed: stdout prints every file two or more lot or standalone bodies own without
     creating it, and three or more is a `hot-file` warning
   - an epic, lot or standalone body carries one reviewer tier line, an epic's Opus, and one `Expected size` line
-    (docs/sync.md § Sizing a delivery unit); the project's delivery limits, read at --ref (agent-issue-brief's
+    (docs/project-json.md § Sizing a delivery unit); the project's delivery limits, read at --ref (agent-issue-brief's
     delivery_limits), only warn: unit-below-floor, unit-above-ceiling, step-above-ceiling
   - --filed: every id is `#<n>` and no placeholder survives; a draft manifest holds no `#<n>` id; either
     fault is `session-partial`

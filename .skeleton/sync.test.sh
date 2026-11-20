@@ -85,6 +85,51 @@ stdin_calls() {  # <mode> → the number of stdin hashes a default-chunk sync ma
 stdin_batch=$(stdin_calls plain); stdin_fallback=$(stdin_calls short)
 check "a batch the tool answers correctly makes $owned_n fewer stdin hashes than a run forced onto the per-file fallback" \
     '[ "$((stdin_fallback - stdin_batch))" -eq "$owned_n" ]'
+# An unchanged re-sync hashes the owned files of each side once, in chunks, never one call per file.
+resync_calls() {  # <chunk> [--preview] → "<calls> <files>" the stand-in was handed
+    : > "$TMP/hash.calls"
+    env PATH="$STUBHASH:$PATH" STUB_MODE=plain HASH_CALLS="$TMP/hash.calls" BATCH_STAMP_MAX=$1 "$TMP/skel/.skeleton/sync" ${2:+"$2"} "$TMP/proj" >"$TMP/out" 2>&1
+    echo "$(wc -l < "$TMP/hash.calls" | tr -d ' ') $(awk '{ n += $1 } END { print n + 0 }' "$TMP/hash.calls")"
+}
+make_project; SYNC "$TMP/proj"; commit_all "$TMP/proj"
+set -- $(resync_calls 2); rs_calls=$1 rs_files=$2
+check "an unchanged re-sync is handed 3 x $owned_n files in 3 x $(( (owned_n + 1) / 2 )) calls: raw pass on each side plus the lock" \
+    '[ "$rs_calls" -eq $(( 3 * ((owned_n + 1) / 2) )) ] && [ "$rs_files" -eq $(( 3 * owned_n )) ]'
+set -- $(resync_calls 2 --preview); rp_calls=$1 rp_files=$2
+check "the same re-sync under --preview is handed 2 x $owned_n files in 2 x $(( (owned_n + 1) / 2 )) calls" \
+    '[ "$rp_calls" -eq $(( 2 * ((owned_n + 1) / 2) )) ] && [ "$rp_files" -eq $(( 2 * owned_n )) ]'
+# A mode-only change is still an edit the sync names; a CR-only change is not.
+chmod -x "$TMP/proj/tools/hook.sh"; commit_all "$TMP/proj"
+SYNC "$TMP/proj" --preview
+check "a mode-only change to a locked owned file is previewed as a write and as an edit put back" \
+    'grep -qx "  would write: tools/hook.sh" "$TMP/out" && grep -qx "  would put back an edit: tools/hook.sh" "$TMP/out"'
+SYNC "$TMP/proj"
+check "the real sync names the mode-only edit it discards and restores the bit" \
+    'grep -q "sync: discarded a local edit to tools/hook.sh" "$TMP/out" && [ -x "$TMP/proj/tools/hook.sh" ]'
+make_project; SYNC "$TMP/proj"; commit_all "$TMP/proj"
+SYNC "$TMP/proj" --preview
+check "the preview of an unchanged re-sync prints no would write: tools/hook.sh (must remain allowed)" \
+    '! grep -q "would write: tools/hook.sh" "$TMP/out"'
+printf 'guide v1\r\n' > "$TMP/proj/docs/guide.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj" --preview
+check "a CR-only change is previewed as a write but not as an edit" \
+    'grep -qx "  would write: docs/guide.md" "$TMP/out" && ! grep -q "would put back an edit: docs/guide.md" "$TMP/out"'
+SYNC "$TMP/proj"
+check "a CR-only change names no discarded edit in the real sync (must remain allowed)" \
+    '! grep -q "discarded a local edit" "$TMP/out"'
+# Stdin hashes of an unchanged re-sync do not grow with the owned files (run last).
+resync_stdin() {
+    make_project; SYNC "$TMP/proj"; commit_all "$TMP/proj"; : > "$TMP/hash.stdin"
+    env PATH="$STUBHASH:$PATH" STUB_MODE=plain HASH_STDIN="$TMP/hash.stdin" "$TMP/skel/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1
+    wc -l < "$TMP/hash.stdin" | tr -d ' '
+}
+stdin_before=$(resync_stdin)
+for k in 1 2 3; do printf 'extra %s\n' "$k" > "$TMP/skel/tools/extra$k.txt"; done
+commit_all "$TMP/skel"
+stdin_after=$(resync_stdin)
+check "the stdin hashes of an unchanged re-sync do not grow with three more owned files ($stdin_before, $stdin_after)" \
+    '[ "$stdin_before" -eq "$stdin_after" ]'
+make_skeleton
 for bad in 0 08 abc -1; do
     make_project; BATCH_STAMP_MAX=$bad SYNC "$TMP/proj"; rc=$?
     check "BATCH_STAMP_MAX='$bad' is refused before anything is written" \

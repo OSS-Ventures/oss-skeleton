@@ -237,7 +237,7 @@ def decide_job_lines(config):
     if not _gate.decide_rendered(config):
         return ()
     lines = ["# gate.skip_tested_tree, gate.skip_when_checked_by, gate.skip_when_attested (.skeleton/project.json,",
-             "# docs/sync.md § Cheaper pull request runs): may this run skip work a proof already covers? It",
+             "# docs/project-json.md § Cheaper pull request runs): may this run skip work a proof already covers? It",
              "# reads the change, never runs it. Never a required check, and only an output of exactly `true`",
              "# skips: a decision that failed, was skipped or was cancelled leaves its outputs empty, and every",
              "# job reading them runs (each opens its condition with always()).",
@@ -511,7 +511,7 @@ def harness_route_lines(config):
     """Right after the harness checkout (and the tree step): which part of the harness this change needs."""
     if not config["gate"][_gate.ROUTE_HARNESS]:
         return ()
-    head = ("# gate.route_harness (.skeleton/project.json, docs/sync.md § Cheaper pull request runs): a change that",
+    head = ("# gate.route_harness (.skeleton/project.json, docs/project-json.md § Cheaper pull request runs): a change that",
             "# touches no harness input runs the doc checks when it changes a doc, and nothing otherwise; any",
             "# other change, or any doubt, runs the whole harness.",
             "- id: " + ROUTE_STEP_ID,

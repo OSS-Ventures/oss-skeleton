@@ -40,7 +40,7 @@ jobs:
         run: |
           echo "::error::release_tags: a tag's run is a release verdict, and make gate-ready says the gate is not filled in"
           exit 1
-      # gate.cache (.skeleton/project.json, docs/sync.md § Restoring a toolchain cache in the gate):
+      # gate.cache (.skeleton/project.json, docs/project-json.md § Restoring a toolchain cache in the gate):
       # each cache is restored here, on every run, from the newest entry main saved;
       # only a push to main saves one, after this job's own run passed (the steps at the end).
       - name: "Restore the npm cache"

@@ -6,7 +6,7 @@ Usage: pr-workflows [<default-branch>]   one base name per line, sorted
 The `land` skill waits, before it marks a pull request ready, for the draft-era run of each file
 listed here: a reader that keeps only the highest check-run id per check name can read the
 `skipped` of a draft-era run that starts after the ready run over that run, so a ready run that
-starts before a late draft-era one is masked (docs/sync.md). A workflow that mirrors drafts is
+starts before a late draft-era one is masked (docs/project-json.md § Cheaper pull request runs). A workflow that mirrors drafts is
 exposed to the same masking as gate.yml.
 
 A file is listed when its `on:` triggers on `pull_request` or `pull_request_target` (the bare name, a

@@ -30,7 +30,7 @@ Every value the skeleton's rules leave to the project lives here, and only here
 - **Delivery sizing**: `<minutes per task kind, this project's own estimates>` — what `Expected size` is estimated from; the limits themselves are the `delivery` block of `.skeleton/project.json` <!-- module:maestro -->
 - **Full-review doors**: `<default (three doors) | no door 3; offer: size rows, new module or public interface; run: <extra paths>; bot review: cross-family>` — how this project narrows § full-review's doors; it overrides the three doors of the block above for this project <!-- module:codex -->
 - **Demo data**: `<the seed command and the data How-to-test steps run against>`
-- **Accepted unverifiable action orgs**: `<none | the orgs listed in .skeleton/project.json action_pins.accepted_unverifiable, each with who accepted it and when — an accepted risk: every repo and tag of that org goes uncompared in CI (docs/sync.md § Getting a uses SHA)>`
+- **Accepted unverifiable action orgs**: `<none | the orgs listed in .skeleton/project.json action_pins.accepted_unverifiable, each with who accepted it and when — an accepted risk: every repo and tag of that org goes uncompared in CI (docs/project-json.md § Getting a uses SHA)>`
 - **Preview data**: `<demo | copy-staging, its accepted risk named here (docs/previews.md § Copy-staging data: an accepted risk)>` <!-- module:previews -->
 - **Post-deploy runbook** (step 10): `<none | path; optionally "no go on: <envs>">` <!-- module:post-deploy -->
 
@@ -87,7 +87,7 @@ git config core.hooksPath .githooks   # once per clone, first
 make doctor
 ```
 
-Every guard fails open, so `make doctor` is the check, failing (exit 2) on a ✗ line (`docs/sync.md` § Setting up a clone).
+Every guard fails open, so `make doctor` is the check (`docs/sync.md` § Setting up a clone).
 
 <!-- module:codegraph -->
 
@@ -105,7 +105,7 @@ This repo's reviewer is **`oss-reviewer`** — never ECC's `code-reviewer` in it
 
 ### Port the skeleton into a project
 
-Run `.skeleton/sync` **from a skeleton checkout**, on a clean tree, and review its diff on a branch. **Owned** files are never edited here, a fix goes upstream; **read what a sync prints**. Commands, owners, what it refuses and retires: `docs/sync.md` § Importing into an existing project.
+Run `.skeleton/sync` **from a skeleton checkout**, or `make skeleton-update REF=<sha>`, on a clean tree, and review its diff on a branch. **Owned** files are never edited here, a fix goes upstream; **read what a sync prints**. Commands, owners, refusals: `docs/sync.md` § Importing into an existing project.
 
 ## Docs map
 
@@ -276,11 +276,11 @@ wait for a deploy (`.claude/skills/land/SKILL.md` § After a deploy).
 
 **`make all` is the gate**: one target that replays what CI replays. Fill it in
 first.
-Every target, and which file owns what: `docs/pipeline.md` § Gate.
+Every target and owner: `docs/pipeline.md` § Gate.
 
 **Locally, `make all` runs only through `local-gate run`, just before ready**
 (§ 7. Commit): never again on a tree it already recorded, up to three per clone by default, one per worktree
-(`docs/sync.md` § Running the gate locally before ready). Report what
+(`docs/project-json.md` § Running the gate locally before ready). Report what
 it printed, coverage included; never report a gate you did not run.
 <!-- module:lots -->
 
@@ -291,7 +291,7 @@ it printed, coverage included; never report a gate you did not run.
 
 **`make all` runs the guard suites under Linux; native `make harness` is a diagnostic, never the gate.** Where it cannot run (a Mac with no Docker), CI is the gate at ready (`land` says how).
 
-**CI calls `make all` too**, never a re-listing of its steps, and hands the guard suites to its required `make harness` job; shards partition `PARALLEL` exactly (`docs/sync.md` § Runners and shards). It does not live in a Git hook: if discipline fails, the fix is a CI job that blocks the merge.
+**CI calls `make all` too**, never a re-listing of its steps, and hands the guard suites to its required `make harness` job; shards partition `PARALLEL` exactly (`docs/project-json.md` § Runners and shards). It does not live in a Git hook: if discipline fails, the fix is a CI job that blocks the merge.
 
 <!-- module:tdd -->
 

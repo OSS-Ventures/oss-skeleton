@@ -10,7 +10,7 @@ One `run` step may carry `"packages_token": true`. The renderer gives that step
 the run's `GITHUB_TOKEN` in `GITHUB_PACKAGES_TOKEN`, and the gate job
 `packages: read`. The project's install line hands it to pnpm through
 `pnpm_config_//npm.pkg.github.com/:_authToken`, in the environment of that one
-command (docs/sync.md § Private packages for the gate).
+command (docs/project-json.md § Private packages for the gate).
 
 ## What was tried first, and why it went
 

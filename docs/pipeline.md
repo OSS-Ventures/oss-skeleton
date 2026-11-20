@@ -242,7 +242,7 @@ switch is off (unless `gate.skip_make_all_job` is true, where it says run) — t
 ready is then the first full feedback, by design. `local-gate run` takes one
 of its clone's slots and its worktree's lock and refuses a tree it already
 recorded: never again on a tree it already recorded, up to three at once in a
-clone by default, one per worktree (`docs/sync.md` §
+clone by default, one per worktree (`docs/project-json.md` §
 Running the gate locally before ready). A default branch that moves after the
 run is left to CI, never chased with a second run.
 
@@ -303,8 +303,8 @@ directories only, a closed key grammar) in that job on every run, and saves
 them only on a run of `main` (a push to `main` and, with `skip_tested_tree`, its nightly run) after that job's run passed (with shards, each
 leg's own, whatever the other legs do): a pull request's run reaches no save,
 and one that edits `gate.yml` to save writes only its own merge ref
-(`docs/sync.md` § Restoring a toolchain cache in the gate).
-Why each is safe for a required check: `docs/sync.md` § Cheaper pull request
+(`docs/project-json.md` § Restoring a toolchain cache in the gate).
+Why each is safe for a required check: `docs/project-json.md` § Cheaper pull request
 runs.
 
 **CI trusts a proof, never a claim.** A job may skip only on a proof it reads
@@ -318,19 +318,19 @@ exactly `true`. Five keys of the `gate` block do it, each off by default:
   ran it green, `make all`. A `gate decision` job reads the record and a `tested
   tree` job writes it, and neither is ever a required check. The nightly
   `schedule` is its catch-up: a full run once the skip is live, nothing while it
-  is shadow (`docs/sync.md` § Skipping a tree already tested on main);
+  is shadow (`docs/project-json.md` § Skipping a tree already tested on main);
 - `skip_when_checked_by` and `skip_when_attested`, experimental: a pull request
   head already carrying a green check run of a named app, or the commit status
   `skeleton/local-gate` that `.github/scripts/gate-attest post` writes after a
   whole local `make all` passed on exactly that tree, skips `make harness` and
   `make all`. `make all` records the tree itself through `gate-attest begin` and
   `record`, and only when the whole gate ran: a command-line variable, `-i` or an
-  overridden `PARALLEL` records nothing (`docs/sync.md` § Trusting a gate already
+  overridden `PARALLEL` records nothing (`docs/project-json.md` § Trusting a gate already
   run on the head);
 - `route_harness`: a change that touches no harness input runs the doc checks
-  or nothing (`docs/sync.md` § Routing the harness);
+  or nothing (`docs/project-json.md` § Routing the harness);
 - `skip_make_all_job` and `skip_flake_check_job`, for jobs a project runs
-  elsewhere or not at all (`docs/sync.md` § Jobs a project does not run in CI).
+  elsewhere or not at all (`docs/project-json.md` § Jobs a project does not run in CI).
 
 A local attestation is not a CI run, and a Mac arm64 result is not CI's amd64
 one: unless a CI run of the tree is on record, the push to the default branch
@@ -363,7 +363,7 @@ words — a target in none stops running, one in two runs twice — which `make 
 (`.github/scripts/gate-partition`). A leg's targets reach `make gate-shard` through the environment
 only (`SKELETON_GATE_TARGETS`), never as a command-line value, which it refuses.
 A shard may name a toolchain `profile` of its own, which only its leg installs,
-between `base` and `gate` (`docs/sync.md` § A toolchain per shard).
+between `base` and `gate` (`docs/project-json.md` § A toolchain per shard).
 
 **New or changed tests are re-run, on pull requests.** `gate.yml`'s `flake
 check` job (`docs/standards.md` § TDD, `no-flaky-tests`) checks out the merge
