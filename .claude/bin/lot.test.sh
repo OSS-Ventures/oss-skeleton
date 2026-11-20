@@ -157,6 +157,10 @@ check "a value with an escape character is refused and prints no ESC" \
 check "a 121-character value is refused" \
     'line_of long | grep -qF "(LOT_INFO refused)" && ! grep -qF "$V121" <<<"$OUT"'
 check "a 120-character value is printed" 'line_of edge | grep -qF "  $V120"'
+info_lot blank 8 ""
+run list
+check "an empty LOT_INFO keeps today's line, with no trailing space" \
+    '[ "$(line_of blank)" = "$(printf "  %-20s n=%s  ports +%s  %s" blank 8 8 lot/blank)" ]'
 
 # --- hooks -----------------------------------------------------------------
 new_repo hooks
