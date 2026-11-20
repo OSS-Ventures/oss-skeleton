@@ -11,6 +11,8 @@ echo "skeleton update (pinned commit, per-machine cache, lineage)"
 
 export HOME=$TMP/home XDG_CACHE_HOME=$TMP/cache GIT_CONFIG_GLOBAL=$TMP/gitconfig GIT_CONFIG_NOSYSTEM=1
 mkdir -p "$HOME"; : > "$GIT_CONFIG_GLOBAL"
+# A proxy in the environment would carry the unreachable-remote cases off this machine.
+unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy
 REMOTE=$TMP/remote.git
 URL=file://$REMOTE
 P=$TMP/proj
@@ -188,7 +190,20 @@ RELUPD --ref "$C1" "$P"; rc=$?
 check "…and passes again on the same cache" '[ $rc -eq 0 ]'
 new_project
 "$P/.skeleton/update" --remote "$TMP/not-a-dir" --ref "$C1" "$P" >"$TMP/out" 2>&1; rc=$?
-check "a local path that is not a directory is refused, naming it" '[ $rc -eq 1 ] && refused && grep -qF "$TMP/not-a-dir" "$TMP/out"'
+check "a local path that is not a directory is refused before any cache, naming it" \
+    '[ $rc -eq 1 ] && refused && grep -qF "$TMP/not-a-dir is neither a URL nor an existing directory" "$TMP/out" && [ ! -e "$CACHE/$(key_of "$TMP/not-a-dir")" ]'
+new_project; rm -rf "$CACHE"
+(cd "$TMP" && CDPATH=$TMP && export CDPATH && "$P/.skeleton/update" --remote remote.git --ref "$C1" "$P") >"$TMP/out" 2>&1; rc=$?
+check "a relative remote that CDPATH also finds passes, keyed by its absolute path" \
+    '[ $rc -eq 0 ] && lock_says "$C1" && [ -d "$CACHE/$(key_of "$ABSREMOTE")/clone" ]'
+new_project; rm -rf "$CACHE"
+mkdir -p "$TMP/sub"; cp -R "$REMOTE" "$TMP/sub/c:d.git"
+(cd "$TMP" && "$P/.skeleton/update" --remote sub/c:d.git --ref "$C1" "$P") >"$TMP/out" 2>&1; rc=$?
+check "a relative local path with a colon after a slash is a local path, and passes" '[ $rc -eq 0 ] && lock_says "$C1"'
+commit_all "$P"
+(cd "$TMP" && "$P/.skeleton/update" --remote sub/c:d.git --ref "$C1" "$P") >"$TMP/out" 2>&1; rc=$?
+check "…and passes again on the same cache" '[ $rc -eq 0 ]'
+new_project
 UPD --ref "$C1" "$P"; rc=$?
 check "a file:// remote keeps working (must remain allowed)" '[ $rc -eq 0 ]'
 new_project; rm -rf "$CACHE"
@@ -198,6 +213,10 @@ check "an unreachable remote carrying a credential, empty REF: refused, the toke
     '[ $rc -eq 1 ] && refused && ! grep -q SECRETTOKEN "$TMP/out"'
 "$P/.skeleton/update" --remote "$SECRETURL" --ref "$C1" "$P" >"$TMP/out" 2>&1; rc=$?
 check "…and with a REF: refused, the token never printed" '[ $rc -eq 1 ] && refused && ! grep -q SECRETTOKEN "$TMP/out"'
+"$P/.skeleton/update" --remote "https://user:SEC'RETTOKEN@127.0.0.1:1/x.git" --ref "$C1" "$P" >"$TMP/out" 2>&1; rc=$?
+check "a credential holding an apostrophe is never printed either" '[ $rc -eq 1 ] && refused && ! grep -q RETTOKEN "$TMP/out"'
+"$P/.skeleton/update" --remote "git://user:SECRETTOKEN@127.0.0.1:1/x.git" --ref "$C1" "$P" >"$TMP/out" 2>&1; rc=$?
+check "a credential git echoes with no scheme in front is never printed" '[ $rc -eq 1 ] && refused && ! grep -q SECRETTOKEN "$TMP/out"'
 "$P/.skeleton/update" --remote "https://127.0.0.1:1/x.git" --ref "$C1" "$P" >"$TMP/out" 2>&1; rc=$?
 check "a remote with no credential is shown unchanged (must remain allowed)" '[ $rc -eq 1 ] && grep -qF "https://127.0.0.1:1/x.git" "$TMP/out"'
 

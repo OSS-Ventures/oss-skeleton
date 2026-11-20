@@ -26,13 +26,23 @@ redact() {
         case "$in" in *://*) ;; *) break ;; esac
         out=$out${in%%://*}://
         in=${in#*://}
-        tok=${in%%[/ \'\"]*}
+        tok=${in%%[/?#[:space:]]*}
         case "$tok" in *@*) in=${in#"${tok%@*}@"} ;; esac
     done
     printf '%s%s' "$out" "$in"
 }
-first_line() { local l=""; IFS= read -r l <<< "$1" || true; redact "$l"; printf '\n'; }
+# CRED is the remote's own userinfo: a tool that echoes it bare (user:token@host,
+# no scheme in front) is cleaned too.
+CRED=""
+first_line() {
+    local l=""
+    IFS= read -r l <<< "$1" || true
+    [ -z "$CRED" ] || l=${l//"$CRED@"/}
+    redact "$l"; printf '\n'
+}
 
+# A CDPATH hit makes `cd` print the directory, which a $(cd … && pwd) would capture.
+unset CDPATH
 # Pattern ranges and git's messages must not depend on the machine's locale.
 export LC_ALL=C
 # The remote is data: never let git open a transport that runs a command.
@@ -55,14 +65,20 @@ done
 case "$REMOTE" in -*) refuse "--remote $(redact "$REMOTE") starts with a dash: a remote is a URL or a path" ;; esac
 # Neither scheme://... nor scp-like host:path is a local path: it must be a directory,
 # and is resolved to its absolute physical path before keying, cloning and comparing
-# (git clone stores a relative remote as an absolute one).
+# (git clone stores a relative remote as an absolute one). git's own rule decides:
+# host:path is scp-like only when no slash comes before its first colon.
+IS_LOCAL=1
 case "$REMOTE" in
-    *://*) ;;
-    [!/]*:*) ;;
-    *)
-        [ -d "$REMOTE" ] || refuse "--remote $REMOTE is neither a URL nor an existing directory"
-        REMOTE=$(cd "$REMOTE" && pwd -P) || refuse "cannot enter the remote $REMOTE"
-        ;;
+    *://*) IS_LOCAL="" ;;
+    *:*) case "${REMOTE%%:*}" in */*) ;; *) IS_LOCAL="" ;; esac ;;
+esac
+if [ -n "$IS_LOCAL" ]; then
+    [ -d "$REMOTE" ] || refuse "--remote $REMOTE is neither a URL nor an existing directory"
+    REMOTE=$(cd -- "$REMOTE" && pwd -P) || refuse "cannot enter the remote $REMOTE"
+fi
+case "$REMOTE" in
+    *://*) CRED=${REMOTE#*://}; CRED=${CRED%%[/?#]*}
+           case "$CRED" in *@*) CRED=${CRED%@*} ;; *) CRED="" ;; esac ;;
 esac
 SHOWN=$(redact "$REMOTE")
 if [ -n "$HAVE_PREPARE" ]; then
