@@ -1,11 +1,12 @@
-"""The four slots of gate-on-demand.yml, the workflow that gates one pull request when started by hand.
+"""The five slots of gate-on-demand.yml, the workflow that gates one pull request when started by hand.
 
 `.skeleton/render` loads this module from its own directory and hands over its globals through `bind`; the
 slots are registered in its `_build_slots` and documented in its header. This module keeps the host's mapping
 and reads the helpers it shares at call time, because `_steps_lines` is defined after the siblings load.
 
-The candidate jobs run a pull request's own code: no slot renders a token or a cache. The packages token is
-never rendered (a project needing it fails the readiness step, `flake-packages-skip`).
+The candidate jobs run a pull request's own code: no slot renders a cache, and a token only when the project
+accepted `release_tags.on_demand_packages_token`: the run's own, through `_step_fields`, on the one `packages_token`
+step, with `packages: read` on the gate job. Without it, a project needing the token fails its readiness step.
 """
 
 _HOST = None
@@ -22,17 +23,26 @@ def bind(host):
     _HOST = host
 
 
-def _permissions():
-    return ("  permissions:", "    contents: read")
+def _granted(config):
+    return _HOST["TAGS"].on_demand_packages_token(config)
+
+
+def _permissions(config):
+    return ("  permissions:", "    contents: read") + (("    packages: read",) if _granted(config) else ())
+
+
+def packages_skip_lines(config):
+    """The readiness step's refusal of private packages, unless the token is accepted and handed over."""
+    return () if _granted(config) else _HOST["GATE"].flake_packages_skip_lines(config)
 
 
 def gate_head_lines(config):
     """The job head of the make all job, or of each leg with its matrix, up to the template's `runs-on`."""
     if not config["shards"]:
-        return ("gate:", '  name: "gate on demand: make all"', "  needs: resolve") + _permissions()
+        return ("gate:", '  name: "gate on demand: make all"', "  needs: resolve") + _permissions(config)
     lines = ["# One leg per shard, each running only its own targets (`make gate-shard`).",
              "gate-shard:", '  name: "gate on demand: gate-shard (${{ matrix.shard }})"', "  needs: resolve",
-             *_permissions(), "  strategy:", "    fail-fast: false", "    matrix:", "      include:"]
+             *_permissions(config), "  strategy:", "    fail-fast: false", "    matrix:", "      include:"]
     for name, targets in config["shards"]:
         lines.append("        - shard: " + _HOST["yaml_quote"](name))
         lines.append("          targets: " + _HOST["yaml_quote"](" ".join(targets)))
@@ -40,9 +50,9 @@ def gate_head_lines(config):
 
 
 def toolchain_lines(config):
-    """The make all job's steps under the readiness condition alone, never the skip_paths decision, and never
-    the packages token."""
-    return _HOST["gate_toolchain_lines"](config, _HOST["ROLE_IF"]["gate"], token=False)
+    """The make all job's steps under the readiness condition alone, never the skip_paths decision; the packages
+    token only where the project accepted it."""
+    return _HOST["gate_toolchain_lines"](config, _HOST["ROLE_IF"]["gate"], token=_granted(config))
 
 
 def gate_run_lines(config):

@@ -533,3 +533,6 @@ release-tags-skip-prs-beside-skip-flake-check-job	release_tags.skip_pull_request
 release-tags-skip-prs-beside-cancel-superseded-pr-runs	release_tags.skip_pull_requests: refused beside `gate.cancel_superseded_pr_runs`: it groups pull request runs only
 release-tags-skip-prs-beside-skip-draft-gate	release_tags.skip_pull_requests: refused beside `gate.skip_draft_gate`: it shapes pull request runs only
 release-tags-skip-prs-beside-cache	release_tags.skip_pull_requests: refused beside `gate.cache`: a tag would restore what the on-demand run's candidate code can write to the default branch's cache scope
+release-tags-on-demand-token-not-bool	release_tags.on_demand_packages_token: must be `true` or `false`
+release-tags-on-demand-token-without-skip-prs	release_tags.on_demand_packages_token: needs `skip_pull_requests`: only the on-demand gate run takes the token
+release-tags-on-demand-token-without-step	release_tags.on_demand_packages_token: needs a toolchain step with `packages_token`: there is no token to hand over
