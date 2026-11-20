@@ -106,14 +106,6 @@ jobs:
         with:
           ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
-      - name: Check out exactly the tested commit
-        run: |
-          if [ "$(git rev-parse HEAD)" != "$TESTED_SHA" ]; then
-            echo "checked out $(git rev-parse HEAD), not the tested commit $TESTED_SHA" >&2
-            exit 1
-          fi
-        env:
-          TESTED_SHA: ${{ needs.resolve.outputs.sha }}
       - id: targets
         name: Is the gate filled in?
         run: |
@@ -132,6 +124,14 @@ jobs:
       - if: steps.targets.outputs.filled == 'true'
         name: Leave the harness to the make harness job
         run: echo "SKELETON_HARNESS_JOB=1" >> "$GITHUB_ENV"
+      - name: Check out exactly the tested commit
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$TESTED_SHA" ]; then
+            echo "checked out $(git rev-parse HEAD), not the tested commit $TESTED_SHA" >&2
+            exit 1
+          fi
+        env:
+          TESTED_SHA: ${{ needs.resolve.outputs.sha }}
       # oss-skeleton:insert on-demand-gate-run
   # oss-skeleton:insert on-demand-aggregate
 

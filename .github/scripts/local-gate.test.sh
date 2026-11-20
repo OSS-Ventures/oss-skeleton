@@ -282,6 +282,13 @@ check "PARALLEL with neither harness nor harness-linux: exit 1 naming the harnes
 makefile "$TMP/nh" 'PARALLEL = ok harness-linux'; save "$TMP/nh" hl
 lg "$TMP/nh" check
 check "PARALLEL with harness-linux: exit 0 (must remain allowed)" '[ "$rc" = 0 ]'
+# A Makefile that prints while it parses must not put words in PARALLEL (skeleton.mk: a file, never stdout).
+makefile "$TMP/nh" 'PARALLEL = ok'$'\n''$(info Skipping harness for this project)'; save "$TMP/nh" noisy
+lg "$TMP/nh" check
+check "a Makefile printing 'harness' while parsing, PARALLEL = ok: still exit 1 naming the harness" '[ "$rc" = 1 ] && grep -q "^skip: .*harness" <<<"$out"'
+makefile "$TMP/nh" 'PARALLEL = ok harness-linux'$'\n''$(info Skipping harness for this project)'; save "$TMP/nh" noisyhl
+lg "$TMP/nh" check
+check "a Makefile printing while parsing, PARALLEL = ok harness-linux: exit 0 (must remain allowed)" '[ "$rc" = 0 ]'
 fixture nm
 git -C "$TMP/nm" rm -q Makefile skeleton.mk; git -C "$TMP/nm" commit -q -m nomake
 lg "$TMP/nm" check
@@ -556,6 +563,12 @@ check "mode, edit undone: 0 (must remain allowed)" '[ "$rc" = 0 ]'
 makefile "$M" 'PARALLEL = ok'; save "$M" noh
 lg "$M" check
 check "mode, PARALLEL = ok: 2, no-linux-harness" '[ "$rc" = 2 ] && grep -q "^cannot tell: $TOKEN no-linux-harness: " <<<"$out"'
+makefile "$M" 'PARALLEL = ok'$'\n''$(info Skipping harness for this project)'; save "$M" noisy
+LGSET=HARNESS_LINUX_UNAME=Linux lg "$M" check
+check "mode, a Makefile printing 'harness' while parsing, PARALLEL = ok: 2, no-linux-harness" '[ "$rc" = 2 ] && grep -q "^cannot tell: $TOKEN no-linux-harness: " <<<"$out"'
+makefile "$M" 'PARALLEL = ok harness-linux'$'\n''$(info Skipping harness for this project)'; save "$M" noisyhl
+lg "$M" check
+check "mode, a noisy Makefile with harness-linux in PARALLEL: the normal answer, 0 (must remain allowed)" '[ "$rc" = 0 ]'
 makefile "$M" 'PARALLEL = ok harness'; save "$M" h
 LGSET=HARNESS_LINUX_UNAME=Darwin lg "$M" check
 check "mode, ok harness on Darwin: 2, no-linux-harness" '[ "$rc" = 2 ] && grep -q "^cannot tell: $TOKEN no-linux-harness: " <<<"$out"'
