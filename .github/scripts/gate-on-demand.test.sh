@@ -271,13 +271,36 @@ expect "resolve, declaration off and workflow not granting, a fork's head (must 
 reset; head_fx 7 "$REPO" "$SHA"; same_blobs
 jq -n --arg s "$BLOB" --arg c "$(printf %s "$WF_PLAIN" | base64 | fold -w 8)" '{sha: $s, content: $c}' > "$FX/$(fx_path "$DEFAULT_SHA")"
 expect "resolve, wrapped base64 content (must remain allowed)" 0 rv
+# the grant is a job's permission entry, at the six spaces the renderer writes it: a step's script line sits deeper
+WF_DEEP=$'name: gate on demand\njobs:\n  gate:\n    steps:\n      - run: |\n          cat > p.yml <<EOT\n            packages: read\n          EOT\n'
+reset; BASEWF=$WF_DEEP; head_fx 7 other/app "$SHA"; same_blobs
+expect "resolve, 'packages: read' only in a step's script, declaration off, a fork's head (must remain allowed)" 0 rv
+[[ $(grep -c "^sha=$SHA\$" "$OUTF") -eq 1 ]] || fail "resolve, packages line in a script: no sha="
+GRANTED_RESET; BASEWF=$WF_GRANT; head_fx 7 "$REPO" "$SHA"; same_blobs
+expect "resolve, six-space grant, declaration on, a same-repository head" 0 rv
+reset; BASEWF=$WF_GRANT; head_fx 7 "$REPO" "$SHA"; same_blobs
+expect "resolve, six-space grant, declaration off" 1 rv
+drift || fail "resolve, six-space grant, declaration off: not the drift line"
+GRANTED_RESET; BASEWF=$WF_DEEP; head_fx 7 "$REPO" "$SHA"; same_blobs
+expect "resolve, deep packages line only, declaration on" 1 rv
+drift || fail "resolve, deep packages line only, declaration on: not the drift line"
+# a decoder that fails after a valid prefix refuses, whatever it printed before failing
+good64=$(printf %s "$WF_PLAIN" | base64 | tr -d '\n')
+for tail in '!!!!' '=' 'A' 'AAA' '@'; do
+  reset; head_fx 7 "$REPO" "$SHA"; same_blobs
+  jq -n --arg s "$BLOB" --arg c "$good64$tail" '{sha: $s, content: $c}' > "$FX/$(fx_path "$DEFAULT_SHA")"
+  expect "resolve, valid base64 prefix then '$tail'" 1 rv
+  grep -q 'could not be read' "$tmp/err" || fail "resolve, valid prefix then '$tail': not 'could not be read' ($(cat "$tmp/err"))"
+  [[ ! -s $OUTF ]] || fail "resolve, valid prefix then '$tail': wrote GITHUB_OUTPUT"
+done
 # the declaration's key must be exactly true or false: a reader answering anything else is refused
 real_reader=$tree/.skeleton/render_tags.py
 cp "$real_reader" "$tmp/render_tags.real"
-for val in '"maybe"' '1' 'null' '[]'; do
+for val in '"maybe"' '1' 'None' '[]' '"true"' '"false"'; do
   printf 'import json\nprint(json.dumps({"skip_pull_requests": True, "on_demand_packages_token": %s}))\n' "$val" > "$real_reader"
   reset; head_fx 7 "$REPO" "$SHA"; same_blobs; : > "$GHLOG"
   expect "resolve, declaration key is $val" 1 rv
+  grep -q 'neither true nor false' "$tmp/err" || fail "resolve, declaration key $val: the refusal line is not 'neither true nor false' ($(cat "$tmp/err"))"
   [[ ! -s $OUTF ]] || fail "resolve, declaration key $val: wrote GITHUB_OUTPUT"
 done
 printf 'import json\nprint(json.dumps({"skip_pull_requests": True, "on_demand_packages_token": False}))\n' > "$real_reader"

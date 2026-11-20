@@ -115,7 +115,8 @@ def step_fields(step):
     """What identifies a step apart from its condition and env, as rendered: name, uses, run text, working directory."""
     if "uses" in step:
         return (step.get("name"), "%s@%s" % (step["uses"], step["sha"]), None, None)
-    return (step.get("name"), None, "\n".join(step["run"]) + "\n", step.get("cwd"))
+    # YAML's `|` reads a run back without its trailing blank lines, so the configured text is clipped the same way.
+    return (step.get("name"), None, "\n".join(step["run"]).rstrip("\n") + "\n", step.get("cwd"))
 
 
 def rendered_fields(step):
@@ -125,13 +126,13 @@ def rendered_fields(step):
 def configured_position(config, rendered):
     """The index, in the gate job's steps, of the rendered step the config marks `packages_token`: the toolchain
     block is found by every step's rendered fields in order, and the marked step is at its offset in that block.
-    None when the block is not there as configured, or two steps of the config carry the mark."""
+    None when the block is not there exactly once as configured, or two steps of the config carry the mark."""
     order = toolchain_order(config)
     marked = [i for i, s in enumerate(order) if s.get("packages_token")]
     wanted = [step_fields(s) for s in order]
     fields = [rendered_fields(s) for s in rendered]
     starts = [i for i in range(len(fields) - len(wanted) + 1) if fields[i:i + len(wanted)] == wanted]
-    if len(marked) != 1 or not starts:
+    if len(marked) != 1 or len(starts) != 1:
         return None
     return starts[0] + marked[0]
 
@@ -597,6 +598,26 @@ moved_twin = TWIN_TEXT.replace(ENV_BLOCK, "", 1).replace(TWIN_WEB, TWIN_WEB + EN
 found = problems(moved_twin, TWIN_CONFIG)
 check(moved_twin != TWIN_TEXT and any("configured packages_token step" in f for f in found),
       "the env moved to the other identical-command step is refused: %s" % ("; ".join(found) or "passed"))
+
+# A `run` list may end in an empty line: the renderer writes a blank line, and YAML's `|` reads it back without it.
+TRAIL = json.loads((FX / "configs" / "on-demand-token.json").read_text())
+TRAIL["toolchain"]["profiles"]["base"][1]["run"].append("")
+with tempfile.TemporaryDirectory() as td:
+    trail_path = Path(td) / "trail.json"
+    trail_path.write_text(json.dumps(TRAIL), encoding="utf-8")
+    TRAIL_CONFIG, TRAIL_TEXT = render.load_config(str(trail_path)), render_with(trail_path)
+check(TRAIL_CONFIG["profiles"]["base"][1]["run"][-1] == "" and not problems(TRAIL_TEXT, TRAIL_CONFIG),
+      "a toolchain step whose run ends with an empty line: the granted render holds every rule (must remain allowed): %s" % "; ".join(problems(TRAIL_TEXT, TRAIL_CONFIG)))
+
+# A renderer regression emitting the toolchain block twice must not pass on its first copy.
+TOOL_START = '      - name: "pnpm"\n'
+TOOL_END = "      - if: steps.targets.outputs.filled == 'true'\n        name: Leave the harness"
+t0, t1 = G_BASE.index(TOOL_START), G_BASE.index(TOOL_END)
+block = G_BASE[t0:t1]
+twice = G_BASE[:t1] + block.replace(ENV_BLOCK, "", 1) + G_BASE[t1:]
+found = problems(twice, G_BASE_CONFIG)
+check(twice != G_BASE and block in G_BASE and any("configured packages_token step" in f for f in found),
+      "the toolchain block emitted twice, token on the first copy only, is refused: %s" % ("; ".join(found) or "passed"))
 
 print("a status function in any letter case beside the guard is refused")
 for fn in ("Always()", "ALWAYS()", "aLwAyS ()"):

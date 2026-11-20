@@ -18,13 +18,15 @@ merge lock.
   `packages_token` step.
 - **A fork's head never receives it.** With the key on, `gate-on-demand resolve`
   refuses a pull request whose head repository is not this one (a null one
-  included), right after the pull request read and before any contents read. A
+  included), right after the pull request read and before any read of the head's content. A
   dispatch runs in the base repository with the base's token, so GitHub's own
   rule for a fork's pull request does not apply: the refusal is the boundary. A
   fork's pull request takes the local gate. The grant is read from the workflow
   that is running, so the run refuses when that workflow and `project.json`
   disagree on it, and the fork refusal is decided from the workflow that is
-  running.
+  running. The grant is recognised by the rendered form of a job's permission
+  entry; a hand-edited workflow that grants in another YAML spelling is not
+  recognised, and rendered files are never hand-edited.
 
 ## What the experiment showed
 

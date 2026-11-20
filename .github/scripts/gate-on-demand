@@ -102,18 +102,28 @@ blob_of() {
 # `packages: read` (1) or not (0).
 BASE_BLOB=""
 WORKFLOW_GRANTS=""
-GRANT_RE='^[[:space:]]+packages:[[:space:]]*read[[:space:]]*$'
+# A job's permission entry sits at exactly six spaces in the rendered file; the lines of a step's script sit deeper, so
+# a script that writes such a line (a heredoc) is no grant.
+GRANT_RE='^      packages: read$'
 
 # base_workflow: reads the workflow this run executes, once, at GITHUB_SHA, and takes both its blob id and its text
 # from that one answer. The grant is read from that text, never from project.json. Missing, empty or undecodable
 # content refuses the run.
 base_workflow() {
-  local ans text
+  local ans text content again
   ans=$(gh api --hostname "$GH_HOSTNAME" "repos/$GITHUB_REPOSITORY/contents/$WORKFLOW?ref=$GITHUB_SHA" 2> /dev/null) \
     || { refuse "cannot read the on-demand workflow at $GITHUB_SHA"; return 1; }
   BASE_BLOB=$(jq -r '.sha | strings' <<< "$ans" 2> /dev/null)
   [[ $BASE_BLOB =~ $SHA_RE ]] || { refuse "the on-demand workflow at $GITHUB_SHA has no blob id"; return 1; }
-  text=$(jq -r '.content | strings' <<< "$ans" 2> /dev/null | base64 --decode 2> /dev/null)
+  content=$(jq -r '.content | strings' <<< "$ans" 2> /dev/null)
+  # The decoder's own status decides: GNU prints what it decoded before failing, BSD may accept a truncated tail
+  # without failing, so the text must also re-encode to exactly the content (newlines aside).
+  text=$(base64 --decode <<< "$content" 2> /dev/null && printf x) \
+    || { refuse "the on-demand workflow at $GITHUB_SHA could not be read"; return 1; }
+  text=${text%x}
+  again=$(printf %s "$text" | base64 | tr -d '\n')
+  [[ -n $content && $again == "$(tr -d '\n' <<< "$content")" ]] \
+    || { refuse "the on-demand workflow at $GITHUB_SHA could not be read"; return 1; }
   # A rendered workflow always names itself; text without that line is not the workflow, so the grant is unknown.
   grep -aqx 'name: gate on demand' <<< "$text" \
     || { refuse "the on-demand workflow at $GITHUB_SHA could not be read"; return 1; }
@@ -138,7 +148,8 @@ declared_mode() {
     || { refuse "the default branch does not declare a valid release_tags block"; return 1; }
   jq -e '.skip_pull_requests == true' <<< "$decl" > /dev/null 2>&1 \
     || { refuse "the default branch does not declare skip_pull_requests"; return 1; }
-  token=$(jq -r '.on_demand_packages_token' <<< "$decl" 2> /dev/null) \
+  # The JSON type decides: the string "true" prints like the boolean.
+  token=$(jq -r '.on_demand_packages_token | if type == "boolean" then tostring else "invalid" end' <<< "$decl" 2> /dev/null) \
     || { refuse "the declaration of on_demand_packages_token cannot be read"; return 1; }
   case $token in
     true) DECLARED_TOKEN=1 ;;
