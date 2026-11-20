@@ -15,6 +15,5 @@
       "before": "docs/api/swagger.json",
       "after": "written by the integrator"
     }
-  ],
-  "maestro": "25429c8"
+  ]
 }

@@ -22,6 +22,5 @@
       "before": "Reads src/a.go",
       "after": "not built after #101 (creates it): it would form a cycle"
     }
-  ],
-  "maestro": "25429c8"
+  ]
 }

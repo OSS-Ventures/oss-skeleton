@@ -1,0 +1,4 @@
+{
+  "verdict": "refused",
+  "reason": "merge.ready: on_consent is the queue's; merge.mode: direct has no queue to promote a draft"
+}

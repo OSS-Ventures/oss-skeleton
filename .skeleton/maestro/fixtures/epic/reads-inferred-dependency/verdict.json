@@ -16,6 +16,5 @@
       "before": "Reads src/model.go",
       "after": "after #102 (creates it)"
     }
-  ],
-  "maestro": "25429c8"
+  ]
 }
