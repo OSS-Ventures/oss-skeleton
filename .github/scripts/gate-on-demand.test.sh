@@ -19,7 +19,7 @@ OUTF=$tmp/gh_output
 : > "$GHLOG"
 
 # A fake gh: logs every call, refuses (exit 2, logged `unpinned`) one without --hostname github.com. A GET answers
-# from $FX, named after the repos/... path with every non-alphanumeric turned into _; a POST logs and exits
+# from $FX (a --jq filter is applied to a JSON object fixture), named after the repos/... path with every non-alphanumeric turned into _; a POST logs and exits
 # FAKE_POST_RC. A set FAKE_GET_RC makes a GET answer a 403 error body and exit with it.
 cat > "$tmp/bin/gh" <<'F'
 #!/bin/sh
@@ -28,14 +28,22 @@ case " $* " in *" --hostname github.com "*) ;; *) echo unpinned >> "$FAKE_GH_LOG
 [ "$1" = api ] || exit 2
 path=""
 post=""
+jqf=""
+prev=""
 for a; do
   case $a in repos/*) path=$a ;; esac
   [ "$a" = POST ] && post=1
+  [ "$prev" = --jq ] && jqf=$a
+  prev=$a
 done
 if [ -n "$post" ]; then exit "${FAKE_POST_RC:-0}"; fi
 if [ -n "${FAKE_GET_RC:-}" ]; then echo '{"message": "Forbidden", "status": "403"}'; exit "$FAKE_GET_RC"; fi
 f="$FX/$(printf %s "$path" | tr -c A-Za-z0-9 _)"
-[ -f "$f" ] && { cat "$f"; exit 0; }
+# a --jq filter applies to a JSON object answer, as the real gh does; any other fixture is the printed answer
+if [ -f "$f" ]; then
+  if [ -n "$jqf" ] && [ "$(head -c1 "$f")" = "{" ]; then jq -r "$jqf" "$f"; exit $?; fi
+  cat "$f"; exit 0
+fi
 exit 1
 F
 chmod +x "$tmp/bin/gh"
@@ -56,12 +64,27 @@ pr_fx() {
   printf '{"state": "%s", "base": {"ref": "%s", "repo": {"full_name": "%s"}}, "head": {"sha": "%s"}}\n' "$2" "$4" "$3" "$5" \
     > "$FX/$(printf %s "repos/$REPO/pulls/$1" | tr -c A-Za-z0-9 _)"
 }
-# blob_fx <ref> <answer>: what the contents API's `--jq .sha` prints for the on-demand workflow at <ref> (the fake
-# gh ignores --jq, so the fixture is the printed answer); a ref with no fixture is a failed read (exit 1).
-blob_fx() { printf '%s\n' "$2" > "$FX/$(printf %s "repos/$REPO/contents/$WF?ref=$1" | tr -c A-Za-z0-9 _)"; }
+# The on-demand workflow's text at the default branch's commit: without and with the `packages: read` grant.
+WF_PLAIN=$'name: gate on demand\njobs:\n  gate:\n    permissions:\n      contents: read\n'
+WF_GRANT=$'name: gate on demand\njobs:\n  gate:\n    permissions:\n      contents: read\n      packages: read\n'
+BASEWF=$WF_PLAIN
+fx_path() { printf %s "repos/$REPO/contents/$WF?ref=$1" | tr -c A-Za-z0-9 _; }
+# blob_fx <ref> <answer>: for the head, what the contents API's `--jq .sha` prints for the on-demand workflow at <ref>
+# (the fake gh ignores --jq, so the fixture is the printed answer). For the default branch's commit the run reads the
+# whole answer, so the fixture is {"sha": <answer>, "content": <base64 of $BASEWF>}; basefx_raw writes any answer.
+# A ref with no fixture is a failed read (exit 1).
+blob_fx() {
+  if [[ $1 == "$DEFAULT_SHA" ]]; then
+    jq -n --arg s "$2" --arg c "$(printf %s "$BASEWF" | base64)" '{sha: $s, content: $c}' > "$FX/$(fx_path "$1")"
+  else
+    printf '%s\n' "$2" > "$FX/$(fx_path "$1")"
+  fi
+}
+basefx_raw() { printf '%s\n' "$1" > "$FX/$(fx_path "$DEFAULT_SHA")"; }
+base_rm() { rm -f "$FX/$(fx_path "$DEFAULT_SHA")"; }
 # same_blobs: the default branch's commit and the head both hold the one blob.
 same_blobs() { blob_fx "$DEFAULT_SHA" "$BLOB"; blob_fx "$SHA" "$BLOB"; }
-reset() { : > "$GHLOG"; : > "$OUTF"; rm -f "$FX"/*; decl "$GOOD_DECL"; }
+reset() { : > "$GHLOG"; : > "$OUTF"; rm -f "$FX"/*; decl "$GOOD_DECL"; BASEWF=$WF_PLAIN; blob_fx "$DEFAULT_SHA" "$BLOB"; }
 # run <var=val...> -- <args>: the script in the throwaway tree, clean environment.
 run() {
   local e=()
@@ -126,7 +149,7 @@ pr_fx 7 open other/app main "$SHA"; expect "resolve, another base repository" 1 
 pr_fx 7 open "$REPO" release "$SHA"; expect "resolve, another base ref" 1 rv
 pr_fx 7 open "$REPO" main "${SHA:0:7}"; expect "resolve, short sha" 1 rv
 pr_fx 7 open "$REPO" main "$(printf %s "$SHA" | tr a-f A-F)"; expect "resolve, uppercase sha" 1 rv
-rm -f "$FX"/*; expect "resolve, pull request unreadable" 1 rv
+rm -f "$FX"/*; blob_fx "$DEFAULT_SHA" "$BLOB"; expect "resolve, pull request unreadable" 1 rv
 [[ ! -s $OUTF ]] || fail "refusals wrote GITHUB_OUTPUT"
 pr_fx 7 open "$REPO" main "$SHA"
 same_blobs
@@ -137,10 +160,9 @@ expect "resolve, green" 0 rv
   || fail "resolve, green: GITHUB_OUTPUT is not number= and sha= once each"
 [[ $(grep -c . "$GHLOG") -eq 3 ]] || fail "resolve, green: not one pull request read and two contents reads"
 [[ $(grep -c "/pulls/7\$" "$GHLOG") -eq 1 ]] || fail "resolve, green: the pull request is not read exactly once"
-[[ $(sed -n 1p "$GHLOG") == *"/pulls/7" ]] || fail "resolve, green: a contents read came before the pull request read"
-[[ $(sed -n 2p "$GHLOG") == *"contents/$WF?ref=$DEFAULT_SHA "* && $(sed -n 3p "$GHLOG") == *"contents/$WF?ref=$SHA "* ]] \
-  || fail "resolve, green: the contents reads are not the default branch's commit then the head"
-grep -q -- '--jq .sha' "$GHLOG" || fail "resolve, green: the blob id is not read through --jq .sha"
+[[ $(sed -n 1p "$GHLOG") == *"contents/$WF?ref=$DEFAULT_SHA"* && $(sed -n 2p "$GHLOG") == *"/pulls/7" && $(sed -n 3p "$GHLOG") == *"contents/$WF?ref=$SHA "* ]] \
+  || fail "resolve, green: the reads are not the default branch's workflow, the pull request, then the head's workflow"
+grep -q -- '--jq .sha' "$GHLOG" || fail "resolve, green: the head's blob id is not read through --jq .sha"
 
 # ---- resolve: the on-demand workflow of the head is the default branch's ----
 reset; pr_fx 7 open "$REPO" main "$SHA"
@@ -152,7 +174,7 @@ grep -q 'needs the local gate' "$tmp/err" || fail "resolve, workflow differs: th
 reset; pr_fx 7 open "$REPO" main "$SHA"; blob_fx "$DEFAULT_SHA" "$BLOB"
 expect "resolve, head's workflow missing (404)" 1 rv
 [[ ! -s $OUTF ]] || fail "resolve, head's workflow missing: wrote GITHUB_OUTPUT"
-reset; pr_fx 7 open "$REPO" main "$SHA"; blob_fx "$SHA" "$BLOB"
+reset; pr_fx 7 open "$REPO" main "$SHA"; base_rm; blob_fx "$SHA" "$BLOB"
 expect "resolve, default branch's read failing" 1 rv
 [[ ! -s $OUTF ]] || fail "resolve, default branch's read failing: wrote GITHUB_OUTPUT"
 for bad in '' 'null' "${BLOB:0:39}" "${BLOB}0" "$(printf %s "$BLOB" | tr 1 A)" '[{"sha": "x"}]'; do
@@ -176,10 +198,123 @@ done
 # no contents call before the earlier checks pass: a closed pull request is read once and nothing else
 reset; pr_fx 7 closed "$REPO" main "$SHA"; same_blobs
 expect "resolve, closed, no contents read" 1 rv
-[[ $(grep -c . "$GHLOG") -eq 1 ]] || fail "resolve, closed: a contents call followed a refused pull request"
+[[ $(grep -c . "$GHLOG") -eq 2 && $(grep -c "ref=$SHA" "$GHLOG") -eq 0 ]] || fail "resolve, closed: a head's contents call followed a refused pull request"
 reset; pr_fx 7 open "$REPO" main "${SHA:0:7}"; same_blobs
 expect "resolve, short head sha, no contents read" 1 rv
-[[ $(grep -c . "$GHLOG") -eq 1 ]] || fail "resolve, short head sha: a contents call followed a refused head"
+[[ $(grep -c . "$GHLOG") -eq 2 && $(grep -c "ref=${SHA:0:7}" "$GHLOG") -eq 0 ]] || fail "resolve, short head sha: a head's contents call followed a refused head"
+
+# ---- resolve: a fork's head, when the project accepted the packages token ----
+# head_fx <number> <head repository: owner/name, or null> <sha>: a pull request answer with its head repository.
+head_fx() {
+  local repo=null
+  [[ $2 == null ]] || repo="{\"full_name\": \"$2\"}"
+  printf '{"state": "open", "base": {"ref": "main", "repo": {"full_name": "%s"}}, "head": {"sha": "%s", "repo": %s}}\n' "$REPO" "$3" "$repo" \
+    > "$FX/$(printf %s "repos/$REPO/pulls/$1" | tr -c A-Za-z0-9 _)"
+}
+TOKEN_DECL='{"version": 3, "toolchain": {"profiles": {"base": [{"run": ["npm ci"], "packages_token": true}]}}, "release_tags": {"workflow": ".github/workflows/gate.yml", "kinds": ["production"], "required_jobs": ["tag verdict"], "skip_default_branch_push": true, "skip_pull_requests": true, "on_demand_packages_token": true}}'
+GRANTED_RESET() { reset; decl "$TOKEN_DECL"; BASEWF=$WF_GRANT; }
+GRANTED_RESET; head_fx 7 other/app "$SHA"; same_blobs; : > "$GHLOG"
+expect "resolve, token accepted, a fork's head" 1 rv
+grep -q 'local gate' "$tmp/err" && grep -q 'fork' "$tmp/err" || fail "resolve, a fork's head: the line does not name the fork and the local gate"
+[[ $(grep -c . "$GHLOG") -eq 2 && $(sed -n 1p "$GHLOG") == *"contents/$WF?ref=$DEFAULT_SHA"* && $(sed -n 2p "$GHLOG") == *"/pulls/7" ]] \
+  || fail "resolve, a fork's head: not exactly the base workflow read then the pull request read (no read of the head's content)"
+[[ ! -s $OUTF ]] || fail "resolve, a fork's head: wrote GITHUB_OUTPUT"
+GRANTED_RESET; head_fx 7 null "$SHA"; same_blobs; : > "$GHLOG"
+expect "resolve, token accepted, a null head repository" 1 rv
+[[ $(grep -c . "$GHLOG") -eq 2 && $(grep -c "ref=$SHA" "$GHLOG") -eq 0 && ! -s $OUTF ]] || fail "resolve, a null head repository: a head's contents call or an output followed"
+GRANTED_RESET; pr_fx 7 open "$REPO" main "$SHA"; same_blobs
+expect "resolve, token accepted, a head with no repository field" 1 rv
+GRANTED_RESET; head_fx 7 "$REPO" "$SHA"; same_blobs
+expect "resolve, token accepted, a same-repository head (must remain allowed)" 0 rv
+[[ $(grep -c '^number=7$' "$OUTF") -eq 1 && $(grep -c "^sha=$SHA\$" "$OUTF") -eq 1 ]] || fail "resolve, same-repository head: no number= and sha="
+reset; head_fx 7 other/app "$SHA"; same_blobs
+expect "resolve, no token key, a fork's head resolves as today (must remain allowed)" 0 rv
+[[ $(grep -c "^sha=$SHA\$" "$OUTF") -eq 1 ]] || fail "resolve, no token key, a fork's head: no sha="
+reset; head_fx 7 null "$SHA"; same_blobs
+expect "resolve, no token key, a null head repository resolves as today (must remain allowed)" 0 rv
+
+# ---- resolve: the grant is read from the executing workflow, and must agree with the declaration ----
+drift() { grep -q 'drift' "$tmp/err" && grep -q 'make skeleton-render' "$tmp/err"; }
+reset; BASEWF=$WF_GRANT; head_fx 7 other/app "$SHA"; same_blobs; : > "$GHLOG"
+expect "resolve, workflow grants, declaration off, a fork's head" 1 rv
+drift || fail "resolve, grant without declaration, fork: the line does not name the drift and make skeleton-render"
+[[ $(grep -c . "$GHLOG") -eq 1 && ! -s $OUTF ]] || fail "resolve, grant without declaration, fork: a call after the base read, or an output"
+reset; BASEWF=$WF_GRANT; head_fx 7 "$REPO" "$SHA"; same_blobs; : > "$GHLOG"
+expect "resolve, workflow grants, declaration off, a same-repository head (drift refuses everything)" 1 rv
+drift || fail "resolve, grant without declaration, same repository: the line does not name the drift"
+[[ $(grep -c . "$GHLOG") -eq 1 && ! -s $OUTF ]] || fail "resolve, grant without declaration, same repository: a call after the base read, or an output"
+GRANTED_RESET; BASEWF=$WF_PLAIN; head_fx 7 "$REPO" "$SHA"; same_blobs; : > "$GHLOG"
+expect "resolve, declaration on, workflow not granting" 1 rv
+drift || fail "resolve, declaration without grant: the line does not name the drift"
+[[ $(grep -c . "$GHLOG") -eq 1 && ! -s $OUTF ]] || fail "resolve, declaration without grant: a call after the base read, or an output"
+for bad in '' 'null' 'not base64 !!!'; do
+  reset; head_fx 7 "$REPO" "$SHA"; same_blobs
+  jq -n --arg s "$BLOB" --arg c "$bad" '{sha: $s, content: $c}' > "$FX/$(fx_path "$DEFAULT_SHA")"
+  expect "resolve, workflow content '$bad'" 1 rv
+  grep -q 'could not be read' "$tmp/err" || fail "resolve, workflow content '$bad': the line does not say the workflow could not be read"
+  [[ ! -s $OUTF ]] || fail "resolve, workflow content '$bad': wrote GITHUB_OUTPUT"
+done
+reset; head_fx 7 "$REPO" "$SHA"; same_blobs
+jq -n --arg s "$BLOB" '{sha: $s}' > "$FX/$(fx_path "$DEFAULT_SHA")"
+expect "resolve, workflow content missing" 1 rv
+grep -q 'could not be read' "$tmp/err" || fail "resolve, workflow content missing: the line does not say the workflow could not be read"
+# both on: a same-repository head resolves, a fork's head is refused
+GRANTED_RESET; head_fx 7 "$REPO" "$SHA"; same_blobs
+expect "resolve, declaration on and workflow granting, a same-repository head (must remain allowed)" 0 rv
+[[ $(grep -c "^sha=$SHA\$" "$OUTF") -eq 1 ]] || fail "resolve, both on, same repository: no sha="
+GRANTED_RESET; head_fx 7 other/app "$SHA"; same_blobs
+expect "resolve, declaration on and workflow granting, a fork's head" 1 rv
+# both off: a fork's head resolves as today
+reset; head_fx 7 other/app "$SHA"; same_blobs
+expect "resolve, declaration off and workflow not granting, a fork's head (must remain allowed)" 0 rv
+# a wrapped (multi-line) base64 content decodes
+reset; head_fx 7 "$REPO" "$SHA"; same_blobs
+jq -n --arg s "$BLOB" --arg c "$(printf %s "$WF_PLAIN" | base64 | fold -w 8)" '{sha: $s, content: $c}' > "$FX/$(fx_path "$DEFAULT_SHA")"
+expect "resolve, wrapped base64 content (must remain allowed)" 0 rv
+# the grant is a job's permission entry, at the six spaces the renderer writes it: a step's script line sits deeper
+WF_DEEP=$'name: gate on demand\njobs:\n  gate:\n    steps:\n      - run: |\n          cat > p.yml <<EOT\n            packages: read\n          EOT\n'
+reset; BASEWF=$WF_DEEP; head_fx 7 other/app "$SHA"; same_blobs
+expect "resolve, 'packages: read' only in a step's script, declaration off, a fork's head (must remain allowed)" 0 rv
+[[ $(grep -c "^sha=$SHA\$" "$OUTF") -eq 1 ]] || fail "resolve, packages line in a script: no sha="
+GRANTED_RESET; BASEWF=$WF_GRANT; head_fx 7 "$REPO" "$SHA"; same_blobs
+expect "resolve, six-space grant, declaration on, a same-repository head" 0 rv
+reset; BASEWF=$WF_GRANT; head_fx 7 "$REPO" "$SHA"; same_blobs
+expect "resolve, six-space grant, declaration off" 1 rv
+drift || fail "resolve, six-space grant, declaration off: not the drift line"
+GRANTED_RESET; BASEWF=$WF_DEEP; head_fx 7 "$REPO" "$SHA"; same_blobs
+expect "resolve, deep packages line only, declaration on" 1 rv
+drift || fail "resolve, deep packages line only, declaration on: not the drift line"
+# a grant the renderer would never spell this way still counts as a grant: unknown reads as granted, never as absent
+for odd in '      packages: read ' '      packages: "read"' '      packages: read # why' '      packages: write' \
+           '      "packages": read' '    permissions: {contents: read, packages: read}' '  packages: read'; do
+  reset; BASEWF=$'name: gate on demand\njobs:\n  gate:\n    permissions:\n'"$odd"$'\n'; head_fx 7 other/app "$SHA"; same_blobs
+  expect "resolve, a grant spelled '$odd', declaration off, a fork's head" 1 rv
+  drift || fail "resolve, a grant spelled '$odd': not the drift line"
+  [[ ! -s $OUTF ]] || fail "resolve, a grant spelled '$odd': wrote GITHUB_OUTPUT"
+done
+# a decoder that fails after a valid prefix refuses, whatever it printed before failing
+good64=$(printf %s "$WF_PLAIN" | base64 | tr -d '\n')
+for tail in '!!!!' '=' 'A' 'AAA' '@'; do
+  reset; head_fx 7 "$REPO" "$SHA"; same_blobs
+  jq -n --arg s "$BLOB" --arg c "$good64$tail" '{sha: $s, content: $c}' > "$FX/$(fx_path "$DEFAULT_SHA")"
+  expect "resolve, valid base64 prefix then '$tail'" 1 rv
+  grep -q 'could not be read' "$tmp/err" || fail "resolve, valid prefix then '$tail': not 'could not be read' ($(cat "$tmp/err"))"
+  [[ ! -s $OUTF ]] || fail "resolve, valid prefix then '$tail': wrote GITHUB_OUTPUT"
+done
+# the declaration's key must be exactly true or false: a reader answering anything else is refused
+real_reader=$tree/.skeleton/render_tags.py
+cp "$real_reader" "$tmp/render_tags.real"
+for val in '"maybe"' '1' 'None' '[]' '"true"' '"false"'; do
+  printf 'import json\nprint(json.dumps({"skip_pull_requests": True, "on_demand_packages_token": %s}))\n' "$val" > "$real_reader"
+  reset; head_fx 7 "$REPO" "$SHA"; same_blobs; : > "$GHLOG"
+  expect "resolve, declaration key is $val" 1 rv
+  grep -q 'neither true nor false' "$tmp/err" || fail "resolve, declaration key $val: the refusal line is not 'neither true nor false' ($(cat "$tmp/err"))"
+  [[ ! -s $OUTF ]] || fail "resolve, declaration key $val: wrote GITHUB_OUTPUT"
+done
+printf 'import json\nprint(json.dumps({"skip_pull_requests": True, "on_demand_packages_token": False}))\n' > "$real_reader"
+reset; head_fx 7 "$REPO" "$SHA"; same_blobs
+expect "resolve, declaration key literally false (must remain allowed)" 0 rv
+cp "$tmp/render_tags.real" "$real_reader"
 
 # ---- post: withheld on any result but success ----
 reset

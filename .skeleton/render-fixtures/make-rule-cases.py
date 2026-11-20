@@ -972,6 +972,22 @@ for rule, key, reason, gate in TAGS_ONLY_BESIDE:
            dict(rt(skip_default_branch_push=True, skip_pull_requests=True), gate=gate),
            dict(rt(skip_default_branch_push=True, skip_pull_requests=False), gate=gate))
 
+# release_tags.on_demand_packages_token: the key needs the tags-only mode and a step carrying `packages_token`.
+def rt_packages(**kw):
+    c = with_base(run_step(packages_token=True))
+    c["release_tags"] = dict(dict(RT, skip_default_branch_push=True, skip_pull_requests=True), **kw)
+    return c
+rt_add("on-demand-token-not-bool", "release_tags.on_demand_packages_token: must be `true` or `false`",
+       rt_packages(on_demand_packages_token="true"), rt_packages(on_demand_packages_token=True))
+rt_add("on-demand-token-without-skip-prs",
+       "release_tags.on_demand_packages_token: needs `skip_pull_requests`: only the on-demand gate run takes the token",
+       rt_packages(skip_pull_requests=False, on_demand_packages_token=True),
+       rt_packages(on_demand_packages_token=True))
+rt_add("on-demand-token-without-step",
+       "release_tags.on_demand_packages_token: needs a toolchain step with `packages_token`: there is no token to hand over",
+       dict(rt(skip_default_branch_push=True, skip_pull_requests=True, on_demand_packages_token=True)),
+       rt_packages(on_demand_packages_token=True))
+
 idir, adir = os.path.join(root, "invalid"), os.path.join(root, "allowed")
 def dump(obj):
     return obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False, indent=2) + "\n"

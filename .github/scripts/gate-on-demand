@@ -9,11 +9,17 @@
 #                            declares `skip_pull_requests: true` through .skeleton/render_tags.py; the pull request is open, its base is this
 #                            repository's $DEFAULT_BRANCH, and its head.sha is 40 lowercase hex; the git blob of
 #                            the on-demand workflow (WORKFLOW) is the same at GITHUB_SHA and at the head, read as
-#                            data from the contents API, never executed. The run installs what the default
+#                            data from the contents API, never executed. The grant is read from the workflow that
+#                            runs: its text, from the one contents answer at GITHUB_SHA, holds a `packages: read` line
+#                            or not, and a disagreement with the declaration, or text that cannot be read, refuses
+#                            the run. The run installs what the default
 #                            branch's file says (toolchain, runner, shards, pins), so a head that changes that file
 #                            was never tested under its own configuration: refused, it needs the local gate. No gh
-#                            call happens before the declaration is read, and none of the two contents reads before
-#                            the pull request read has passed. Appends number= and sha= to $GITHUB_OUTPUT, once
+#                            call happens before the declaration is read; the reads then go in this order: the
+#                            workflow at GITHUB_SHA, the pull request, the head's workflow blob, the last only after
+#                            the pull request read has passed. With the grant (workflow and declaration agreeing), a
+#                            head whose repository is not this one (a null one included) is refused, right after that read.
+#                            Appends number= and sha= to $GITHUB_OUTPUT, once
 #                            each.
 #   gate-on-demand post      post $CONTEXT as `success` on TESTED_SHA, only when RESOLVE_RESULT, HARNESS_RESULT and
 #                            MAKE_ALL_RESULT are each exactly `success` and the pull request still is open, still
@@ -65,13 +71,18 @@ need() {
   done
 }
 
-# pull_head <number>: prints head.sha when the pull request is open and based on this repository's DEFAULT_BRANCH.
+# pull_head <number> [own_repo_only]: prints head.sha when the pull request is open and based on this repository's
+# DEFAULT_BRANCH; with a second argument, also only when head.repo is this repository (a null one is a fork's).
 pull_head() {
   local ans sha
   ans=$(gh api --hostname "$GH_HOSTNAME" "repos/$GITHUB_REPOSITORY/pulls/$1" 2> /dev/null) || { refuse "cannot read the pull request"; return 1; }
   jq -e --arg r "$GITHUB_REPOSITORY" --arg b "$DEFAULT_BRANCH" 'type == "object" and .state == "open"
       and .base.repo.full_name == $r and .base.ref == $b' <<< "$ans" > /dev/null 2>&1 \
     || { refuse "the pull request is not open on this repository's $DEFAULT_BRANCH"; return 1; }
+  if [[ -n ${2:-} ]]; then
+    jq -e --arg r "$GITHUB_REPOSITORY" '.head.repo.full_name == $r' <<< "$ans" > /dev/null 2>&1 \
+      || { refuse "the pull request head is not on this repository (a fork's): the packages token is never handed to it, it needs the local gate"; return 1; }
+  fi
   sha=$(jq -r '.head.sha | strings' <<< "$ans" 2> /dev/null)
   [[ $sha =~ $SHA_RE ]] || { refuse "the pull request head is not a full commit id"; return 1; }
   printf '%s\n' "$sha"
@@ -87,21 +98,73 @@ blob_of() {
   printf '%s\n' "$blob"
 }
 
+# Set by base_workflow: the git blob id of the on-demand workflow at GITHUB_SHA, and whether its text grants
+# `packages: read` (1) or not (0).
+BASE_BLOB=""
+WORKFLOW_GRANTS=""
+# A permission entry sits at two spaces (the workflow's) or six (a job's) in a workflow; the lines of a step's script
+# sit deeper, so a script that writes such a line (a heredoc) is no grant. Any `packages` entry there, or one inside a
+# flow-style `permissions:` mapping, counts as a grant whatever its value or spelling: what is not recognised reads
+# as granted, never as absent, so a fork's head is refused.
+GRANT_RE='^(  |      )["'"'"']?packages["'"'"']?[[:space:]]*:|permissions:[[:space:]]*[{].*packages'
+
+# base_workflow: reads the workflow this run executes, once, at GITHUB_SHA, and takes both its blob id and its text
+# from that one answer. The grant is read from that text, never from project.json. Missing, empty or undecodable
+# content refuses the run.
+base_workflow() {
+  local ans text content again
+  ans=$(gh api --hostname "$GH_HOSTNAME" "repos/$GITHUB_REPOSITORY/contents/$WORKFLOW?ref=$GITHUB_SHA" 2> /dev/null) \
+    || { refuse "cannot read the on-demand workflow at $GITHUB_SHA"; return 1; }
+  BASE_BLOB=$(jq -r '.sha | strings' <<< "$ans" 2> /dev/null)
+  [[ $BASE_BLOB =~ $SHA_RE ]] || { refuse "the on-demand workflow at $GITHUB_SHA has no blob id"; return 1; }
+  content=$(jq -r '.content | strings' <<< "$ans" 2> /dev/null)
+  # The decoder's own status decides: GNU prints what it decoded before failing, BSD may accept a truncated tail
+  # without failing, so the text must also re-encode to exactly the content (newlines aside).
+  text=$(base64 --decode <<< "$content" 2> /dev/null && printf x) \
+    || { refuse "the on-demand workflow at $GITHUB_SHA could not be read"; return 1; }
+  text=${text%x}
+  again=$(printf %s "$text" | base64 | tr -d '\n')
+  [[ -n $content && $again == "$(tr -d '\n' <<< "$content")" ]] \
+    || { refuse "the on-demand workflow at $GITHUB_SHA could not be read"; return 1; }
+  # A rendered workflow always names itself; text without that line is not the workflow, so the grant is unknown.
+  grep -aqx 'name: gate on demand' <<< "$text" \
+    || { refuse "the on-demand workflow at $GITHUB_SHA could not be read"; return 1; }
+  if grep -aEq "$GRANT_RE" <<< "$text"; then WORKFLOW_GRANTS=1; else WORKFLOW_GRANTS=0; fi
+}
+
 # same_workflow <head sha>: the on-demand workflow is the one the default branch has, the one this run executes.
 same_workflow() {
-  local base head
-  base=$(blob_of "$GITHUB_SHA") || return 1
+  local head
   head=$(blob_of "$1") || return 1
-  [[ $base == "$head" ]] \
+  [[ $BASE_BLOB == "$head" ]] \
     || { refuse "this pull request changes the on-demand workflow (its toolchain, runner, shards or pins): it needs the local gate"; return 1; }
 }
 
+# Set by declared_mode: whether project.json says the project accepted, in writing, that the run's own packages
+# token reaches the gate job (1) or not (0).
+DECLARED_TOKEN=""
+
 declared_mode() {
-  local decl
+  local decl token
   decl=$(python3 -I "$READER" --declaration "$ROOT/.skeleton/project.json" 2> /dev/null) \
     || { refuse "the default branch does not declare a valid release_tags block"; return 1; }
   jq -e '.skip_pull_requests == true' <<< "$decl" > /dev/null 2>&1 \
     || { refuse "the default branch does not declare skip_pull_requests"; return 1; }
+  # The JSON type decides: the string "true" prints like the boolean.
+  token=$(jq -r '.on_demand_packages_token | if type == "boolean" then tostring else "invalid" end' <<< "$decl" 2> /dev/null) \
+    || { refuse "the declaration of on_demand_packages_token cannot be read"; return 1; }
+  case $token in
+    true) DECLARED_TOKEN=1 ;;
+    false) DECLARED_TOKEN=0 ;;
+    *) refuse "on_demand_packages_token is neither true nor false"; return 1 ;;
+  esac
+}
+
+# The workflow that runs and project.json must agree on the grant: a fork's head is refused on the workflow's own
+# grant, so a disagreement refuses every pull request before any candidate can start.
+agree_on_grant() {
+  [[ $WORKFLOW_GRANTS == "$DECLARED_TOKEN" ]] \
+    || { refuse "drift: the on-demand workflow and project.json disagree on the packages token grant, run make skeleton-render"; return 1; }
 }
 
 cmd_resolve() {
@@ -113,7 +176,9 @@ cmd_resolve() {
   [[ $GITHUB_REF == "refs/heads/$DEFAULT_BRANCH" ]] || { refuse "not run from the default branch"; return 1; }
   [[ ${GATE_ON_DEMAND_PR:-} =~ $PR_RE ]] || { refuse "the pull request number is not a plain number"; return 1; }
   declared_mode || return 1
-  sha=$(pull_head "$GATE_ON_DEMAND_PR") || return 1
+  base_workflow || return 1
+  agree_on_grant || return 1
+  sha=$(pull_head "$GATE_ON_DEMAND_PR" "$([[ $WORKFLOW_GRANTS == 1 ]] && echo 1)") || return 1
   same_workflow "$sha" || return 1
   { printf 'number=%s\n' "$GATE_ON_DEMAND_PR"; printf 'sha=%s\n' "$sha"; } >> "$GITHUB_OUTPUT" \
     || { refuse "cannot write GITHUB_OUTPUT"; return 1; }

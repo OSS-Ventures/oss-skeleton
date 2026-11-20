@@ -1,0 +1,44 @@
+{
+  "version": 3,
+  "toolchain": {
+    "profiles": {
+      "base": [
+        {
+          "name": "Install dependencies",
+          "cwd": "web",
+          "run": [
+            "env \"pnpm_config_//npm.pkg.github.com/:_authToken=$GITHUB_PACKAGES_TOKEN\" pnpm install --frozen-lockfile"
+          ]
+        },
+        {
+          "name": "Install dependencies",
+          "cwd": "api",
+          "packages_token": true,
+          "run": [
+            "env \"pnpm_config_//npm.pkg.github.com/:_authToken=$GITHUB_PACKAGES_TOKEN\" pnpm install --frozen-lockfile"
+          ]
+        }
+      ],
+      "gate": [
+        {
+          "name": "Start a database",
+          "run": [
+            "echo db"
+          ]
+        }
+      ]
+    }
+  },
+  "release_tags": {
+    "workflow": ".github/workflows/ci.yml",
+    "kinds": [
+      "staging"
+    ],
+    "required_jobs": [
+      "coverage"
+    ],
+    "skip_default_branch_push": true,
+    "skip_pull_requests": true,
+    "on_demand_packages_token": true
+  }
+}
