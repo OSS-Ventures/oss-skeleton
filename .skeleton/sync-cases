@@ -68,6 +68,8 @@ check "BATCH_STAMP_MAX='$bad' is refused before anything is written" '[ $rc -ne 
 check "Codex rules under a symlinked directory the helper must rewrite are refused, untouched" '[ $rc -ne 0 ] && grep -q ".codex/rules/default.rules" "$TMP/out" && grep -q symlink "$TMP/out" && [ "$(cat "$TMP/elsewhere-codex/rules/default.rules")" = "# ours" ]'
 check "Codex rules under a symlinked directory, block current, are refused too, untouched" '[ $rc -ne 0 ] && grep -q symlink "$TMP/out" && cmp -s "$TMP/skel/.codex/rules/default.rules" "$TMP/elsewhere-codex/rules/default.rules"'
 check "a .gitignore section between generic skeleton markers is kept, the block appended after it" '[ $rc -eq 0 ] && [ "$(cat "$TMP/proj/.gitignore")" = "# skeleton:begin node_modules/ # skeleton:end  $GI_WANT" ]'
+check "a CR-only change is previewed as a write but not as an edit" 'grep -qx "  would write: docs/guide.md" "$TMP/out" && ! grep -q "would put back an edit: docs/guide.md" "$TMP/out"'
+check "a CR-only change names no discarded edit in the real sync (must remain allowed)" '! grep -q "discarded a local edit" "$TMP/out"'
 check "a Codex cap under docs-check's default is the figure the root line gives for what Codex reads, never the default" 'grep -qF "past the 500 bytes Codex reads of AGENTS.md" "$TMP/out" && grep -q "AGENTS.md is [0-9]* bytes, over the 1000 docs-check allows (Codex reads only 500 of it)" "$TMP/out" && ! grep -q "over the 1000 Codex reads of it" "$TMP/out"'
 check "a Codex helper refusal refuses the sync, naming the file" '[ $rc -ne 0 ] && grep -q "default.rules" "$TMP/out" && grep -q "deny rule" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
 check "a Codex upstream copy holding the project's own bytes on a first sync refuses" '[ $rc -ne 0 ] && grep -q ".skeleton/upstream/.codex/rules/default.rules — the project'"'"'s own content" "$TMP/out" && untouched'
@@ -149,6 +151,7 @@ check "a lockless template copy keeps a ledger file it cannot prove unchanged" '
 check "a lockless template copy still needs the flag" '[ $rc -ne 0 ] && grep -q -- "--retire g" "$TMP/out"'
 check "a lockless template copy syncs" '[ $rc -eq 0 ]'
 check "a missing final newline after the block survives" '[ $rc -eq 0 ] && grep -q "rule v1" "$TMP/proj/AGENTS.md" && [ "$(tail -c 20 "$TMP/proj/AGENTS.md")" = "tail without newline" ]'
+check "a mode-only change to a locked owned file is previewed as a write and as an edit put back" 'grep -qx "  would write: tools/hook.sh" "$TMP/out" && grep -qx "  would put back an edit: tools/hook.sh" "$TMP/out"'
 check "a mode-only local change is named, and its command shows the mode" '[ $rc -eq 0 ] && [ -n "$cmd" ] && grep -q 100755 "$TMP/lost" && grep -q 100644 "$TMP/lost"'
 check "a module with no stored answer refuses the sync without --features-from" '[ $rc -ne 0 ] && grep -q "have no answer" "$TMP/out" && grep -q "codex (new), lots (new), review (new)" "$TMP/out"'
 check "a newly owned path holding an older skeleton commit's bytes is replaced without refusal (must remain allowed)" '[ $rc -eq 0 ] && grep -qx "shared v2" "$TMP/proj/docs/shared.md" && ! grep -q "shared.md —" "$TMP/out"'
@@ -275,6 +278,7 @@ check "an owned path that is a directory here is refused" '[ $rc -ne 0 ] && grep
 check "an owned path the target ignores is refused" '[ $rc -ne 0 ] && grep -q "tools/hook.sh" "$TMP/out"'
 check "an owned pattern covering a skeleton-only path: the sync succeeds" '[ $rc -eq 0 ]'
 check "an unchanged copy the lock records is deleted" '[ ! -e "$TMP/proj/docs/hist.md" ] && [ ! -e "$TMP/proj/docs/log/a.md" ]'
+check "an unchanged re-sync is handed 3 x $owned_n files in 3 x $(( (owned_n + 1) / 2 )) calls: raw pass on each side plus the lock" '[ "$rs_calls" -eq $(( 3 * ((owned_n + 1) / 2) )) ] && [ "$rs_files" -eq $(( 3 * owned_n )) ]'
 check "an unknown flag is refused with the usage" '[ $rc -ne 0 ] && grep -q "usage:" "$TMP/out"'
 check "an unlocked active file edited here refuses the off even with --retire, its bytes kept" '[ $rc -ne 0 ] && grep -q "edited here" "$TMP/out" && grep -q "ours now" "$TMP/proj/tools/codex/skill.md" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
 check "an unlocked active file holding skeleton bytes refuses the sync without the flag" '[ $rc -ne 0 ] && grep -q "tools/codex/skill.md (module codex)" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
@@ -425,10 +429,12 @@ check "the lock's $owned_n owned files are hashed in $(( (owned_n + chunk - 1) /
 check "the next sync does not raise it again" '[ $rc -eq 0 ] && ! grep -q "$FIELDS_NOTICE" "$TMP/out"'
 check "the next sync names nothing again" '[ $rc -eq 0 ] && ! grep -q "discarded" "$TMP/out"'
 check "the notice says fields are matched by name: one kept under another name counts as missing" 'grep -qF "matched by name; a field kept under another name counts as missing — rename the line to the skeleton'"'"'s field name" "$TMP/out"'
+check "the preview of an unchanged re-sync prints no would write: tools/hook.sh (must remain allowed)" '! grep -q "would write: tools/hook.sh" "$TMP/out"'
 check "the project's lift file is not overwritten by the sync" 'grep -q "safe: tracked" "$TMP/proj/.skeleton/settings-lift"'
 check "the project's own settings are merged, not replaced" '[ $rc -eq 0 ] && grep -q own "$TMP/proj/.claude/settings.json" && grep -q required "$TMP/proj/.claude/settings.json"'
 check "the real manifest seeds the project's spec checker, which ships executable" 'grep -qx "seeded .skeleton/project-spec-check" "$ROOT/.skeleton/manifest" && git -C "$ROOT" ls-files -s .skeleton/project-spec-check | grep -q "^100755"'
 check "the real skeleton syncs into a fresh project" '[ $rc -eq 0 ]'
+check "the real sync names the mode-only edit it discards and restores the bit" 'grep -q "sync: discarded a local edit to tools/hook.sh" "$TMP/out" && [ -x "$TMP/proj/tools/hook.sh" ]'
 check "the refusal prints the questions, as features questions --format text gives them" 'grep -q "^Question: codex ?$" "$TMP/out" && grep -q "^features questions --project .*--format text" "$STUB_LOG"'
 check "the rendered output is what the v3 equivalent renders" 'cmp -s "$TMP/eq-out/wf/a.yml" "$TMP/proj/wf/a.yml"'
 check "the rendered output is what the v3 equivalent renders" 'cmp -s "$TMP/eq-out/wf/a.yml" "$TMP/proj/wf/a.yml"'
@@ -437,6 +443,7 @@ check "the report says a seeded leftover is the project's: port what it needs, t
 check "the report says v2 was rewritten to v3, only the version changed, and names the new optional keys" 'grep -q "sync: .skeleton/project.json: schema v2 rewritten to v3 — only the version changed" "$TMP/out" && grep -q "runs_on and shards" "$TMP/out" && ! grep -q "removed " "$TMP/out"'
 check "the same file as a regular file works (must remain allowed)" '[ $rc -eq 0 ] && grep -qF "lifted by .skeleton/settings-lift: $LIFT_ENTRY (applies to every matching path on this machine)" "$TMP/out"'
 check "the same holds under a folded directory component" '[ $rc -eq 0 ] && [ -f "$TMP/proj/docs/Legacy.md" ]'
+check "the same re-sync under --preview is handed 2 x $owned_n files in 2 x $(( (owned_n + 1) / 2 )) calls" '[ "$rp_calls" -eq $(( 2 * ((owned_n + 1) / 2) )) ] && [ "$rp_files" -eq $(( 2 * owned_n )) ]'
 check "the same stand-in answering correctly gives the default lock (must remain allowed)" '[ $rc -eq 0 ] && cmp -s "$TMP/proj/.skeleton/lock" "$TMP/lock.default"'
 check "the same sync goes through once moves work" '[ $rc -eq 0 ] && grep -q "hook v9" "$TMP/proj/tools/hook.sh" && grep -q "a v9" "$TMP/proj/wf/a.yml"'
 check "the seeded lift file lands as the project's, lifting nothing" 'grep -q "lifts nothing" "$TMP/proj/.skeleton/settings-lift"'
@@ -446,6 +453,7 @@ check "the skeleton's .gitignore, its required block included, ignores none of i
 check "the skeleton's rules are kept for --check, locked" 'cmp -s "$TMP/skel/.codex/rules/default.rules" "$TMP/proj/.skeleton/upstream/.codex/rules/default.rules" && grep -q " .skeleton/upstream/.codex/rules/default.rules$" "$TMP/proj/.skeleton/lock"'
 check "the skeleton-only file is not seeded, its seeded neighbour is" '[ ! -e "$TMP/proj/docs/hist.md" ] && [ -f "$TMP/proj/docs/guide.md" ]'
 check "the skeleton-only file is not shipped, its owned neighbour is" '[ ! -e "$TMP/proj/docs/hist.md" ] && [ -f "$TMP/proj/docs/guide.md" ]'
+check "the stdin hashes of an unchanged re-sync do not grow with three more owned files ($stdin_before, $stdin_after)" '[ "$stdin_before" -eq "$stdin_after" ]'
 check "the sync lists a tracked file the merged block now matches" '[ $rc -eq 0 ] && grep -q "now matches these tracked files" "$TMP/out" && grep -qx "      .env.development" "$TMP/out"'
 check "the sync names the negation it left above the block" 'grep -q "!.env.local" "$TMP/out" && grep -q "below the end marker" "$TMP/out"'
 check "the sync output lists new files too, not only a diff" 'grep -q "?? " "$TMP/out"'
@@ -526,6 +534,7 @@ for f in /usr/bin/* /bin/*; do
 for f in /usr/bin/* /bin/*; do
 for flag in "" --replace-owned; do
 for form in 'override PARALLEL = lint' 'export PARALLEL := lint' 'PARALLEL ::= lint'; do
+for k in 1 2 3; do printf 'extra %s\n' "$k" > "$TMP/skel/tools/extra$k.txt"; done
 for mode in backslash short; do
 for n in 1 2 3; do
 for pair in "sha256sum shasum" "shasum sha256sum"; do

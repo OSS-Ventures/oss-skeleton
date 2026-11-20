@@ -1297,8 +1297,46 @@ note_owned() {  # <rel> <the copy replacing it> <its skeleton path>
         own) OWN+=("$1") ;;
     esac
 }
+# The owned files present here, hashed once in chunks on both sides, in OWNED order
+# (a subsequence of it): equal raw stamps mean equal bytes and x bit, so lost_kind
+# would return at its LF-stamp check and note_owned is skipped, and the preview's
+# differs says no. An absent, linked or newline-named path is not stamped here.
+RAW_PATHS=() RAW_DST=() RAW_SRC=()
 for f in ${OWNED[@]+"${OWNED[@]}"}; do
-    is_seeded "$f" || note_owned "$f" "$TREE/$f" "$f"
+    is_seeded "$f" && continue
+    [ -f "$DST/$f" ] && [ ! -L "$DST/$f" ] || continue
+    case "$f" in *$'\n'*) continue ;; esac
+    RAW_PATHS+=("$f")
+done
+# <dir> <name of the array to fill>: its stamps, in RAW_PATHS order; each line's
+# path must be the one expected, or the sync dies before writing.
+raw_stamps() {
+    local out line i=0
+    out=$(stamps_of "$1" "${RAW_PATHS[@]}") || die "could not stamp the owned files"
+    while IFS= read -r line; do
+        [ "$i" -lt ${#RAW_PATHS[@]} ] && [ "${line#* }" = "${RAW_PATHS[$i]}" ] || die "could not stamp the owned files"
+        eval "$2+=(\"\${line%% *}\")"
+        i=$((i + 1))
+    done <<< "$out"
+    [ "$i" -eq ${#RAW_PATHS[@]} ] || die "could not stamp the owned files"
+}
+if [ ${#RAW_PATHS[@]} -gt 0 ]; then
+    raw_stamps "$DST" RAW_DST
+    raw_stamps "$TREE" RAW_SRC
+fi
+# Sets RAW_SAME for the owned path at the moving index, then advances it.
+RAW_I=0 RAW_SAME=0
+next_raw_same() {
+    [ "${RAW_DST[$RAW_I]}" = "${RAW_SRC[$RAW_I]}" ] && RAW_SAME=1 || RAW_SAME=0
+    RAW_I=$((RAW_I + 1))
+}
+for f in ${OWNED[@]+"${OWNED[@]}"}; do
+    is_seeded "$f" && continue
+    if [ "$RAW_I" -lt ${#RAW_PATHS[@]} ] && [ "${RAW_PATHS[$RAW_I]}" = "$f" ]; then
+        next_raw_same
+        [ "$RAW_SAME" -eq 1 ] && continue
+    fi
+    note_owned "$f" "$TREE/$f" "$f"
 done
 for f in $CODEX; do note_owned "$UPSTREAM/$f" "$TREE/$f" "$f"; done
 # The block and § Project template this project gets: the skeleton's own,
@@ -1375,8 +1413,14 @@ if [ "$PREVIEW" -eq 1 ]; then
         ! present "$1" || [ -L "$DST/$1" ] || ! cmp -s "$2" "$DST/$1" || [ "$(x_bit "$2")" != "$(x_bit "$DST/$1")" ]
     }
     echo "sync --preview: nothing was written. The real sync, with the same flags:"
+    RAW_I=0
     for f in ${OWNED[@]+"${OWNED[@]}"}; do
         is_seeded "$f" && continue
+        if [ "$RAW_I" -lt ${#RAW_PATHS[@]} ] && [ "${RAW_PATHS[$RAW_I]}" = "$f" ]; then
+            next_raw_same
+            [ "$RAW_SAME" -eq 1 ] || echo "  would write: $f"
+            continue
+        fi
         differs "$f" "$TREE/$f" && echo "  would write: $f"
     done
     for p in ${RENDERED[@]+"${RENDERED[@]}"}; do differs "$p" "$GEN/out/$p" && echo "  would write: $p (rendered)"; done
