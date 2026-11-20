@@ -35,6 +35,7 @@ import json
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
 import tempfile
@@ -324,8 +325,31 @@ PROBES = {"path": _probe_path, "settings-hook": _probe_settings_hook, "maestro-f
           "tracked-glob": _probe_tracked_glob, "json-key": _probe_json_key, "agents-heading": _probe_agents_heading}
 
 
+LOCK_SOURCE_LINE = re.compile(rb"source [0-9a-f]{40}")
+
+
+def has_lock(project):
+    """True when <project>/.skeleton/lock is a regular file, not a link, with a `source <sha>` line.
+
+    The same predicate `make doctor` applies; the file is read as bytes, as grep reads it.
+    """
+    path = os.path.join(project, ".skeleton", "lock")
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return False
+        with open(path, "rb") as handle:
+            data = handle.read()
+    except OSError:
+        return False
+    return any(LOCK_SOURCE_LINE.fullmatch(line) for line in data.split(b"\n"))
+
+
 def prefill(slug, catalogue, block, project):
-    """The stored answer, then a strong signal, then weak presence, then the default, flagged."""
+    """The stored answer, then a strong signal, then weak presence, then the default, flagged.
+
+    Weak presence counts only for a project with a lock: a template copy holds every
+    module's files, so with no lock the files prove nothing and the default stands.
+    """
     module = catalogue["modules"][slug]
     entry = (block or {}).get(slug)
     if isinstance(entry, dict) and type(entry.get("on")) is bool:
@@ -334,7 +358,7 @@ def prefill(slug, catalogue, block, project):
     for signal in module["prefill"].get("strong", []):
         if PROBES[signal["kind"]](signal, project):
             return {"answer": True, "today": "oui", "signal": signal["signal_fr"], "source": "strong"}
-    for signal in module["prefill"].get("weak", []):
+    for signal in module["prefill"].get("weak", []) if has_lock(project) else []:
         if PROBES[signal["kind"]](signal, project):
             return {"answer": True, "today": "oui", "signal": "déjà installé : " + signal["signal_fr"], "source": "weak"}
     return {"answer": module["default"], "today": "inconnu", "signal": "à confirmer", "source": "default"}

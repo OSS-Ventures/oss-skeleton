@@ -1154,6 +1154,21 @@ for p in ${RENDERED[@]+"${RENDERED[@]}"}; do
     die "$p was edited here — it matches no skeleton commit — and is about to become rendered by the skeleton, but $PROJECT_JSON is absent, renders no toolchain step, or sets gate.skip_make_all_job (which leaves the make all job no toolchain to render, though the flake check still renders one), so rendering would replace it with the placeholder, and any toolchain steps it carries with it. Put them in $PROJECT_JSON (schema v3 is the header of .skeleton/render in the skeleton), or keep it empty if the project installs nothing, then sync again with --adopt-rendered to overwrite it. Nothing was written."
 done
 
+# SKELETON-ONLY PREFLIGHT, computed once for the preview and the real sync. A
+# skeleton-only path the target holds as a tracked regular file, that no lock
+# records and the ledger does not retire as seeded: GO when it holds bytes any
+# skeleton commit shipped, KEEP when it is the project's own. A synced project
+# holds none, so it pays one `[ -f ]` per path.
+SKONLY_GO=() SKONLY_KEEP=()
+for path in ${SKONLY[@]+"${SKONLY[@]}"}; do
+    [ -f "$DST/$path" ] || continue
+    safe_rel "$path" && ! through_symlink "$path" || continue
+    git -C "$DST" --literal-pathspecs ls-files --error-unmatch -- "$path" >/dev/null 2>&1 || continue
+    [ -n "$(lock_stamp_of "$path")" ] && continue   # the lock walk's own parse: one reading of a lock line
+    ledger_seeded "$path" && continue
+    if skeleton_bytes "$path"; then SKONLY_GO+=("$path"); else SKONLY_KEEP+=("$path"); fi
+done
+
 # Settings: rewritten only when the check says an entry is missing, since a
 # merge normalises the formatting of a file that needed nothing.
 GEN_SETTINGS="" SETTINGS_REPORT="" LIFTED_REPORT=""
@@ -1411,6 +1426,16 @@ if [ "$PREVIEW" -eq 1 ]; then
         in_list "$path" ${WITHHELD[@]+"${WITHHELD[@]}"} && continue
         [ -f "$DST/$path" ] && echo "  would delete: $path (no longer shipped; only if unchanged since the last sync)"
     done <<< "$OLD_LOCK"
+    for path in ${SKONLY_GO[@]+"${SKONLY_GO[@]}"}; do
+        echo "  would delete: $path (skeleton-only, never shipped to projects)"
+    done
+    for path in ${SKONLY_KEEP[@]+"${SKONLY_KEEP[@]}"}; do
+        if [ "$SHALLOW" = true ]; then
+            echo "  would keep: $path (the skeleton checkout is shallow, so the history scan was incomplete and this may still be a skeleton copy: clone the skeleton fully and sync again)"
+        else
+            echo "  would keep: $path (skeleton-only path, the project's own file: it matches no version the skeleton shipped)"
+        fi
+    done
     if [ -n "$SETTINGS_REPORT" ]; then
         printf '%s\n' "$SETTINGS_REPORT" | sed 's/^/  would remove from settings: /'
     fi
@@ -1582,24 +1607,20 @@ while read -r was path; do
     fi
 done <<< "$OLD_LOCK"
 # A skeleton-only path a template copy carries: no lock records it, so the
-# lock loop above never saw it. Bytes any skeleton commit shipped (the synced
-# one, an earlier one touching the path, the lock's) are the skeleton's own
-# history and go; anything else matches no version it shipped and stays, said once.
-for path in ${SKONLY[@]+"${SKONLY[@]}"}; do
-    safe_rel "$path" && ! through_symlink "$path" || continue
-    [ -f "$DST/$path" ] || continue
-    git -C "$DST" --literal-pathspecs ls-files --error-unmatch -- "$path" >/dev/null 2>&1 || continue
-    in_list "$path" ${kept[@]+"${kept[@]}"} && continue
-    if skeleton_bytes "$path"; then
-        rm "$DST/$path"
-        SKONLY_REMOVED=1
-        echo "sync: removed a skeleton-only file, never shipped to projects: $path"
+# lock loop above never saw it. The preflight sorted them: bytes any skeleton
+# commit shipped (the synced one, an earlier one touching the path, the lock's)
+# are the skeleton's own history and go; anything else matches no version it
+# shipped and stays, said once.
+for path in ${SKONLY_GO[@]+"${SKONLY_GO[@]}"}; do
+    rm "$DST/$path"
+    SKONLY_REMOVED=1
+    echo "sync: removed a skeleton-only file, never shipped to projects: $path"
+done
+for path in ${SKONLY_KEEP[@]+"${SKONLY_KEEP[@]}"}; do
+    if [ "$SHALLOW" = true ]; then
+        echo "sync: kept $path: the skeleton checkout is shallow, so the history scan was incomplete and this may still be a skeleton copy: clone the skeleton fully and sync again"
     else
-        if [ "$SHALLOW" = true ]; then
-            echo "sync: kept $path: the skeleton checkout is shallow, so the history scan was incomplete and this may still be a skeleton copy: clone the skeleton fully and sync again"
-        else
-            echo "sync: kept $path: the project's own file — it matches no version the skeleton shipped, and the skeleton's own copy of that path is never synced"
-        fi
+        echo "sync: kept $path: the project's own file — it matches no version the skeleton shipped, and the skeleton's own copy of that path is never synced"
     fi
 done
 # A withheld file of a module turned off that no lock recorded: deleted with
