@@ -145,12 +145,11 @@ behaviour, not a setting to copy:
   default, `now`, a clean run is marked ready at once and the queue lands it
   with no `maestro:merge`, so `.github/scripts/maestro-config-check` refuses a
   queue whose `merge.ready` is not `on_consent`, for the rule of `AGENTS.md`
-  § Autonomous agent to hold. A direct mode
-  is built on Maestro's side, as its session reported and not verified here,
-  and reaches this skeleton at a later contract sync of `.skeleton/maestro`. In it, `maestro:go` and `maestro:merge` given
+  § Autonomous agent to hold. `merge.mode: direct`
+  is in the contract of `.skeleton/maestro` (`schema.json`, the `merge-direct-*` fixtures). In it, `maestro:go` and `maestro:merge` given
   together merge the pull request through GitHub's merge API once its gate is
-  green and `skeleton/local-gate` is on the final head. Until then, a project
-  with no queue merges Maestro's pull request by hand. `merge.human_paths`
+  green and `skeleton/local-gate` is on the final head. A project that sets
+  neither a queue nor `direct` merges Maestro's pull request by hand. `merge.human_paths`
   still needs a human's approval. Which pull requests may land with no human
   review is decided in `AGENTS.md` § Autonomous agent.
 - **`## Tests to land` is optional to Maestro**: it accepts an issue without
@@ -354,12 +353,11 @@ ships no value.
 § Tags only, with a merge lock), `gate.yml` runs on no pull request, so the
 renderer refuses `gate.skip_when_checked_by` beside the key, and
 `maestro-config-check` refuses `merge.mode: queue`: the queue lands only on
-check runs, by a merge commit no `skeleton/local-gate` status covers. What
-Maestro's session reported, not verified here: its publisher posts that status
-after its own gate, on a head it still finds to be the pull request's, and a
-direct merge mode exists on its side (with `maestro:go` and `maestro:merge`
-both given); neither is in this skeleton's contract yet, and both reach it at a
-later contract sync. Until Maestro posts the status, a Maestro pull request
+check runs, by a merge commit no `skeleton/local-gate` status covers. `merge.mode: direct`
+(with `maestro:go` and `maestro:merge` both given) is in this skeleton's
+contract. What Maestro's session reported, deployed but not observed from
+here: its publisher posts that status after its own gate, on a head it still
+finds to be the pull request's. Until a project has seen Maestro post the status, a Maestro pull request
 nobody pushed to merges by the administrator bypass; one a human pushed to
 goes to the on-demand run (`docs/release-tags.md`, § Tags only, with a merge
 lock).
