@@ -80,6 +80,11 @@ UPD --ref "$C1" "$P"; rc=$?
 check "going back to c1 is refused" '[ $rc -eq 1 ] && refused && grep -q "never goes back" "$TMP/out"'
 check "…naming c2 as the remote's default branch, in the way through" 'grep -q "Pass REF=$C2" "$TMP/out"'
 check "…the project is clean and the lock still says c2" 'untouched && lock_says "$C2"'
+git -C "$REMOTE" symbolic-ref HEAD refs/heads/other
+UPD --ref "$C1" "$P"; rc=$?
+git -C "$REMOTE" symbolic-ref HEAD refs/heads/main
+check "a default branch switched to one that does not descend from the lock: refused, naming no commit" \
+    '[ $rc -eq 1 ] && grep -q "never goes back" "$TMP/out" && ! grep -q "Pass REF=" "$TMP/out" && lock_says "$C2"'
 UPD --ref "$SIDE" "$P"; rc=$?
 check "a side branch is refused with the same message" '[ $rc -eq 1 ] && grep -q "never goes back" "$TMP/out" && untouched'
 new_project; UPD --ref "$U" "$P"; commit_all "$P"
@@ -154,9 +159,47 @@ check "after the branch is deleted the commit is refused as on no advertised bra
     '[ $rc -eq 1 ] && refused && grep -q "no branch or tag" "$TMP/out" && untouched'
 UPD --ref "$C2" "$P"; rc=$?
 check "…while c2 still passes" '[ $rc -eq 0 ]'
+git_q "$s" checkout -q -b tmp "$C2"; printf t1 > "$s/t1.txt"; git_q "$s" add t1.txt; git_q "$s" commit -qm t1
+T1=$(rev "$s" HEAD); git_q "$s" tag vT1; git_q "$s" checkout -q -B tmp "$C2"; printf t2 > "$s/t2.txt"; git_q "$s" add t2.txt; git_q "$s" commit -qm t2
+T2=$(rev "$s" HEAD); git_q "$s" tag vT2; git_q "$s" push -q origin vT1 vT2; git_q "$s" checkout -q main; git_q "$s" branch -qD tmp
+new_project; rm -rf "$CACHE"
+UPD --ref "$T1" "$P"; rc=$?
+check "a commit reachable only through a tag passes, and is cached" '[ $rc -eq 0 ]'
+git_q "$s" push -q origin --delete vT1
+new_project
+UPD --ref "$T1" "$P"; rc=$?
+check "after the remote deletes that tag, a warm cache refuses it as on no advertised branch or tag" \
+    '[ $rc -eq 1 ] && refused && grep -q "no branch or tag" "$TMP/out" && untouched'
+new_project; UPD --ref "$T2" "$P"; rc=$?
+check "…while a commit under a tag the remote still has passes (must remain allowed)" '[ $rc -eq 0 ]'
 new_project; UPD --ref "0000000000000000000000000000000000000001" "$P"; rc=$?
 check "a well-formed sha the remote does not serve is refused as not a commit" \
     '[ $rc -eq 1 ] && grep -q "not a commit" "$TMP/out" && untouched'
+
+echo "-- a local-path remote, and credentials in messages"
+new_project; rm -rf "$CACHE"
+ABSREMOTE=$(cd "$TMP" && pwd -P)/remote.git
+RELUPD() { (cd "$TMP" && "$P/.skeleton/update" --remote remote.git "$@") >"$TMP/out" 2>&1; }
+RELUPD --ref "$C1" "$P"; rc=$?
+check "a remote given relative to the current directory passes" '[ $rc -eq 0 ] && lock_says "$C1"'
+check "…its cache key is the key of the absolute path" '[ -d "$CACHE/$(key_of "$ABSREMOTE")/clone" ] && [ "$(ls "$CACHE" | wc -l | tr -d " ")" = 1 ]'
+commit_all "$P"
+RELUPD --ref "$C1" "$P"; rc=$?
+check "…and passes again on the same cache" '[ $rc -eq 0 ]'
+new_project
+"$P/.skeleton/update" --remote "$TMP/not-a-dir" --ref "$C1" "$P" >"$TMP/out" 2>&1; rc=$?
+check "a local path that is not a directory is refused, naming it" '[ $rc -eq 1 ] && refused && grep -qF "$TMP/not-a-dir" "$TMP/out"'
+UPD --ref "$C1" "$P"; rc=$?
+check "a file:// remote keeps working (must remain allowed)" '[ $rc -eq 0 ]'
+new_project; rm -rf "$CACHE"
+SECRETURL=https://user:SECRETTOKEN@127.0.0.1:1/x.git
+"$P/.skeleton/update" --remote "$SECRETURL" --ref "" "$P" >"$TMP/out" 2>&1; rc=$?
+check "an unreachable remote carrying a credential, empty REF: refused, the token never printed" \
+    '[ $rc -eq 1 ] && refused && ! grep -q SECRETTOKEN "$TMP/out"'
+"$P/.skeleton/update" --remote "$SECRETURL" --ref "$C1" "$P" >"$TMP/out" 2>&1; rc=$?
+check "…and with a REF: refused, the token never printed" '[ $rc -eq 1 ] && refused && ! grep -q SECRETTOKEN "$TMP/out"'
+"$P/.skeleton/update" --remote "https://127.0.0.1:1/x.git" --ref "$C1" "$P" >"$TMP/out" 2>&1; rc=$?
+check "a remote with no credential is shown unchanged (must remain allowed)" '[ $rc -eq 1 ] && grep -qF "https://127.0.0.1:1/x.git" "$TMP/out"'
 
 new_project; rm -rf "$CACHE"
 printf '[protocol "ext"]\n\tallow = always\n' > "$GIT_CONFIG_GLOBAL"

@@ -729,6 +729,10 @@ OWNED=(${UNIQ[@]+"${UNIQ[@]}"})
 UNIQ=()
 while IFS= read -r f; do UNIQ+=("$f"); done < <(uniq_paths ${SEEDED[@]+"${SEEDED[@]}"})
 SEEDED=(${UNIQ[@]+"${UNIQ[@]}"})
+# The same holds for skeleton-only: two entries matching one file would queue it twice.
+UNIQ=()
+while IFS= read -r f; do UNIQ+=("$f"); done < <(uniq_paths ${SKONLY[@]+"${SKONLY[@]}"})
+SKONLY=(${UNIQ[@]+"${UNIQ[@]}"})
 # A skeleton-only path never ships, whatever an owned or seeded pattern also
 # matches: the broader pattern would otherwise put the skeleton's history back.
 FILTERED=()

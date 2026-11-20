@@ -108,6 +108,10 @@ names the commit the remote's default branch is on now. The remote is
 `SKELETON_REMOTE`, the canonical skeleton by default; a fork sets it in the
 project's `Makefile`, the environment or the command line. A private remote
 needs `gh auth setup-git` first, because git never prompts here.
+A remote that is a local path is resolved to its absolute path (a relative one
+is relative to the project, where make runs) and must be an existing
+directory. A credential in the remote's URL (`https://user:token@host/…`) is
+never printed: refusals show the URL without it.
 
 `.skeleton/update` fetches the remote into a per-machine full clone, places a
 detached worktree on `REF`, and runs that tree's own `.skeleton/sync` on the

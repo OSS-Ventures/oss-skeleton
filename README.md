@@ -131,9 +131,11 @@ From a checkout of this skeleton beside the project, on a clean tree:
 Later updates need no checkout: `make skeleton-update REF=<sha>` updates the
 project from that full skeleton commit (`docs/sync.md` § Updating from a pinned
 skeleton commit), and `/skeleton-sync` from a session in the project does the
-same with its questions and preview. The checkout route above stays for the
-cases that section names: a module awaiting an answer, a retire group or a
-`would refuse:` path. Read what a sync prints as well as the
+same with its questions and preview. A module awaiting an
+answer, a retire group or a `would refuse:` path go to `/skeleton-sync` in a
+session opened in the project; the checkout route above stays for the lineage
+refusals (the lock's commit is not in the remote, or shares no history with
+`REF`). Read what a sync prints as well as the
 diff: an edit of yours to a skeleton-owned file that it put back, and any field
 the skeleton's § Project gained that yours lacks, to add by hand. `AGENTS.md`
 § Port the skeleton into a project is the rule, and `docs/sync.md` the detail.

@@ -76,6 +76,19 @@ SYNC "$TMP/proj"
 check "an edited copy on a template copy stays (must remain allowed)" 'grep -qx edited "$TMP/proj/docs/hist.md"'
 check "and is printed as the project's own, matching no version the skeleton shipped" 'grep -q "kept docs/hist.md: the project.s own file — it matches no version the skeleton shipped" "$TMP/out"'
 
+# Two skeleton-only entries matching one file (a directory and a file under it,
+# the same file twice) queue it once: one preview line, and a real sync that
+# removes it without failing on a second rm.
+make_skeleton
+printf 'skeleton-only docs/hist.md\nskeleton-only docs/hist.md\nskeleton-only docs/log/\nskeleton-only docs/log/a.md\n' >> "$TMP/skel/.skeleton/manifest"
+mkdir -p "$TMP/skel/docs/log"; printf 'h\n' > "$TMP/skel/docs/hist.md"; printf 'l\n' > "$TMP/skel/docs/log/a.md"
+commit_all "$TMP/skel"
+template_copy; SYNC --preview "$TMP/proj"; rc=$?
+check "overlapping skeleton-only entries: the preview lists each file once" \
+    '[ $rc -eq 0 ] && [ "$(grep -c "would delete: docs/log/a.md" "$TMP/out")" = 1 ] && [ "$(grep -c "would delete: docs/hist.md" "$TMP/out")" = 1 ] && untouched'
+template_copy; SYNC "$TMP/proj"; rc=$?
+check "…and the real sync exits 0 and removes both" '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/docs/log/a.md" ] && [ ! -e "$TMP/proj/docs/hist.md" ]'
+
 # A template copy made at an older skeleton commit holds bytes the source has
 # since moved past: any version the skeleton shipped goes, a project's own edit
 # matching none stays.

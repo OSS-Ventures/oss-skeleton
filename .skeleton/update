@@ -18,8 +18,23 @@ LOCKDIR=""
 release_lock() { [ -n "$LOCKDIR" ] && rmdir "$LOCKDIR" 2>/dev/null; LOCKDIR=""; return 0; }
 trap release_lock EXIT
 refuse() { echo "skeleton-update: $*" >&2; exit 1; }
-first_line() { local l=""; IFS= read -r l <<< "$1" || true; printf '%s\n' "$l"; }
+# Credentials in a remote's URL (scheme://user:token@host) are never printed:
+# `redact` drops the userinfo from any text, SHOWN is the remote as messages show it.
+redact() {
+    local in=$1 out="" tok=""
+    while :; do
+        case "$in" in *://*) ;; *) break ;; esac
+        out=$out${in%%://*}://
+        in=${in#*://}
+        tok=${in%%[/ \'\"]*}
+        case "$tok" in *@*) in=${in#"${tok%@*}@"} ;; esac
+    done
+    printf '%s%s' "$out" "$in"
+}
+first_line() { local l=""; IFS= read -r l <<< "$1" || true; redact "$l"; printf '\n'; }
 
+# Pattern ranges and git's messages must not depend on the machine's locale.
+export LC_ALL=C
 # The remote is data: never let git open a transport that runs a command.
 export GIT_ALLOW_PROTOCOL=file:git:ssh:http:https
 export GIT_TERMINAL_PROMPT=0
@@ -37,7 +52,19 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$HAVE_REMOTE" ] && [ -n "$HAVE_REF" ] && [ -n "$PROJECT" ] || refuse "$USAGE"
 [ -n "$REMOTE" ] || refuse "--remote is empty"
-case "$REMOTE" in -*) refuse "--remote $REMOTE starts with a dash: a remote is a URL or a path" ;; esac
+case "$REMOTE" in -*) refuse "--remote $(redact "$REMOTE") starts with a dash: a remote is a URL or a path" ;; esac
+# Neither scheme://... nor scp-like host:path is a local path: it must be a directory,
+# and is resolved to its absolute physical path before keying, cloning and comparing
+# (git clone stores a relative remote as an absolute one).
+case "$REMOTE" in
+    *://*) ;;
+    [!/]*:*) ;;
+    *)
+        [ -d "$REMOTE" ] || refuse "--remote $REMOTE is neither a URL nor an existing directory"
+        REMOTE=$(cd "$REMOTE" && pwd -P) || refuse "cannot enter the remote $REMOTE"
+        ;;
+esac
+SHOWN=$(redact "$REMOTE")
 if [ -n "$HAVE_PREPARE" ]; then
     [ -n "$PREPARE" ] || refuse "--prepare is empty: name the file the tree path is written into"
     case "$PREPARE" in -*) refuse "--prepare $PREPARE starts with a dash: name a file" ;; esac
@@ -62,9 +89,9 @@ if [ -z "$REF" ]; then
     heads=$(git ls-remote -- "$REMOTE" HEAD 2>/dev/null) || heads=""
     head_sha=${heads%%[[:space:]]*}
     case "$head_sha" in
-        *[!0-9a-f]*|"") refuse "REF is empty and $REMOTE could not be read: pass REF=<40-hex sha>" ;;
+        *[!0-9a-f]*|"") refuse "REF is empty and $SHOWN could not be read: pass REF=<40-hex sha>" ;;
     esac
-    refuse "REF is empty: pass REF=$head_sha, the commit $REMOTE's default branch is on now"
+    refuse "REF is empty: pass REF=$head_sha, the commit $SHOWN's default branch is on now"
 fi
 
 # 3. Cache and lock
@@ -84,23 +111,23 @@ CLONE=$C/clone
 if [ ! -e "$CLONE" ]; then
     rm -rf "$C/clone.new"
     err=$(git -c core.hooksPath=/dev/null clone -q --no-checkout -- "$REMOTE" "$C/clone.new" 2>&1 >/dev/null) \
-        || { rm -rf "$C/clone.new"; refuse "cannot clone $REMOTE: $(first_line "$err")"; }
+        || { rm -rf "$C/clone.new"; refuse "cannot clone $SHOWN: $(first_line "$err")"; }
     mv "$C/clone.new" "$CLONE" || refuse "cannot place the clone at $CLONE"
 fi
 [ -d "$CLONE/.git" ] && [ "$(git -C "$CLONE" config --get remote.origin.url 2>/dev/null)" = "$REMOTE" ] \
-    || refuse "$CLONE is not a clone of $REMOTE: it is never deleted automatically, remove or move it"
+    || refuse "$CLONE is not a clone of $SHOWN: it is never deleted automatically, remove or move it"
 if [ "$(git -C "$CLONE" rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
     err=$(git -C "$CLONE" fetch --unshallow -q origin 2>&1 >/dev/null) \
         || refuse "cannot unshallow $CLONE: $(first_line "$err")"
 fi
-err=$(git -C "$CLONE" fetch -q --prune --tags origin 2>&1 >/dev/null) \
-    || refuse "cannot fetch $REMOTE: $(first_line "$err")"
+err=$(git -C "$CLONE" fetch -q --prune --prune-tags --tags origin 2>&1 >/dev/null) \
+    || refuse "cannot fetch $SHOWN: $(first_line "$err")"
 
 # 5. REF
 git -C "$CLONE" cat-file -e "$REF^{commit}" 2>/dev/null \
-    || refuse "$REF is not a commit $REMOTE serves"
+    || refuse "$REF is not a commit $SHOWN serves"
 [ -n "$(git -C "$CLONE" for-each-ref --contains "$REF" refs/remotes/origin refs/tags 2>/dev/null)" ] \
-    || refuse "$REF is on no branch or tag $REMOTE advertises"
+    || refuse "$REF is on no branch or tag $SHOWN advertises"
 
 # 6. Lineage: the lock is read as the sync reads it, a regular file, never a link
 OLD=""
@@ -113,13 +140,17 @@ fi
 if [ -n "$OLD" ]; then
     FULL="the sync from a full checkout of the wanted skeleton, through /skeleton-sync in a session opened there (docs/sync.md § Importing into an existing project)"
     git -C "$CLONE" cat-file -e "$OLD^{commit}" 2>/dev/null \
-        || refuse "the lock names $OLD, which $REMOTE does not hold: the project was synced from another skeleton (a fork, or the remote changed). Take $FULL"
+        || refuse "the lock names $OLD, which $SHOWN does not hold: the project was synced from another skeleton (a fork, or the remote changed). Take $FULL"
     base=$(git -C "$CLONE" merge-base "$OLD" "$REF" 2>/dev/null) || base=""
     [ -n "$base" ] || refuse "the lock's commit $OLD and $REF share no history (unrelated history). Take $FULL"
     if ! git -C "$CLONE" merge-base --is-ancestor "$OLD" "$REF" 2>/dev/null; then
+        # The cached origin/HEAD is stale when the remote changed its default branch.
+        git -C "$CLONE" remote set-head origin --auto >/dev/null 2>&1 || true
         dflt=$(git -C "$CLONE" rev-parse --verify -q "refs/remotes/origin/HEAD^{commit}" 2>/dev/null) || dflt=""
-        [ -n "$dflt" ] || dflt="<the commit of the remote default branch>"
-        refuse "an update never goes back: the lock commit $OLD is not an ancestor of $REF. Pass REF=$dflt, the remote default branch"
+        if [ -n "$dflt" ] && git -C "$CLONE" merge-base --is-ancestor "$OLD" "$dflt" 2>/dev/null; then
+            refuse "an update never goes back: the lock commit $OLD is not an ancestor of $REF. Pass REF=$dflt, the remote default branch"
+        fi
+        refuse "an update never goes back: the lock commit $OLD is not an ancestor of $REF. Pass a commit of the remote's default branch that descends from the lock's commit"
     fi
 fi
 
