@@ -191,7 +191,8 @@ by a row of a `## Before you touch a tree`-style table inside § Project.
 | `docs/agent-loop.md` | Maestro and `.maestro.yml`: the one source of the path lists, the write boundary, append-only migration directories, epic mode, closing issues after a merge, upgrading off the retired `agent:go` lane |
 | `docs/previews.md` | Per-PR previews: the workflows, the database contract, the `preview` block, the trust model, the first-apply runbook |
 | `docs/release-tags.md` | The release-tags module: the three tag kinds, the `release_tags` block and the job names it takes, what a tag runs, `ci-tag`, a deploy that waits for a green tag, warming the cache, the tag rulesets to set first, the tags-only mode, its merge lock and its adoption, what is unproven |
-| `docs/sync.md` | What `.skeleton/sync` writes and refuses, the lock, what `--check` holds, the `.gitignore` block, the bounds of `project.json`, importing into an existing project |
+| `docs/sync.md` | What `.skeleton/sync` writes and refuses, the lock, what `--check` holds, modules, the `.gitignore` block, retiring a file, the bounds, importing into an existing project |
+| `docs/project-json.md` | `.skeleton/project.json` field by field, and the CI reference: shards, cheaper pull request runs, the gate's caches, the `AGENTS.md` ceilings, delivery sizes |
 | `docs/terraform.md` | How `tf-apply` works, what it refuses, what Terraform covers on its own, and the cleartext plans it keeps and reaps |
 
 The skeleton's own decision history — what was tried, what replaced it, why —
@@ -230,7 +231,7 @@ closed; in a composed tree it measures the block as it stands. `OUTSIDE_MAX`
 the fix. Raising a limit is never the fix: move detail into the docs or skills the
 section links. A project that cannot fit yet takes a signed derogation in
 `.skeleton/project.json`, which raises `OUTSIDE_MAX` and `ROOT_MAX`, never
-`BLOCK_MAX`, and is named in every message that uses it (`docs/sync.md`
+`BLOCK_MAX`, and is named in every message that uses it (`docs/project-json.md`
 § Raising the `AGENTS.md` ceilings).
 
 `docs-check` also sizes what each agent reads beyond the root file

@@ -18,7 +18,7 @@ jobs:
       - run: echo install
       - run: make harness
 
-  # gate.skip_make_all_job (.skeleton/project.json, docs/sync.md § Cheaper pull request
+  # gate.skip_make_all_job (.skeleton/project.json, docs/project-json.md § Cheaper pull request
   # runs): this project runs `make all` outside GitHub Actions, so this job never runs. It
   # stays, skipped, so a branch protection requiring `make all` still finds it.
   gate:

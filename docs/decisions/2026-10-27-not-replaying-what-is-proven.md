@@ -8,7 +8,7 @@ change, and a skeleton copied into every project multiplied it.
 
 ## What was decided
 
-One change adds the keys of `docs/sync.md` § `project.json`, field by field, under
+One change adds the keys of `docs/project-json.md` § `project.json`, field by field, under
 `gate`, each off by default and each rendered into `gate.yml`: `skip_tested_tree`,
 `skip_when_checked_by`, `skip_when_attested`, `route_harness` with `harness_inputs`,
 `skip_make_all_job` and `skip_flake_check_job`; `skip_draft_gate` now also covers
@@ -94,7 +94,7 @@ Found by reading one pull request's runs on a project with `route_harness` and
 empty, so the recorder was skipped, and the push of that very tree ran `make all`
 in full (about 7 minutes) although the pull request's own `make all` had just
 proved that exact tree. Until then a harness cut by `route_harness` left no
-record at all (the rule of `docs/sync.md` § Skipping a tree already tested on
+record at all (the rule of `docs/project-json.md` § Skipping a tree already tested on
 main), which was safe but paid the most expensive job twice
 for every docs-only or no-input change.
 

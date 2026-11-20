@@ -30,7 +30,7 @@ jobs:
           persist-credentials: false
       - id: targets
         run: echo "filled=true" >> "$GITHUB_OUTPUT"
-      # gate.cache (.skeleton/project.json, docs/sync.md § Restoring a toolchain cache in the gate):
+      # gate.cache (.skeleton/project.json, docs/project-json.md § Restoring a toolchain cache in the gate):
       # each cache is restored here, on every run, from the newest entry main saved;
       # only a push to main saves one, after this job's own run passed (the steps at the end).
       - name: "Restore the go cache"

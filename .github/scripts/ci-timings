@@ -5,7 +5,7 @@ the time no step accounts for, then the job's steps slowest first. Read-only: ev
   ci-timings [--setup-pattern REGEX]... [RUN_ID]
 
 Without RUN_ID, the newest run of any workflow on the current branch, whatever its status. The accounting rule
-and what each figure means: docs/sync.md § Where a CI run's time goes. Exit 0 the report printed, 1 `gh` failed
+and what each figure means: docs/project-json.md § Where a CI run's time goes. Exit 0 the report printed, 1 `gh` failed
 or the data has the wrong shape, 2 usage. Stdlib only."""
 import calendar
 import json

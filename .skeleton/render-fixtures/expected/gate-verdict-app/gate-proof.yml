@@ -9,7 +9,7 @@ on:
     branches: [main]
 jobs:
   # gate.skip_tested_tree, gate.skip_when_checked_by, gate.skip_when_attested (.skeleton/project.json,
-  # docs/sync.md § Cheaper pull request runs): may this run skip work a proof already covers? It
+  # docs/project-json.md § Cheaper pull request runs): may this run skip work a proof already covers? It
   # reads the change, never runs it. Never a required check, and only an output of exactly `true`
   # skips: a decision that failed, was skipped or was cancelled leaves its outputs empty, and every
   # job reading them runs (each opens its condition with always()).

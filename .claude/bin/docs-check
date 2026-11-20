@@ -484,7 +484,7 @@ if [ -f .codex/config.toml ] || [ -L .codex/config.toml ]; then
     fi
     rm -f "$CERR"
 fi
-# A signed derogation, `docs_check` in .skeleton/project.json (docs/sync.md
+# A signed derogation, `docs_check` in .skeleton/project.json (docs/project-json.md
 # § Raising the AGENTS.md ceilings), raises ROOT_MAX and OUTSIDE_MAX, never
 # BLOCK_MAX, and never lowers either. render_docs.py is its one reader; a
 # derogation it cannot read is a failure, and the defaults hold.

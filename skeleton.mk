@@ -464,7 +464,7 @@ else
 endif
 
 ## harness-docs: the doc checks alone — what gate.yml's harness job runs when gate.route_harness finds
-## a change that touches no harness input but a doc (docs/sync.md)
+## a change that touches no harness input but a doc (docs/project-json.md § Routing the harness)
 harness-docs:
 	$(need_features)
 	@python3 -I .github/scripts/check-doc-links.py

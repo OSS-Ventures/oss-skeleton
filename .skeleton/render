@@ -35,7 +35,7 @@ unless it is a marker.
 
 Schema v3 — .skeleton/project.json
 ----------------------------------
-The reader's reference is docs/sync.md § `project.json`, field by field.
+The reader's reference is docs/project-json.md § `project.json`, field by field.
 
 Strict JSON, UTF-8, no byte-order mark, no duplicate key, no NaN/Infinity, and
 no key anywhere that this header does not list:
@@ -237,7 +237,7 @@ A <step> is exactly one of:
 profile) gives that step `env: PACKAGES_TOKEN_ENV: PACKAGES_TOKEN_VALUE`, the
 run's GITHUB_TOKEN, and the gate job (each gate-shard leg) `permissions:
 contents: read, packages: read` — the one widening gate.yml allows
-(docs/sync.md § Private packages for the gate).
+(docs/project-json.md § Private packages for the gate).
 
 `run` lines are free shell, one line each: setup code from the project's
 maintainers, trusted as any workflow line they would write by hand. Its first

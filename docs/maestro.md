@@ -310,7 +310,7 @@ request heads; not observed from this repository). Until Maestro posts it
 again, a project does not set `gate.skip_when_checked_by` for Maestro: a pull
 request Maestro builds runs `make harness` and `make all` in CI when it is
 marked ready, and the one proof left is the local attestation
-(`gate.skip_when_attested`, `docs/sync.md` § Trusting a gate already run on the
+(`gate.skip_when_attested`, `docs/project-json.md` § Trusting a gate already run on the
 head). An `app_id` set anyway skips nothing: an absent check is no proof.
 
 What the switch does, for the day the check returns or for another app that
@@ -330,7 +330,7 @@ ships no value.
   local attestation says; only an absent one falls through to it.
 - **With `skip_tested_tree` set, the push skips the harness too.** A head the
   `maestro/gate` check proved is recorded (`gate-tested-<tree>-a0-app`), so the
-  push that merges it skips the harness and `action pins` as well (`docs/sync.md`
+  push that merges it skips the harness and `action pins` as well (`docs/project-json.md`
   § Skipping a tree already tested on main): the app's gate is then the only
   place the guard suites run before `main`, until the nightly run.
 - **`make all` must be the command Maestro's gate runs.** `maestro-config-check`

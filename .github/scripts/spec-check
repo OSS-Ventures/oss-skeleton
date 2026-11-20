@@ -389,7 +389,7 @@ def tier_checks(number, body, lots):
 
 
 def size_checks(number, body, lots, standalone, sha):
-    """(refusals, warnings), each (number, code, message), for the `Expected size` lines (docs/sync.md § Sizing a
+    """(refusals, warnings), each (number, code, message), for the `Expected size` lines (docs/project-json.md § Sizing a
     delivery unit): a line that is there and bad is size-malformed on every audited body; a body with no line
     is the session audit's to refuse (size-missing), never this check's. The project's delivery limits are
     read at the commit, and only ever warn. An epic's line is the unit total, its risk read off its lots; a

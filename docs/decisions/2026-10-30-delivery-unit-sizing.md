@@ -15,7 +15,7 @@ time (r=0.14) where the task kind predicts it. The numbers 45 (minutes, floor),
 90 (minutes, ceiling per step), 1000 (production lines) and 400 (lines for a unit
 on a `full-review` run row) are that project's. The skeleton ships them as
 defaults a project overrides in the `delivery` block of `.skeleton/project.json`
-(`docs/sync.md` § Sizing a delivery unit).
+(`docs/project-json.md` § Sizing a delivery unit).
 
 ## What was decided
 

@@ -16,7 +16,7 @@ on:
       - 'v[0-9]+.[0-9]+.[0-9]+'
 jobs:
   # gate.skip_tested_tree, gate.skip_when_checked_by, gate.skip_when_attested (.skeleton/project.json,
-  # docs/sync.md § Cheaper pull request runs): may this run skip work a proof already covers? It
+  # docs/project-json.md § Cheaper pull request runs): may this run skip work a proof already covers? It
   # reads the change, never runs it. Never a required check, and only an output of exactly `true`
   # skips: a decision that failed, was skipped or was cancelled leaves its outputs empty, and every
   # job reading them runs (each opens its condition with always()).
@@ -72,7 +72,7 @@ jobs:
           # Depth 2: the commit this run checks out and its first parent, which the router
           # below reads its scripts from.
           fetch-depth: 2
-      # gate.route_harness (.skeleton/project.json, docs/sync.md § Cheaper pull request runs): a change that
+      # gate.route_harness (.skeleton/project.json, docs/project-json.md § Cheaper pull request runs): a change that
       # touches no harness input runs the doc checks when it changes a doc, and nothing otherwise; any
       # other change, or any doubt, runs the whole harness.
       - id: route
@@ -132,7 +132,7 @@ jobs:
         run: |
           echo "::error::release_tags: a tag's run is a release verdict, and make gate-ready says the gate is not filled in"
           exit 1
-      # gate.cache (.skeleton/project.json, docs/sync.md § Restoring a toolchain cache in the gate):
+      # gate.cache (.skeleton/project.json, docs/project-json.md § Restoring a toolchain cache in the gate):
       # each cache is restored here, on every run, from the newest entry main saved;
       # only a push to main saves one, after this job's own run passed (the steps at the end).
       - name: "Restore the go cache"

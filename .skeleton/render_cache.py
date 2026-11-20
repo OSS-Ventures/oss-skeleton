@@ -295,7 +295,7 @@ def cache_restore_lines(entries, condition, nightly=False, pushless=False):
     if not entries:
         return ()
     who = "a push to main or its nightly run" if nightly else "a push to main"
-    lines = ["# gate.cache (.skeleton/project.json, docs/sync.md § Restoring a toolchain cache in the gate):",
+    lines = ["# gate.cache (.skeleton/project.json, docs/project-json.md § Restoring a toolchain cache in the gate):",
              "# each cache is restored here, on every run, from the newest entry main saved;"]
     if pushless:
         lines += ["# this workflow saves none (release_tags.skip_default_branch_push: no push of main runs it), so only a",
