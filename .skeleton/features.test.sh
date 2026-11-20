@@ -641,7 +641,7 @@ NEEDLES = {
     "pipeline": [r"\bstep (?!7\b)\d+", r"§ (?!7\. Commit)\d+\.", r"pipeline step", r"`land`", r"skills/land", r"cleanup above"],
     "review": [r"oss-reviewer", r"(?<!standards\.md` )§ Review cycle", r"Reviewer tiers"],
     "codex": [r"§ Plan challenge", r"`full-review`", r"codex-run"],
-    "lots": [r"make lot", r"lot/\*", r"\blots?\b"],
+    "lots": [r"make lot", r"lot/\*", r"docs/lots\.md", r"\.claude/bin/lot\b"],
     "maestro": [r"/specify", r"maestro:"],
     "artifact-port": [r"artifact-port"],
     "oss-audit": [r"oss-audit"],
@@ -701,11 +701,12 @@ PY
         'grep -qxF ".claude/agents/oss-reviewer.md" "$TMP/out" && ! grep -qxF "docs/review-gate.md" "$TMP/out"'
 
     # --- the full-review suite in a tree that lacks a module ------------------------------------------
-    for off in pipeline review; do
-        TREE=$TMP/tree-$off
-        mkdir -p "$TREE"
-        tar -C "$ROOT" -cf - -T "$TMP/tree.lst" | tar -C "$TREE" -xf -
-        python3 -I - "$TREE" "$off" "$ROOT/.skeleton/catalogue.json" <<'PY'
+    # scratch_tree <dir> <module>: a copy of the tracked tree as a project with <module> off would hold it
+    # (its withheld files removed, AGENTS.md block composed), the way the sync leaves one.
+    scratch_tree() {
+        mkdir -p "$1"
+        tar -C "$ROOT" -cf - -T "$TMP/tree.lst" | tar -C "$1" -xf -
+        python3 -I - "$1" "$2" "$ROOT/.skeleton/catalogue.json" <<'PY'
 import json, os, subprocess, sys
 tree, off, cat = sys.argv[1:4]
 mods = json.load(open(cat, encoding="utf-8"))["modules"]
@@ -726,12 +727,35 @@ head, rest = text.split("<!-- skeleton:begin", 1)
 tail = rest.split("<!-- skeleton:end", 1)[1].split("\n", 1)[1]
 open(tree + "/AGENTS.md", "w", encoding="utf-8").write(head + block + tail)
 PY
+    }
+    for off in pipeline review; do
+        TREE=$TMP/tree-$off
+        scratch_tree "$TREE" "$off"
         check "the scratch tree for $off really lacks the module's active file" \
             'if [ "$off" = pipeline ]; then [ ! -e "$TREE/.claude/skills/land/SKILL.md" ]; else [ ! -e "$TREE/.claude/agents/oss-reviewer.md" ]; fi'
         bash "$TREE/.claude/skills/full-review/full-review.test.sh" > "$TMP/fr-$off.out" 2>&1; rc=$?
         check "full-review.test.sh passes in a tree without the $off module" '[ "$rc" -eq 0 ]'
         [ "$rc" -eq 0 ] || grep FAIL "$TMP/fr-$off.out" | sed 's/^/      /'
     done
+    # A suite that ships with a module's dormant files runs in projects where the module is off: its AGENTS.md
+    # reads must follow the composed block. Each pair is <module off> <suite that reads AGENTS.md>.
+    for pair in "codex .claude/hooks/plan-challenge-gate.test.sh" "lots .claude/bin/lot.test.sh" \
+                "maestro .github/agent-issue-brief.test.sh" "guards .claude/hooks/dangerous-actions-blocker.test.sh"; do
+        off=${pair%% *}; suite=${pair#* }
+        TREE=$TMP/dormant-$off
+        scratch_tree "$TREE" "$off"
+        check "the scratch tree for $off holds $suite, which stays dormant" '[ -f "$TREE/$suite" ]'
+        (cd "$TREE" && bash "$suite" > "$TMP/dormant-$off.out" 2>&1); rc=$?
+        check "$suite passes in a tree without the $off module" '[ "$rc" -eq 0 ]'
+        [ "$rc" -eq 0 ] || grep FAIL "$TMP/dormant-$off.out" | sed 's/^/      /'
+    done
+    # …and still refuses where the rule is on but its marker is gone (must remain refused).
+    TREE=$TMP/plan-marker-gone
+    scratch_tree "$TREE" gamma-none
+    grep -v 'rule:plan-challenge ' "$TREE/AGENTS.md" > "$TREE/AGENTS.md.new" && mv "$TREE/AGENTS.md.new" "$TREE/AGENTS.md"
+    (cd "$TREE" && bash .claude/hooks/plan-challenge-gate.test.sh > "$TMP/marker-gone.out" 2>&1); rc=$?
+    check "plan-challenge-gate.test.sh still fails where the rule is on and its marker line is deleted (must remain refused)" \
+        '[ "$rc" -ne 0 ] && grep -qF "marker is missing from AGENTS.md" "$TMP/marker-gone.out"'
     check "the plan-challenge pin lives in the codex-owned suite, not in full-review.test.sh" \
         '! grep -q "rule:plan-challenge" "$ROOT/.claude/skills/full-review/full-review.test.sh" && grep -q "rule:plan-challenge" "$ROOT/.claude/hooks/plan-challenge-gate.test.sh"'
 
@@ -754,12 +778,17 @@ assert all(m[s][\"prefill\"] == {\"answer\": False, \"today\": \"non\", \"signal
         '[ "$(grep -c "^Par exemple : " "$TMP/out")" -eq 17 ] && grep -A1 "^Ce que ça installe : " "$TMP/out" | grep -q "^Par exemple : "'
 
     # --- the README table ------------------------------------------------------------------------------
-    python3 -I - "$ROOT" > "$TMP/readme.out" <<'PY'
+    # readme_table_check <root>: prints ok/FAIL lines; a missing table is a failure, never silence.
+    readme_table_check() {
+        python3 -I - "$1" > "$TMP/readme.out" <<'PY'
 import json, re, sys
 root = sys.argv[1]
 mods = json.load(open(root + "/.skeleton/catalogue.json", encoding="utf-8"))["modules"]
 lines = open(root + "/README.md", encoding="utf-8").read().split("\n")
-head = next(i for i, l in enumerate(lines) if l.startswith("| Module |"))
+head = next((i for i, l in enumerate(lines) if l.startswith("| Module |")), None)
+if head is None:
+    print("FAIL the README has no module table (a row starting \"| Module |\")")
+    sys.exit(1)
 cells = lambda l: [c.strip() for c in l.strip().strip("|").split("|")]
 header = cells(lines[head])
 rows = []
@@ -779,9 +808,22 @@ say(all(r[4] == ("on" if mods[r[0].strip("`")]["default"] else "**off**") for r 
 say(all("déprécié" not in r[1] for r in rows) and "deprecated" in next(r for r in rows if r[0] == "`previews`")[1].lower(),
     "the previews row says deprecated")
 PY
-    while IFS= read -r line; do
-        case "$line" in "ok   "*) ok "${line#ok   }" ;; *) nok "${line#FAIL }" ;; esac
-    done < "$TMP/readme.out"
+        readme_rc=$?
+        while IFS= read -r line; do
+            case "$line" in "ok   "*) ok "${line#ok   }" ;; *) nok "${line#FAIL }" ;; esac
+        done < "$TMP/readme.out"
+        if [ "$readme_rc" -ne 0 ] && ! grep -q '^FAIL' "$TMP/readme.out"; then nok "the README table check exited $readme_rc without a verdict"; fi
+        return "$readme_rc"
+    }
+    readme_table_check "$ROOT"
+    # A README without the table must fail the check: stub tree holding the real catalogue and the README minus its table.
+    mkdir -p "$TMP/notable/.skeleton"
+    cp "$ROOT/.skeleton/catalogue.json" "$TMP/notable/.skeleton/"
+    grep -v '^| ' "$ROOT/README.md" > "$TMP/notable/README.md"
+    pass_before=$pass; fail_before=$fail
+    readme_table_check "$TMP/notable" >/dev/null; notable_rc=$?
+    pass=$pass_before; fail=$fail_before
+    check "the README table check fails when the README has no module table (must be refused)" '[ "$notable_rc" -ne 0 ]'
 else
     echo "  skip the real catalogue against the tree: not the skeleton (.github/scripts/is-skeleton)"
 fi

@@ -149,7 +149,7 @@ Its very first line is `## Récap en français`; anything a human must act on, o
 <!-- /module -->
 <!-- module:maestro -->
 
-**A feature that needs several pull requests goes through `/specify`**, which asks before `maestro:go`.
+**A feature built in lots goes through `/specify`**, which asks before `maestro:go`.
 <!-- /module -->
 <!-- module:pipeline -->
 

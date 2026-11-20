@@ -273,13 +273,30 @@ else
 fi
 
 # The rule this hook enforces stays in AGENTS.md under the codex module, where the ledger expects it.
-if grep -q "rule:plan-challenge " "$PROJECT_DIR/AGENTS.md"; then
-    echo "  ok   the plan-challenge rule marker is in AGENTS.md"
-    PASS=$((PASS + 1))
-else
-    echo "  FAIL the plan-challenge rule marker is missing from AGENTS.md"
-    FAIL=$((FAIL + 1))
-fi
+# A project with the rule off (`features rules-off` lists its ledger id) has the line composed away
+# while this suite still ships, so the marker is required only where the rule is on.
+RULES_OFF=$(cd "$PROJECT_DIR" && python3 -I .skeleton/features rules-off 2>&1) || RULES_OFF="rules-off failed: $RULES_OFF"
+case $'\n'"$RULES_OFF"$'\n' in
+    *$'\n'"rules-off failed"*)
+        echo "  FAIL features rules-off failed: ${RULES_OFF:0:120}"
+        FAIL=$((FAIL + 1)) ;;
+    *$'\n'plan-challenge$'\n'*)
+        if grep -q "rule:plan-challenge " "$PROJECT_DIR/AGENTS.md"; then
+            echo "  FAIL the plan-challenge rule is off but its marker is still in AGENTS.md"
+            FAIL=$((FAIL + 1))
+        else
+            echo "  ok   the plan-challenge rule is off and its marker is absent from AGENTS.md"
+            PASS=$((PASS + 1))
+        fi ;;
+    *)
+        if grep -q "rule:plan-challenge " "$PROJECT_DIR/AGENTS.md"; then
+            echo "  ok   the plan-challenge rule marker is in AGENTS.md"
+            PASS=$((PASS + 1))
+        else
+            echo "  FAIL the plan-challenge rule marker is missing from AGENTS.md"
+            FAIL=$((FAIL + 1))
+        fi ;;
+esac
 
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

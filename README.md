@@ -74,7 +74,7 @@ the skeleton's decision history why),
 CodeGraph (`codegraph install`), `ruff`, and for a project with UI the
 [Figma MCP](https://developers.figma.com/docs/figma-mcp-server/):
 `claude mcp add --transport http figma https://mcp.figma.com/mcp --scope user`
-(`oss-reviewer` § The design source says why a clone names its tools itself).
+(the Design source section of `.claude/agents/oss-reviewer.md` says why a clone names its tools itself).
 
 ## A new project, in five minutes
 

@@ -238,7 +238,7 @@
     },
     "maestro": {
       "rev": 1,
-      "meaning": "e0f1642631046496fab647cba88eab3c44ced642d65abcf601da4f5873e2ffdf",
+      "meaning": "fcba6f4c253ed406404619b545581b954eb62b982ffd24466f9283a8a080f6f1",
       "name_fr": "Maestro et /specify",
       "accroche": "des tickets que des agents construisent seuls",
       "c_est_quoi": "Maestro est un service qui prend un ticket GitHub validé et le fait construire par des agents, jusqu'à une PR qu'un humain fusionne, ou que Maestro fusionne seul quand l'humain a aussi posé `maestro:merge`. La commande `/specify` transforme une idée en plan, puis en tickets au format que Maestro accepte.",

@@ -35,6 +35,12 @@ check "SKILL.md names the three doors" bash -c 'grep -q "three doors" "$1"' _ "$
 check "SKILL.md points at the review budgets, never restates them" \
     bash -c 'grep -q "docs/standards.md. § Review budgets" "$1"' _ "$SKILL"
 
+RECAP_OWED="The recap is owed wherever the project's AGENTS.md carries the recap rule (the pipeline module on): an old-format body gains a \`## Récap en français\` the first time it is edited, and only a project without that rule edits the body as it is."
+for f in "$SKILL" "$ADAPTER"; do
+    check "${f#$ROOT/} says the recap is owed by the recap rule, in the same words as the other skill" \
+        grep -qF -- "$RECAP_OWED" "$f"
+done
+
 echo "full-review: fixes go to the draft, land marks it ready"
 for f in "$SKILL" "$ADAPTER"; do
     check "$(basename "$(dirname "$f")") says the PR stays a draft" \
