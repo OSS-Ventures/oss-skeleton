@@ -130,18 +130,20 @@ def run(cmd, cwd):
 def enable_tags_only(project):
     """Sets the tags-only mode in the project's .skeleton/project.json; (exit code, output) like `run`.
 
-    The whole `gate` block goes: the mode refuses several of its keys (TAGS_ONLY_REFUSED in
-    .skeleton/render_tags.py is the one list), and this profile asks for none of them."""
+    The whole `gate` block goes. The mode refuses gate keys by two rules in .skeleton/render_tags.py:
+    TAGS_ONLY_REFUSED (eight keys, beside skip_pull_requests) and _refuse_beside_switches (skip_make_all_job and
+    skip_tested_tree, beside any release_tags block), and a real sync seeds skip_tested_tree. This profile asks
+    for none of them, so dropping the block keeps a third list from drifting from those two.
+    A project.json missing after the sync is a broken sync, never filled in here."""
     path = os.path.join(project, ".skeleton", "project.json")
     try:
         with open(path, encoding="utf-8") as f:
             config = json.load(f)
     except OSError:
-        config = {"version": 3, "toolchain": {"profiles": {"base": []}}}
+        return 1, f"{path}: missing after the sync"
     except ValueError as e:
         return 1, f"{path}: not JSON: {e}"
     config.pop("gate", None)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
     config["release_tags"] = dict(TAGS_ONLY_BLOCK)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(config, f, indent=2)

@@ -239,10 +239,22 @@ gate_case "without the mode, a gate.yml on pull requests is listed" off 0 "$PR_O
 gate_case "without the mode, a gate.yml missing from the list still fails (must stay failing)" off 1 "$TAG_ON"
 gate_case "in tags-only mode, a gate.yml with no pull_request trigger is not listed" on 0 "$TAG_ON"
 gate_case "in tags-only mode, a gate.yml that still runs on pull requests fails" on 1 "$PR_ON"
-root=$(gate_project on "$TAG_ON")
-printf '{not json' > "$root/.skeleton/project.json"
-msg=$(gate_listing_ok "$root"); rc=$?
-[ "$rc" -ne 0 ] && ok "a declaration the reader cannot read fails, never reads as mode off" || bad "an unreadable declaration passed: $msg"
+# gate_unreadable <label> <gate.yml on-block> <break>: the declaration cannot be read, so the check must fail with the
+# read error. With a pull request trigger, a reader error taken for mode off would pass: that is the case that
+# tells the two apart; the tag-only variant fails either way and only pins the message.
+gate_unreadable() {
+    local root msg rc
+    root=$(gate_project on "$2")
+    case $3 in
+        json) printf '{not json' > "$root/.skeleton/project.json" ;;
+        crash) rm "$root/.skeleton/render" ;;
+    esac
+    msg=$(gate_listing_ok "$root"); rc=$?
+    if [ "$rc" -ne 0 ] && [[ $msg == *"declaration could not be read"* ]]; then ok "$1"; else bad "$1 (rc=$rc $msg)"; fi
+}
+gate_unreadable "an unreadable declaration beside a pull request gate.yml fails with the read error, never as mode off" "$PR_ON" json
+gate_unreadable "…the same beside a tag-only gate.yml" "$TAG_ON" json
+gate_unreadable "a reader that crashes (render missing) beside a pull request gate.yml fails with the read error" "$PR_ON" crash
 
 echo "pr-workflows: this repository"
 if [ -x "$SCRIPT" ]; then ok "the helper is executable"; else bad "the helper is executable"; fi

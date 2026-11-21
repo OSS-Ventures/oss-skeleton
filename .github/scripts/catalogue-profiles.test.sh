@@ -51,6 +51,12 @@ printf '%s\n' "$*" > "$target/sync-args"
 cp "$answers" "$target/answers.json"
 printf 'harness:\n\t@touch harness-ran\ndoctor:\n\t@touch doctor-ran\n\t@[ ! -e fail-doctor ]\nskeleton-render:\n\t@grep -q skip_pull_requests .skeleton/project.json && touch render-ran\n' > "$target/Makefile"
 grep -q '"agents-eval": true' "$answers" && touch "$target/fail-doctor"
+# A real sync seeds a project.json with the gate switches; the tags-only profile starts from it, unless the answers say
+# the sync forgot it.
+if grep -q '"release-tags": true' "$answers" && ! grep -q '"no-project-json": true' "$answers"; then
+    mkdir -p "$target/.skeleton"
+    printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "unrelated": "kept", "gate": {"skip_tested_tree": true, "cancel_superseded_pr_runs": true}}\n' > "$target/.skeleton/project.json"
+fi
 printf '## Codex\nUse codex here.\nOff in this project: module `codex` is deselected.\nA codexish word.\n' > "$target/AGENTS.md"
 exit 0
 SYNC
@@ -126,6 +132,12 @@ printf '{"pipeline": true, "release-tags": true, "agents-eval": false}\n' > "$TM
 out=$(python3 -I "$CP" --one tags-only "$TMP/t.json" "$TMP/p-to" 2>&1); rc=$?
 check "the tags-only profile sets skip_pull_requests, renders, and commits it before the harness runs" \
     '[ "$rc" = 0 ] && [ -e "$TMP/p-to/render-ran" ] && python3 -c "import json, sys; c = json.load(open(sys.argv[1])); sys.exit(0 if c[\"release_tags\"][\"skip_pull_requests\"] is True and \"gate\" not in c else 1)" "$TMP/p-to/.skeleton/project.json" && [ -z "$(git -C "$TMP/p-to" status --porcelain -- .skeleton)" ] && [ -e "$TMP/p-to/harness-ran" ]'
+check "…dropping the whole gate block and keeping what is unrelated" \
+    'python3 -c "import json, sys; c = json.load(open(sys.argv[1])); sys.exit(0 if \"gate\" not in c and c[\"unrelated\"] == \"kept\" and c[\"toolchain\"] == {\"profiles\": {\"base\": []}} else 1)" "$TMP/p-to/.skeleton/project.json"'
+printf '{"pipeline": true, "release-tags": true, "no-project-json": true}\n' > "$TMP/t2.json"
+out=$(python3 -I "$CP" --one tags-only "$TMP/t2.json" "$TMP/p-to2" 2>&1); rc=$?
+check "a project.json missing after the sync fails the profile, naming the file, and is not filled in" \
+    '[ "$rc" = 1 ] && grep -q "project.json: missing after the sync" <<<"$out" && grep -q "profile tags-only failed: tags-only mode" <<<"$out" && [ ! -e "$TMP/p-to2/.skeleton/project.json" ]'
 check "…while another profile leaves project.json alone (must remain allowed)" '[ ! -e "$TMP/p-maestro/render-ran" ] && [ ! -e "$TMP/p-maestro/.skeleton/project.json" ]'
 printf '{"agents-eval": true}\n' > "$TMP/b.json"
 out=$(python3 -I "$CP" --one agents-eval "$TMP/b.json" "$TMP/p-ae" 2>&1); rc=$?
