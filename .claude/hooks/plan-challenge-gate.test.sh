@@ -281,12 +281,16 @@ case $'\n'"$RULES_OFF"$'\n' in
         echo "  FAIL features rules-off failed: ${RULES_OFF:0:120}"
         FAIL=$((FAIL + 1)) ;;
     *$'\n'plan-challenge$'\n'*)
-        if grep -q "rule:plan-challenge " "$PROJECT_DIR/AGENTS.md"; then
+        grep -q "rule:plan-challenge " "$PROJECT_DIR/AGENTS.md"; MARKER_RC=$?
+        if [ "$MARKER_RC" -eq 0 ]; then
             echo "  FAIL the plan-challenge rule is off but its marker is still in AGENTS.md"
             FAIL=$((FAIL + 1))
-        else
+        elif [ "$MARKER_RC" -eq 1 ]; then
             echo "  ok   the plan-challenge rule is off and its marker is absent from AGENTS.md"
             PASS=$((PASS + 1))
+        else
+            echo "  FAIL reading AGENTS.md for the plan-challenge marker failed (grep status $MARKER_RC)"
+            FAIL=$((FAIL + 1))
         fi ;;
     *)
         if grep -q "rule:plan-challenge " "$PROJECT_DIR/AGENTS.md"; then

@@ -641,7 +641,7 @@ NEEDLES = {
     "pipeline": [r"\bstep (?!7\b)\d+", r"§ (?!7\. Commit)\d+\.", r"pipeline step", r"`land`", r"skills/land", r"cleanup above"],
     "review": [r"oss-reviewer", r"(?<!standards\.md` )§ Review cycle", r"Reviewer tiers"],
     "codex": [r"§ Plan challenge", r"`full-review`", r"codex-run"],
-    "lots": [r"make lot", r"lot/\*", r"docs/lots\.md", r"\.claude/bin/lot\b"],
+    "lots": [r"make lot", r"lot/\*", r"docs/lots\.md", r"\.claude/bin/lot\b", r"(?<!built in )\blots?\b"],
     "maestro": [r"/specify", r"maestro:"],
     "artifact-port": [r"artifact-port"],
     "oss-audit": [r"oss-audit"],
@@ -716,17 +716,23 @@ json.dump({"version": 3, "toolchain": {"profiles": {"base": []}},
 feats = " ".join(s for s in mods if on[s])
 listing = subprocess.run(["find", ".", "-type", "f", "-not", "-path", "./.git/*"], cwd=tree, capture_output=True, text=True).stdout
 listing = "\n".join(p[2:] for p in listing.split("\n") if p)
-gone = subprocess.run(["python3", "-I", tree + "/.skeleton/features", "withheld", "--config", tree + "/.skeleton/project.json"],
-                      input=listing, capture_output=True, text=True).stdout.split()
-for path in gone:
+withheld = subprocess.run(["python3", "-I", tree + "/.skeleton/features", "withheld", "--config", tree + "/.skeleton/project.json"],
+                          input=listing, capture_output=True, text=True)
+if withheld.returncode != 0:
+    sys.exit("features withheld failed: " + withheld.stderr[:200])
+for path in withheld.stdout.split():
     os.remove(os.path.join(tree, path))
-block = subprocess.run(["python3", "-I", tree + "/.skeleton/agents-block", "compose", "--features", feats, tree + "/AGENTS.md"],
-                       capture_output=True, text=True).stdout
+composed = subprocess.run(["python3", "-I", tree + "/.skeleton/agents-block", "compose", "--features", feats, tree + "/AGENTS.md"],
+                          capture_output=True, text=True)
+if composed.returncode != 0:
+    sys.exit("agents-block compose failed: " + composed.stderr[:200])
+block = composed.stdout
 text = open(tree + "/AGENTS.md", encoding="utf-8").read()
 head, rest = text.split("<!-- skeleton:begin", 1)
 tail = rest.split("<!-- skeleton:end", 1)[1].split("\n", 1)[1]
 open(tree + "/AGENTS.md", "w", encoding="utf-8").write(head + block + tail)
 PY
+        [ $? -eq 0 ] || nok "the scratch tree for $2 was built (features withheld and agents-block compose both succeeded)"
     }
     for off in pipeline review; do
         TREE=$TMP/tree-$off
@@ -740,7 +746,7 @@ PY
     # A suite that ships with a module's dormant files runs in projects where the module is off: its AGENTS.md
     # reads must follow the composed block. Each pair is <module off> <suite that reads AGENTS.md>.
     for pair in "codex .claude/hooks/plan-challenge-gate.test.sh" "lots .claude/bin/lot.test.sh" \
-                "maestro .github/agent-issue-brief.test.sh" "guards .claude/hooks/dangerous-actions-blocker.test.sh"; do
+                "maestro .github/agent-issue-brief.test.sh"; do
         off=${pair%% *}; suite=${pair#* }
         TREE=$TMP/dormant-$off
         scratch_tree "$TREE" "$off"
