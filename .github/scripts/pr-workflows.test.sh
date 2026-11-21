@@ -183,11 +183,82 @@ out=$(PR_WORKFLOWS_NO_YAML=1 python3 -I "$dir/.github/scripts/pr-workflows" main
 [ -z "$out" ] && ok "nothing on stdout" || bad "stdout: $out"
 grep -qx 'pr-workflows: PyYAML missing' "$dir/err" && ok "stderr says PyYAML missing" || bad "stderr: $(cat "$dir/err")"
 
+# declared_mode <root>: prints `on` when the project's release_tags block sets skip_pull_requests, `off` when
+# it does not (the reader exits 1 for no block at all). Any other reader outcome is an error, never `off`.
+declared_mode() {
+    local root=$1 json rc
+    json=$(cd "$root" && python3 -I .skeleton/render_tags.py --declaration .skeleton/project.json 2>/dev/null); rc=$?
+    [ "$rc" -eq 1 ] && { echo off; return 0; }
+    [ "$rc" -eq 0 ] || return 1
+    python3 -I -c 'import json, sys; print("on" if json.load(sys.stdin).get("skip_pull_requests") else "off")' <<<"$json"
+}
+# gate_listing_ok <root>: 0 when gate.yml is listed exactly when the project's mode says it should be. The base
+# branch is passed: a CI checkout has no origin/HEAD, and the helper then refuses to guess.
+gate_listing_ok() {
+    local root=$1 mode out
+    mode=$(declared_mode "$root") || { echo "the release_tags declaration could not be read"; return 1; }
+    out=$(python3 -I "$root/.github/scripts/pr-workflows" main 2>/dev/null) || { echo "the helper failed"; return 1; }
+    if [ "$mode" = on ]; then
+        ! grep -qx 'gate.yml' <<<"$out" || { echo "tags-only mode, yet gate.yml is listed: $out"; return 1; }
+    else
+        grep -qx 'gate.yml' <<<"$out" || { echo "gate.yml not listed: $out"; return 1; }
+    fi
+}
+# gate_project <on|off> <gate.yml on-block>: a throwaway project holding the helper, the reader, a project.json
+# that sets the mode or declares no block, and a gate.yml with the given triggers. Prints its path.
+gate_project() {
+    local dir
+    dir=$(mktemp -d "$TMP/gate.XXXXXX")
+    fixture "$dir"
+    mkdir -p "$dir/.skeleton"
+    cp "$HERE/../../.skeleton/render" "$HERE"/../../.skeleton/render_*.py "$dir/.skeleton/"
+    if [ "$1" = on ]; then
+        printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"workflow": ".github/workflows/gate.yml", "kinds": ["staging"], "required_jobs": ["tag verdict"], "skip_default_branch_push": true, "skip_pull_requests": true}}\n' > "$dir/.skeleton/project.json"
+    else
+        printf '{"version": 3, "toolchain": {"profiles": {"base": []}}}\n' > "$dir/.skeleton/project.json"
+    fi
+    printf 'name: gate\n%s\njobs: {}\n' "$2" > "$dir/.github/workflows/gate.yml"
+    echo "$dir"
+}
+# gate_case <label> <on|off> <expected: 0 passes, 1 fails> <on-block>
+gate_case() {
+    local root msg rc
+    root=$(gate_project "$2" "$4")
+    msg=$(gate_listing_ok "$root"); rc=$?
+    if { [ "$3" = 0 ] && [ "$rc" -eq 0 ]; } || { [ "$3" = 1 ] && [ "$rc" -ne 0 ]; }; then ok "$1"; else bad "$1 (rc=$rc $msg)"; fi
+}
+
+echo "pr-workflows: gate.yml follows the project's mode"
+PR_ON='on:
+  pull_request:
+    types: [opened, synchronize]'
+TAG_ON='on:
+  push:
+    tags: ["v*"]'
+gate_case "without the mode, a gate.yml on pull requests is listed" off 0 "$PR_ON"
+gate_case "without the mode, a gate.yml missing from the list still fails (must stay failing)" off 1 "$TAG_ON"
+gate_case "in tags-only mode, a gate.yml with no pull_request trigger is not listed" on 0 "$TAG_ON"
+gate_case "in tags-only mode, a gate.yml that still runs on pull requests fails" on 1 "$PR_ON"
+# gate_unreadable <label> <gate.yml on-block> <break>: the declaration cannot be read, so the check must fail with the
+# read error. With a pull request trigger, a reader error taken for mode off would pass: that is the case that
+# tells the two apart; the tag-only variant fails either way and only pins the message.
+gate_unreadable() {
+    local root msg rc
+    root=$(gate_project on "$2")
+    case $3 in
+        json) printf '{not json' > "$root/.skeleton/project.json" ;;
+        crash) rm "$root/.skeleton/render" ;;
+    esac
+    msg=$(gate_listing_ok "$root"); rc=$?
+    if [ "$rc" -ne 0 ] && [[ $msg == *"declaration could not be read"* ]]; then ok "$1"; else bad "$1 (rc=$rc $msg)"; fi
+}
+gate_unreadable "an unreadable declaration beside a pull request gate.yml fails with the read error, never as mode off" "$PR_ON" json
+gate_unreadable "…the same beside a tag-only gate.yml" "$TAG_ON" json
+gate_unreadable "a reader that crashes (render missing) beside a pull request gate.yml fails with the read error" "$PR_ON" crash
+
 echo "pr-workflows: this repository"
 if [ -x "$SCRIPT" ]; then ok "the helper is executable"; else bad "the helper is executable"; fi
-# The base branch is passed: a CI checkout has no origin/HEAD, and the helper then refuses to guess.
-out=$(python3 -I "$SCRIPT" main 2>/dev/null)
-grep -qx 'gate.yml' <<<"$out" && ok "this repo's gate.yml is listed" || bad "gate.yml not listed: $out"
+msg=$(gate_listing_ok "$(cd "$HERE/../.." && pwd)") && ok "this repo's gate.yml is listed unless the project is tags-only" || bad "$msg"
 
 echo
 echo "pr-workflows: $PASS passed, $FAIL failed"
