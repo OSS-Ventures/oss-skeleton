@@ -383,7 +383,7 @@ An option of the same block: `"on_demand_packages_token": true`, valid only with
   - that a robot-authored pull request's run of `gate.yml` receives `packages: read`;
   - whether the token also reads organisation packages of internal visibility that were never granted;
   - that the pulls API gives a null head repository for a deleted fork (the refusal fails closed either way).
-- Maestro's status and its direct merge mode are built in Maestro's own repository, and reach this skeleton at a later contract sync.
+- Maestro's direct merge mode is in this skeleton's contract (`.skeleton/maestro`); that its publisher posts the status is what Maestro's session reported, not observed from here.
 - `gate.yml`'s fixed header still describes pull request runs, and nothing checks that the GitHub lock is set.
 
 ## Moving from a hand-built form

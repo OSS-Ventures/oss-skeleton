@@ -181,6 +181,7 @@ by a row of a `## Before you touch a tree`-style table inside § Project.
 | --- | ------ |
 | `docs/pipeline.md` | Why the pipeline, the gate, TDD, the conventions, the sub-agent split and the review cycle have the shape they do, and the full gate target table |
 | `docs/standards.md` | The detail behind the review cycle and its budgets, the reviewer tiers, the conventions, TDD and the security checklist |
+| `docs/review-gate.md` | When a finding is real, for the diff reviewer and the code audit: the pre-report gate, zero findings is a valid review, convention or preference; it ships with no module |
 | `docs/codex.md` | Codex CLI behaviour, the launcher's contract, the plan gate's three legs |
 | `docs/agents-eval.md` | The behavioural eval of Claude Code and Codex on the critical rules: what `make agents-eval` runs, how a run is graded, what its results mean |
 | `docs/instructions.md` | Which instruction file each agent loads and when, where each kind of rule belongs, and what the rule ledger `.skeleton/rules.tsv` proves |
