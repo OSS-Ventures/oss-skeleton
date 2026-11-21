@@ -24,7 +24,7 @@
   },
   "features": {
     "pipeline": {
-      "on": false,
+      "on": true,
       "rev": 2
     },
     "conventions": {
@@ -56,7 +56,7 @@
       "rev": 1
     },
     "terraform": {
-      "on": true,
+      "on": false,
       "rev": 1
     },
     "post-deploy": {

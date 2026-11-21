@@ -67,7 +67,7 @@ import json, sys
 def card(name, **kw):
     m = {"rev": 1, "meaning": "0" * 64, "name_fr": name, "accroche": "l'accroche de " + name,
          "c_est_quoi": "ce que fait %s. Une deuxième phrase." % name, "installe": "des fichiers",
-         "quotidien": "rien de neuf", "si_non": "rien ne casse", "cout": "un peu", "benefice": "beaucoup.",
+         "exemple": "ce que contient " + name, "quotidien": "rien de neuf", "si_non": "rien ne casse", "cout": "un peu", "benefice": "beaucoup.",
          "recommande": True, "recommande_pourquoi": "parce que.", "default": True, "requires": [],
          "maestro": "no", "rules": [], "files": [], "active": [], "prefill": {"strong": [], "weak": []}}
     m.update(kw)
@@ -332,6 +332,13 @@ verify_with 'c["modules"]["gamma"]["requires"] = ["gamma"]'
 check "a module that requires itself is a broken catalogue" '[ "$rc" -eq 1 ] && grep -qF "gamma.requires" "$TMP/err"'
 verify_with 'c["modules"]["gamma"]["default"] = True'
 check "a default that differs from recommande is a broken catalogue" '[ "$rc" -eq 1 ] && grep -qF "gamma" "$TMP/err"'
+verify_with 'del c["modules"]["gamma"]["exemple"]'
+check "a module without an exemple is a broken catalogue, named" '[ "$rc" -eq 1 ] && grep -qF "gamma: \`exemple\` is required" "$TMP/err"'
+verify_with 'c["modules"]["gamma"]["exemple"] = "  "'
+check "…and a blank exemple too (must remain refused), while a written one is accepted (must remain allowed)" \
+    '[ "$rc" -eq 1 ] && grep -qF "gamma.exemple: must be a non-empty string" "$TMP/err"'
+verify_with 'c["modules"]["gamma"]["exemple"] = "deux choses concrètes"'
+check "a module with an exemple is accepted" '[ "$rc" -eq 0 ]'
 verify_with 'c["modules"]["alpha"]["prefill"]["weak"][0]["path"] = 7'
 check "a signal field of the wrong type is a broken catalogue, named, never a traceback" \
     '[ "$rc" -eq 1 ] && grep -qF "alpha.prefill.weak: \`path\` must be a non-empty string" "$TMP/err" && ! grep -q Traceback "$TMP/err"'
@@ -412,6 +419,7 @@ cat > "$TMP/want" <<'EOF'
 Alpha — l'accroche de Alpha
 C'est quoi : ce que fait Alpha. Une deuxième phrase.
 Ce que ça installe : des fichiers
+Par exemple : ce que contient Alpha
 Au quotidien : rien de neuf
 Si vous dites non : rien ne casse
 Coût : un peu · Bénéfice : beaucoup.
@@ -422,6 +430,7 @@ Aujourd'hui : inconnu (à confirmer)
 Bêta — l'accroche de Bêta
 C'est quoi : ce que fait Bêta. Une deuxième phrase.
 Ce que ça installe : des fichiers
+Par exemple : ce que contient Bêta
 Au quotidien : rien de neuf
 Si vous dites non : rien ne casse
 Coût : un peu · Bénéfice : beaucoup.
@@ -433,6 +442,7 @@ Aujourd'hui : inconnu (à confirmer)
 Gamma — l'accroche de Gamma
 C'est quoi : ce que fait Gamma. Une deuxième phrase.
 Ce que ça installe : des fichiers
+Par exemple : ce que contient Gamma
 Au quotidien : rien de neuf
 Si vous dites non : rien ne casse
 Coût : un peu · Bénéfice : beaucoup.
@@ -528,18 +538,24 @@ def say(ok, what):
 say(list(c) == ["pipeline", "conventions", "tdd", "review", "codex", "lots", "maestro", "guards", "terraform",
                 "post-deploy", "release-tags", "previews", "agents-eval", "artifact-port", "oss-audit", "codegraph", "ecc"],
     "the real catalogue holds the 17 modules, in the order they are asked")
-want = {"review": ["pipeline"], "codex": ["review"], "lots": ["pipeline"], "maestro": ["pipeline"],
-        "post-deploy": ["pipeline"], "artifact-port": ["pipeline"], "previews": ["terraform"],
-        "oss-audit": ["review"]}
-say({s: m["requires"] for s, m in c.items() if m["requires"]} == want, "the real catalogue's requires are the amended table")
+say({s: m["requires"] for s, m in c.items() if m["requires"]} == {"previews": ["terraform"]},
+    "the real catalogue declares one dependency, previews on terraform: every other module stands alone")
 say(all("Nécessite" not in m["recommande_pourquoi"] for m in c.values()),
     "no card stores its dependency sentence: it is generated from requires")
 say({s: m["rev"] for s, m in c.items() if m["rev"] != 1} == {"pipeline": 2, "previews": 2, "tdd": 2},
     "pipeline and previews are at rev 2 (their workflows became active), tdd at 2 (no-flaky-tests), every other at rev 1")
 say(all(p in m["active"] for m in c.values() for p in m["files"] if p.startswith(".github/workflows/")),
     "every GitHub workflow a module owns is active: off, it is withheld like a skill")
-say([s for s, m in c.items() if not m["recommande"]] == ["release-tags", "previews", "agents-eval", "artifact-port", "oss-audit"],
-    "release-tags, previews, agents-eval, artifact-port and oss-audit are the modules not recommended")
+say([s for s, m in c.items() if not m["recommande"]] == ["release-tags", "previews", "agents-eval"],
+    "release-tags, previews and agents-eval are the modules not recommended: artifact-port and oss-audit are on by default")
+say(all(c[s]["default"] is True and c[s]["recommande"] is True and c[s]["recommande_pourquoi"].strip() for s in ("oss-audit", "artifact-port")),
+    "oss-audit and artifact-port are recommended and on by default, each with its reason")
+say(all(isinstance(m.get("exemple"), str) and m["exemple"].strip() for m in c.values()),
+    "every real module carries a written exemple")
+say("déprécié" in (c["previews"]["name_fr"] + c["previews"]["accroche"]).lower()
+    and "Maestro" in c["previews"]["recommande_pourquoi"] and c["previews"]["recommande"] is False
+    and c["previews"]["requires"] == ["terraform"] and c["previews"]["rev"] == 2,
+    "previews says deprecated and that it moves to Maestro, stays off by default on terraform, and keeps its rev")
 say(c["release-tags"]["requires"] == [] and c["release-tags"]["active"] == [".github/scripts/ci-tag*"]
     and c["release-tags"]["files"] == [".github/scripts/ci-tag*", "docs/release-tags.md"],
     "release-tags requires nothing, and its active and files are the script and its suite, then the doc")
@@ -593,6 +609,227 @@ PY
     real sizes nope
     check "sizes refuses an unknown slug like describe does" \
         '[ "$rc" -eq 1 ] && grep -qF "is not a module of the catalogue" "$TMP/err"'
+    # --- each module stands alone ------------------------------------------------------------------
+    ALONE="review codex lots maestro artifact-port post-deploy oss-audit"
+    for m in $ALONE; do
+        python3 -I - "$TMP/only-$m.json" "$m" "$ROOT/.skeleton/catalogue.json" <<'PY'
+import json, sys
+out, only, cat = sys.argv[1:4]
+json.dump({slug: slug == only for slug in json.load(open(cat, encoding="utf-8"))["modules"]}, open(out, "w"))
+PY
+        real check --config "$TMP/absent.json" --answers "$TMP/only-$m.json"
+        check "features check accepts $m on with every other module off, pipeline and review included" '[ "$rc" -eq 0 ]'
+    done
+    python3 -I - "$TMP/prev-no-tf.json" "$TMP/prev-tf.json" "$ROOT/.skeleton/catalogue.json" <<'PY'
+import json, sys
+mods = list(json.load(open(sys.argv[3], encoding="utf-8"))["modules"])
+json.dump({s: s == "previews" for s in mods}, open(sys.argv[1], "w"))
+json.dump({s: s in ("previews", "terraform") for s in mods}, open(sys.argv[2], "w"))
+PY
+    real check --config "$TMP/absent.json" --answers "$TMP/prev-no-tf.json"
+    check "features check still refuses previews on with terraform off (must remain refused)" \
+        '[ "$rc" -eq 1 ] && grep -qF "\`previews\` requires \`terraform\`, which is off" "$TMP/err"'
+    real check --config "$TMP/absent.json" --answers "$TMP/prev-tf.json"
+    check "…and accepts previews on with terraform on (must remain allowed)" '[ "$rc" -eq 0 ]'
+
+    # --- the AGENTS.md block, one module alone ------------------------------------------------------
+    python3 -I - "$ROOT" $ALONE > "$TMP/alone.out" <<'PY'
+import re, subprocess, sys
+root, alone = sys.argv[1], sys.argv[2:]
+# What a module owns that a sentence can name: a step, a heading or a skill. Step 7 and the Gate are core.
+NEEDLES = {
+    "pipeline": [r"\bstep (?!7\b)\d+", r"§ (?!7\. Commit)\d+\.", r"pipeline step", r"`land`", r"skills/land", r"cleanup above"],
+    "review": [r"oss-reviewer", r"(?<!standards\.md` )§ Review cycle", r"Reviewer tiers"],
+    "codex": [r"§ Plan challenge", r"`full-review`", r"codex-run"],
+    "lots": [r"make lot", r"lot/\*", r"docs/lots\.md", r"\.claude/bin/lot\b", r"(?<!built in )\blots?\b"],
+    "maestro": [r"/specify", r"maestro:"],
+    "artifact-port": [r"artifact-port"],
+    "oss-audit": [r"oss-audit"],
+    "post-deploy": [r"Post-deploy runbook"],
+    "terraform": [r"§ Infrastructure", r"tf-apply"],
+}
+def compose(features):
+    done = subprocess.run(["python3", "-I", root + "/.skeleton/agents-block", "compose", "--features", features, root + "/AGENTS.md"],
+                          capture_output=True, text=True)
+    return done.returncode, done.stdout
+for module in alone:
+    rc, text = compose(module)
+    lines = text.split("\n")
+    bad = []
+    for i, line in enumerate(lines):
+        if line.startswith("Off in this project:"):
+            continue
+        if line.startswith("#") and next((l for l in lines[i + 1:] if l.strip()), "").startswith("Off in this project:"):
+            continue  # a stub heading is the section's own name, kept for the pointer
+        for owner, needles in NEEDLES.items():
+            if owner != module and any(re.search(n, line) for n in needles):
+                bad.append("%s names %s: %s" % (module, owner, line[:90]))
+    print(("ok   " if rc == 0 and not bad else "FAIL ") + "the block composed for %s alone names nothing of a module that is off" % module)
+    for b in bad:
+        print("     " + b)
+import json
+rc, text = compose(" ".join(json.load(open(root + "/.skeleton/catalogue.json"))["modules"]))
+print(("ok   " if rc == 0 and len(text.encode()) <= 22000 else "FAIL ") + "the block with every module on stays within its 22000-byte cap (%d)" % len(text.encode()))
+PY
+    while IFS= read -r line; do
+        case "$line" in "ok   "*) ok "${line#ok   }" ;; "FAIL "*) nok "${line#FAIL }" ;; *) echo "      ${line# }" ;; esac
+    done < "$TMP/alone.out"
+
+    # --- one shared review gate ----------------------------------------------------------------------
+    GATE=$ROOT/docs/review-gate.md
+    check "docs/review-gate.md exists and is owned in the manifest" \
+        '[ -f "$GATE" ] && grep -qx "owned docs/review-gate.md" "$ROOT/.skeleton/manifest"'
+    check "oss-reviewer, oss-audit, the audit skill and grid.md each name docs/review-gate.md" \
+        '(cd "$ROOT" && grep -qF "docs/review-gate.md" .claude/agents/oss-reviewer.md .claude/agents/oss-audit.md .claude/skills/oss-audit/SKILL.md .claude/skills/oss-audit/grid.md && [ "$(grep -lF "docs/review-gate.md" .claude/agents/oss-reviewer.md .claude/agents/oss-audit.md .claude/skills/oss-audit/SKILL.md .claude/skills/oss-audit/grid.md | wc -l)" -eq 4 ])'
+    check "the three moved sections exist once in the tree, in the gate: the reviewer no longer holds them" \
+        '[ "$(grep -rlE "^#+ (The pre-report gate|Zero findings is a valid review|Is it a convention, or your preference\?)$" "$ROOT/.claude" "$ROOT/.agents" "$ROOT/docs" | sort -u | tr "\n" " ")" = "$ROOT/docs/review-gate.md " ] && [ "$(grep -cE "^#+ (The pre-report gate|Zero findings is a valid review|Is it a convention, or your preference\?)$" "$GATE")" -eq 3 ]'
+    check "no file points at a section the reviewer no longer holds (oss-reviewer.md § The pre-report gate, …)" \
+        '! grep -rnE "oss-reviewer(\.md)?.? § (The pre-report gate|Zero findings|Is it a convention)" "$ROOT/.claude" "$ROOT/.agents" "$ROOT/docs" --include="*.md" --include="*.sh" | grep -v "^$ROOT/docs/decisions"'
+    git -C "$ROOT" ls-files --cached --others --exclude-standard > "$TMP/tree.lst"
+    real withheld --config "$TMP/absent.json" < "$TMP/tree.lst"
+    check "with every module on nothing of the gate is withheld" '! grep -qxF "docs/review-gate.md" "$TMP/out"'
+    python3 -I - "$TMP/no-review-project.json" "$ROOT/.skeleton/catalogue.json" <<'PY'
+import json, sys
+out, cat = sys.argv[1:3]
+mods = json.load(open(cat, encoding="utf-8"))["modules"]
+on = {s: s != "review" for s in mods}
+json.dump({"version": 3, "toolchain": {"profiles": {"base": []}},
+           "features": {s: {"on": on[s], "rev": m["rev"]} for s, m in mods.items()}}, open(out, "w"))
+PY
+    real withheld --config "$TMP/no-review-project.json" < "$TMP/tree.lst"
+    check "with review off the reviewer is withheld and docs/review-gate.md, which oss-audit reads, is not" \
+        'grep -qxF ".claude/agents/oss-reviewer.md" "$TMP/out" && ! grep -qxF "docs/review-gate.md" "$TMP/out"'
+
+    # --- the full-review suite in a tree that lacks a module ------------------------------------------
+    # scratch_tree <dir> <module>: a copy of the tracked tree as a project with <module> off would hold it
+    # (its withheld files removed, AGENTS.md block composed), the way the sync leaves one.
+    scratch_tree() {
+        mkdir -p "$1"
+        tar -C "$ROOT" -cf - -T "$TMP/tree.lst" | tar -C "$1" -xf -
+        python3 -I - "$1" "$2" "$ROOT/.skeleton/catalogue.json" <<'PY'
+import json, os, subprocess, sys
+tree, off, cat = sys.argv[1:4]
+mods = json.load(open(cat, encoding="utf-8"))["modules"]
+on = {s: s != off for s in mods}
+json.dump({"version": 3, "toolchain": {"profiles": {"base": []}},
+           "features": {s: {"on": on[s], "rev": m["rev"]} for s, m in mods.items()}}, open(tree + "/.skeleton/project.json", "w"))
+feats = " ".join(s for s in mods if on[s])
+listing = subprocess.run(["find", ".", "-type", "f", "-not", "-path", "./.git/*"], cwd=tree, capture_output=True, text=True).stdout
+listing = "\n".join(p[2:] for p in listing.split("\n") if p)
+withheld = subprocess.run(["python3", "-I", tree + "/.skeleton/features", "withheld", "--config", tree + "/.skeleton/project.json"],
+                          input=listing, capture_output=True, text=True)
+if withheld.returncode != 0:
+    sys.exit("features withheld failed: " + withheld.stderr[:200])
+for path in withheld.stdout.split():
+    os.remove(os.path.join(tree, path))
+composed = subprocess.run(["python3", "-I", tree + "/.skeleton/agents-block", "compose", "--features", feats, tree + "/AGENTS.md"],
+                          capture_output=True, text=True)
+if composed.returncode != 0:
+    sys.exit("agents-block compose failed: " + composed.stderr[:200])
+block = composed.stdout
+text = open(tree + "/AGENTS.md", encoding="utf-8").read()
+head, rest = text.split("<!-- skeleton:begin", 1)
+tail = rest.split("<!-- skeleton:end", 1)[1].split("\n", 1)[1]
+open(tree + "/AGENTS.md", "w", encoding="utf-8").write(head + block + tail)
+PY
+        [ $? -eq 0 ] || nok "the scratch tree for $2 was built (features withheld and agents-block compose both succeeded)"
+    }
+    for off in pipeline review; do
+        TREE=$TMP/tree-$off
+        scratch_tree "$TREE" "$off"
+        check "the scratch tree for $off really lacks the module's active file" \
+            'if [ "$off" = pipeline ]; then [ ! -e "$TREE/.claude/skills/land/SKILL.md" ]; else [ ! -e "$TREE/.claude/agents/oss-reviewer.md" ]; fi'
+        bash "$TREE/.claude/skills/full-review/full-review.test.sh" > "$TMP/fr-$off.out" 2>&1; rc=$?
+        check "full-review.test.sh passes in a tree without the $off module" '[ "$rc" -eq 0 ]'
+        [ "$rc" -eq 0 ] || grep FAIL "$TMP/fr-$off.out" | sed 's/^/      /'
+    done
+    # A suite that ships with a module's dormant files runs in projects where the module is off: its AGENTS.md
+    # reads must follow the composed block. Each pair is <module off> <suite that reads AGENTS.md>.
+    for pair in "codex .claude/hooks/plan-challenge-gate.test.sh" "lots .claude/bin/lot.test.sh" \
+                "maestro .github/agent-issue-brief.test.sh"; do
+        off=${pair%% *}; suite=${pair#* }
+        TREE=$TMP/dormant-$off
+        scratch_tree "$TREE" "$off"
+        check "the scratch tree for $off holds $suite, which stays dormant" '[ -f "$TREE/$suite" ]'
+        (cd "$TREE" && bash "$suite" > "$TMP/dormant-$off.out" 2>&1); rc=$?
+        check "$suite passes in a tree without the $off module" '[ "$rc" -eq 0 ]'
+        [ "$rc" -eq 0 ] || grep FAIL "$TMP/dormant-$off.out" | sed 's/^/      /'
+    done
+    # …and still refuses where the rule is on but its marker is gone (must remain refused).
+    TREE=$TMP/plan-marker-gone
+    scratch_tree "$TREE" gamma-none
+    grep -v 'rule:plan-challenge ' "$TREE/AGENTS.md" > "$TREE/AGENTS.md.new" && mv "$TREE/AGENTS.md.new" "$TREE/AGENTS.md"
+    (cd "$TREE" && bash .claude/hooks/plan-challenge-gate.test.sh > "$TMP/marker-gone.out" 2>&1); rc=$?
+    check "plan-challenge-gate.test.sh still fails where the rule is on and its marker line is deleted (must remain refused)" \
+        '[ "$rc" -ne 0 ] && grep -qF "marker is missing from AGENTS.md" "$TMP/marker-gone.out"'
+    check "the plan-challenge pin lives in the codex-owned suite, not in full-review.test.sh" \
+        '! grep -q "rule:plan-challenge" "$ROOT/.claude/skills/full-review/full-review.test.sh" && grep -q "rule:plan-challenge" "$ROOT/.claude/hooks/plan-challenge-gate.test.sh"'
+
+    # --- defaults ----------------------------------------------------------------------------------
+    real questions --project "$TMP/empty" --format json
+    check "questions pre-fills oss-audit and artifact-port on for a project with no answer" \
+        'python3 -I -c "
+import json,sys; m={x[\"slug\"]: x for x in json.load(open(sys.argv[1]))[\"modules\"]}
+assert all(m[s][\"prefill\"][\"answer\"] is True and m[s][\"prefill\"][\"source\"] == \"default\" for s in (\"oss-audit\", \"artifact-port\"))
+assert m[\"previews\"][\"prefill\"][\"answer\"] is False and m[\"agents-eval\"][\"prefill\"][\"answer\"] is False" "$TMP/out"'
+    mkdir -p "$TMP/answered/.skeleton"
+    printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "features": {"oss-audit": {"on": false, "rev": 1}, "artifact-port": {"on": false, "rev": 1}}}\n' > "$TMP/answered/.skeleton/project.json"
+    real questions --project "$TMP/answered" --format json
+    check "…and leaves a module the project answered off untouched (must remain allowed)" \
+        'python3 -I -c "
+import json,sys; m={x[\"slug\"]: x for x in json.load(open(sys.argv[1]))[\"modules\"]}
+assert all(m[s][\"prefill\"] == {\"answer\": False, \"today\": \"non\", \"signal\": \"réponse enregistrée\", \"source\": \"stored\"} and m[s][\"status\"] == \"inchangé\" for s in (\"oss-audit\", \"artifact-port\"))" "$TMP/out"'
+    real questions --project "$TMP/empty" --format text
+    check "the card shows the example line, after what the module installs" \
+        '[ "$(grep -c "^Par exemple : " "$TMP/out")" -eq 17 ] && grep -A1 "^Ce que ça installe : " "$TMP/out" | grep -q "^Par exemple : "'
+
+    # --- the README table ------------------------------------------------------------------------------
+    # readme_table_check <root>: prints ok/FAIL lines; a missing table is a failure, never silence.
+    readme_table_check() {
+        python3 -I - "$1" > "$TMP/readme.out" <<'PY'
+import json, re, sys
+root = sys.argv[1]
+mods = json.load(open(root + "/.skeleton/catalogue.json", encoding="utf-8"))["modules"]
+lines = open(root + "/README.md", encoding="utf-8").read().split("\n")
+head = next((i for i, l in enumerate(lines) if l.startswith("| Module |")), None)
+if head is None:
+    print("FAIL the README has no module table (a row starting \"| Module |\")")
+    sys.exit(1)
+cells = lambda l: [c.strip() for c in l.strip().strip("|").split("|")]
+header = cells(lines[head])
+rows = []
+for l in lines[head + 2:]:
+    if not l.startswith("|"):
+        break
+    rows.append(cells(l))
+def say(ok, what):
+    print(("ok   " if ok else "FAIL ") + what)
+say(header == ["Module", "What it does, in plain words", "Example", "Needs", "Default"], "the README module table's columns are Module, What it does, Example, Needs, Default (got %s)" % header)
+say(sorted(r[0] for r in rows) == sorted("`%s`" % s for s in mods), "the README table has exactly one row per module of the catalogue")
+say(all(len(r) == 5 and r[2] for r in rows), "every row holds an example")
+say(all(r[3] == ", ".join("`%s`" % d for d in mods[r[0].strip("`")]["requires"]) for r in rows if r[0].strip("`") in mods),
+    "the Needs column is each module's requires")
+say(all(r[4] == ("on" if mods[r[0].strip("`")]["default"] else "**off**") for r in rows if r[0].strip("`") in mods),
+    "the Default column is each module's default")
+say(all("déprécié" not in r[1] for r in rows) and "deprecated" in next(r for r in rows if r[0] == "`previews`")[1].lower(),
+    "the previews row says deprecated")
+PY
+        readme_rc=$?
+        while IFS= read -r line; do
+            case "$line" in "ok   "*) ok "${line#ok   }" ;; *) nok "${line#FAIL }" ;; esac
+        done < "$TMP/readme.out"
+        if [ "$readme_rc" -ne 0 ] && ! grep -q '^FAIL' "$TMP/readme.out"; then nok "the README table check exited $readme_rc without a verdict"; fi
+        return "$readme_rc"
+    }
+    readme_table_check "$ROOT"
+    # A README without the table must fail the check: stub tree holding the real catalogue and the README minus its table.
+    mkdir -p "$TMP/notable/.skeleton"
+    cp "$ROOT/.skeleton/catalogue.json" "$TMP/notable/.skeleton/"
+    grep -v '^| ' "$ROOT/README.md" > "$TMP/notable/README.md"
+    pass_before=$pass; fail_before=$fail
+    readme_table_check "$TMP/notable" >/dev/null; notable_rc=$?
+    pass=$pass_before; fail=$fail_before
+    check "the README table check fails when the README has no module table (must be refused)" '[ "$notable_rc" -ne 0 ]'
 else
     echo "  skip the real catalogue against the tree: not the skeleton (.github/scripts/is-skeleton)"
 fi
