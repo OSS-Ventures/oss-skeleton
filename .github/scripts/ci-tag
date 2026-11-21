@@ -24,8 +24,8 @@
 #                        on stderr's last line. Order is the commit's place on main's first-parent chain, then the
 #                        tag name; at most the 20 nearest tags are judged. Runs where green runs, same inputs.
 #                        A candidate read and found not green (red, missing, still running) is skipped for the next
-#                        older one. A candidate that could not be read (a failed call, an incomplete listing) is never
-#                        skipped: newest exits 1 with nothing on stdout and an `::error::` naming it, because an older
+#                        older one. A candidate that could not be read (a failed call, an incomplete listing, a branch of the tag's name) is never
+#                        skipped: newest exits 2 with nothing on stdout and an `::error::` naming it, because an older
 #                        green tag would answer for a newer one nobody could judge, and a deploy would roll back.
 #
 # Inputs, from the environment only: GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_REF, GITHUB_REF_NAME,
@@ -33,8 +33,9 @@
 # TAG_HARNESS, TAG_MAKE_ALL, TAG_PINS; for green alone GITHUB_REPOSITORY (else the origin URL), GITHUB_RUN_ID (a run
 # it excludes) and GH_TOKEN (else gh's login). No other variable is read, and none of them is fetched over a network:
 # the job's own checkout (fetch-depth: 0) is the fetch of main this reads.
-# Exit: 0 means yes; 1 means everything else, a usage error included, and `green` and `newest` never exit otherwise
-# (tag_green's own distinct status for an unreadable tag stays inside the script). Each cause goes to stderr as
+# Exit: 0 means yes; 1 means everything else, a usage error included. The one exception is `newest`, which exits 2
+# (nothing on stdout) when a tag nearer main's tip than the first green one could not be read: an anomaly a human
+# must see, unlike exit 1, where no tag is green and there is nothing to deploy. `green` never exits 2. Each cause goes to stderr as
 # `::error::<cause>`, or as `  note: <cause>` while QUIET is non-empty. A pushed name appears in a message only
 # after it is classified. Any doubt is a no. Needs bash, git, jq and python3, plus make for verdict.
 set -uo pipefail
@@ -56,10 +57,11 @@ READER=$ROOT/.skeleton/render_tags.py
 HEX40='^([0-9a-f]{40}|[0-9a-f]{64})$'
 SAFE_RE='^[A-Za-z0-9 ._/()-]{1,64}$'
 MAIN_REF=refs/remotes/origin/main
-USAGE="usage: ci-tag kind <name> | verify | verdict | green <kind> <sha> | newest <kind>"
+USAGE="usage: ci-tag kind <name> | verify | verdict | green <kind> <sha> | newest <kind> (exit 2: a newer tag could not be read)"
 MAX_CANDIDATES=20
 TAG_NOT_GREEN=1
 TAG_UNREADABLE=2
+NEWEST_UNREADABLE=2
 SHA1_RE='^[0-9a-f]{40}$'
 REPO_RE='^[A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$'
 RUN_ID_RE='^[0-9]+$'
@@ -296,8 +298,11 @@ run_green() {
     1) ;;
     *) why "ambiguous runs for tag $tag: $wf"; return "$TAG_UNREADABLE" ;;
   esac
-  jq -e '.[0] | .status == "completed" and .conclusion == "success" and (.id | type) == "number" and (.run_attempt | type) == "number"
-      and .run_attempt >= 1' <<< "$runs" > /dev/null 2>&1 || { why "the run of $wf for tag $tag is not green"; return "$TAG_NOT_GREEN"; }
+  jq -e '.[0] | (.id | type) == "number" and (.run_attempt | type) == "number" and .run_attempt >= 1
+      and (.status | type) == "string" and ((.conclusion | type) == "string" or .conclusion == null)' <<< "$runs" > /dev/null 2>&1 \
+    || { why "the run of $wf for tag $tag is malformed"; return "$TAG_UNREADABLE"; }
+  jq -e '.[0] | .status == "completed" and .conclusion == "success"' <<< "$runs" > /dev/null 2>&1 \
+    || { why "the run of $wf for tag $tag is not green"; return "$TAG_NOT_GREEN"; }
   id=$(jq -r '.[0].id | tostring' <<< "$runs")
   att=$(jq -r '.[0].run_attempt | tostring' <<< "$runs")
   [[ $id =~ $RUN_ID_RE && $att =~ $RUN_ID_RE ]] || { why "the run of $wf for tag $tag has no usable id"; return "$TAG_UNREADABLE"; }
@@ -307,6 +312,9 @@ run_green() {
       and all(.[].jobs[]; type == "object" and .run_id == $id and (.run_attempt | type) == "number" and .run_attempt <= $att
         and (.name | type) == "string")' <<< "$jpages" > /dev/null 2>&1 \
     || { why "the jobs of $wf for tag $tag are not a complete listing of that run"; return "$TAG_UNREADABLE"; }
+  jq -e --argjson want "$jobs" '[.[].jobs[]] as $j | all($want[]; . as $n | [$j[] | select(.name == $n)]
+      | all(.[]; (.status | type) == "string" and ((.conclusion | type) == "string" or .conclusion == null)))' <<< "$jpages" > /dev/null 2>&1 \
+    || { why "a required job of $wf has a malformed status or conclusion for tag $tag"; return "$TAG_UNREADABLE"; }
   jq -e --argjson want "$jobs" '[.[].jobs[]] as $j | all($want[]; . as $n | [$j[] | select(.name == $n)]
       | length >= 1 and all(.[]; .conclusion == "success"))' <<< "$jpages" > /dev/null 2>&1 \
     || { why "a required job of $wf is missing or not green for tag $tag"; return "$TAG_NOT_GREEN"; }
@@ -321,7 +329,7 @@ tag_green() {
   jq -e 'type == "array" and all(.[]; type == "object" and (.ref | type) == "string")' <<< "$ans" > /dev/null 2>&1 \
     || { why "the branch lookup for tag $tag is not a list of refs"; return "$TAG_UNREADABLE"; }
   jq -e --arg r "refs/heads/$tag" 'all(.[]; .ref != $r)' <<< "$ans" > /dev/null 2>&1 \
-    || { why "a branch has the name of tag $tag"; return "$TAG_NOT_GREEN"; }
+    || { why "a branch has the name of tag $tag: its runs cannot be told from the branch's"; return "$TAG_UNREADABLE"; }
   while IFS= read -r entry; do
     wf=$(jq -r '.[0]' <<< "$entry")
     jobs=$(jq -c '.[1]' <<< "$entry")
@@ -365,7 +373,7 @@ newest_candidates() {
 }
 
 cmd_newest() {
-  local kind cands pos tsha tname rc n=0
+  local kind cands tsha tname rc n=0
   [[ $# -eq 1 ]] || { why "$USAGE"; return 1; }
   kind=$1
   python3 -I "$READER" --select="$kind" < /dev/null > /dev/null 2>&1 || { why "the kind is not a release tag kind"; return 1; }
@@ -376,7 +384,7 @@ cmd_newest() {
   kind_accepted "$kind" || { why "$kind tags are not accepted by origin/main's declaration"; return 1; }
   cands=$(newest_candidates "$kind") || return 1
   QUIET=1
-  while read -r pos tsha tname; do
+  while read -r _ tsha tname; do
     [[ -n $tname ]] || continue
     [[ $n -lt $MAX_CANDIDATES ]] || break
     n=$((n + 1))
@@ -390,7 +398,7 @@ cmd_newest() {
     if [[ $rc -ne $TAG_NOT_GREEN ]]; then
       QUIET=""
       why "cannot tell whether the newer $kind tag $tname is green: it could not be read, so no older tag is returned"
-      return 1
+      return "$NEWEST_UNREADABLE"
     fi
   done <<< "$cands"
   QUIET=""

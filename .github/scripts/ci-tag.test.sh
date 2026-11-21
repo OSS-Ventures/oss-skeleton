@@ -723,6 +723,14 @@ nno() {
   [[ $rc -eq 1 ]] || fail "newest $n: expected exit 1 (got $rc)"
   [[ ! -s $tmp/gout ]] || fail "newest $n: stdout not empty"
 }
+# nerr name kind [VAR=val...]: exit 2 (a newer tag could not be read) and an empty stdout.
+nerr() {
+  local n=$1 k=$2 rc
+  shift 2
+  nr "$k" "$@" > "$tmp/gout" 2> "$tmp/gerr"; rc=$?
+  [[ $rc -eq 2 ]] || fail "newest $n: expected exit 2 (got $rc)"
+  [[ ! -s $tmp/gout ]] || fail "newest $n: stdout not empty"
+}
 errlines() { grep -c '::error::' "$tmp/gerr"; }
 
 newest_cases() {
@@ -745,7 +753,7 @@ newest_cases() {
   tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
   good_tag v1.2.0 "$c3" 101 102; good_tag v1.1.0 "$c2" 201 202
   rm -f "$FX/$(fname "repos/acme/app/actions/runs/101/jobs?filter=latest&per_page=100").1"
-  nno "an unreadable newer tag (its jobs) is never skipped" production
+  nerr "an unreadable newer tag (its jobs) is never skipped" production
   [[ $(errlines) == 1 && $(cat "$tmp/gerr") == *"::error::cannot tell whether the newer production tag v1.2.0 is green"* ]] \
     || fail "newest unreadable newer tag: cause is not one error naming it: $(cat "$tmp/gerr")"
   gno "green on that unreadable tag still fails" production "$c3"
@@ -753,12 +761,43 @@ newest_cases() {
   tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
   good_tag v1.2.0 "$c3" 101 102; good_tag v1.1.0 "$c2" 201 202
   rm -f "$FX/$(fname "repos/acme/app/actions/workflows/ci.yml/runs?event=push&head_sha=$c3&per_page=100").1"
-  nno "an unreadable newer tag (its runs) is never skipped" production
+  nerr "an unreadable newer tag (its runs) is never skipped" production
   reset
   tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
   good_tag v1.2.0 "$c3" 101 102; good_tag v1.1.0 "$c2" 201 202
   fx "repos/acme/app/git/matching-refs/heads/v1.2.0" 'not json'
-  nno "a malformed branch lookup of the newer tag is never skipped" production
+  nerr "a malformed branch lookup of the newer tag is never skipped" production
+  reset
+  tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
+  good_tag v1.2.0 "$c3" 101 102; good_tag v1.1.0 "$c2" 201 202
+  heads_fx v1.2.0 refs/heads/v1.2.0
+  nerr "a branch shadowing the newer tag is never skipped" production
+  gno "green on a tag shadowed by a branch still fails" production "$c3"
+  reset
+  tags_fx 1 "v1.0.0:$c3"; good_tag v1.0.0 "$c3" 101 102; heads_fx v1.0.0 refs/heads/v1.0.0-hotfix
+  nok "a prefix branch is not the name (newest)" production "$c3" v1.0.0
+  reset
+  tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
+  good_tag v1.2.0 "$c3" 101 102; good_tag v1.1.0 "$c2" 201 202
+  runs_fx ci.yml "$c3" "$(runobj 101 v1.2.0 "$c3" | sed 's/"id": 101, //')"
+  nerr "a completed run with no id on the newer tag is never skipped" production
+  reset
+  tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
+  good_tag v1.2.0 "$c3" 101 102; good_tag v1.1.0 "$c2" 201 202
+  runs_fx ci.yml "$c3" "$(runobj 101 v1.2.0 "$c3" | sed 's/"status": "completed"/"status": 7/')"
+  nerr "a run whose status is not a string on the newer tag is never skipped" production
+  reset
+  tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
+  good_tag v1.2.0 "$c3" 101 102; good_tag v1.1.0 "$c2" 201 202
+  jobs_fx 101 build "shard (rest)" "conclude=build:failure"
+  nok "a newer tag with a genuinely failed job is skipped" production "$c2" v1.1.0
+  reset
+  tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
+  good_tag v1.2.0 "$c3" 101 102; good_tag v1.1.0 "$c2" 201 202
+  jobs_fx 101 build "shard (rest)"
+  fx_page "repos/acme/app/actions/runs/101/jobs?filter=latest&per_page=100" 1 \
+    "{\"total_count\": 2, \"jobs\": [$(jobobj build 101 1 success), $(jobobj "shard (rest)" 101 1 success | sed 's/"conclusion": "success"/"conclusion": 5/')]}"
+  nerr "a required job whose conclusion is neither string nor null is never skipped" production
   reset
   tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
   good_tag v1.1.0 "$c2" 201 202; good_tag v1.2.0 "$c3" 101 102
@@ -797,7 +836,7 @@ newest_cases() {
   reset
   tags_fx 1 "v1.0.0:$c3"
   heads_fx v1.0.0 refs/heads/v1.0.0
-  nno "a branch of the tag's name" production
+  nerr "a branch of the tag's name" production
 
   # ---- pages and the bound ----
   reset; a=()
