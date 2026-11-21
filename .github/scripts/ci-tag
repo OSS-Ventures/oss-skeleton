@@ -28,9 +28,11 @@
 #                        malformed answer, a branch of the tag's name, ambiguous runs, a re-run in progress) is never
 #                        skipped: an older green tag would answer for a newer one nobody could judge, and a deploy would
 #                        roll back. Two non-yes answers: exit 1: no green tag among the nearest 20 (nothing to
-#                        deploy), a kind origin/main's declaration does not accept, or a usage error; exit 2, nothing
-#                        on stdout: a nearer tag or the means of listing the tags could not be read; a deploy must
-#                        fail, not skip.
+#                        deploy), no release_tags block on origin/main (the module turned off), a kind origin/main's
+#                        declaration does not accept, or a usage error; exit 2, nothing on stdout: a nearer tag or the
+#                        means of listing the tags could not be read (a failed call, an invalid or unreadable
+#                        declaration on origin/main, origin/main moved since the checkout fetched it: a retry clears
+#                        it); a deploy must fail, not skip.
 #
 # Inputs, from the environment only: GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_REF, GITHUB_REF_NAME,
 # GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_RUN_ID, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY; for verdict alone
@@ -38,9 +40,11 @@
 # it excludes) and GH_TOKEN (else gh's login). No other variable is read, and none of them is fetched over a network:
 # the job's own checkout (fetch-depth: 0) is the fetch of main this reads.
 # Exit: 0 means yes; 1 means everything else, a usage error included, except that `newest` alone has two non-yes
-# answers: exit 1: no green tag among the nearest 20 (nothing to deploy), a kind origin/main's declaration does not
-# accept, or a usage error; exit 2, nothing on stdout: a nearer tag or the means of listing the tags could not be
-# read; a deploy must fail, not skip. `green` never exits 2. Each cause goes to stderr as
+# answers: exit 1: no green tag among the nearest 20 (nothing to deploy), no release_tags block on origin/main (the
+# module turned off), a kind origin/main's declaration does not accept, or a usage error; exit 2, nothing on stdout: a
+# nearer tag or the means of listing the tags could not be read (a failed call, an invalid or unreadable declaration
+# on origin/main, origin/main moved since the checkout fetched it: a retry clears it); a deploy must fail, not skip.
+# `green` never exits 2. Each cause goes to stderr as
 # `::error::<cause>`, or as `  note: <cause>` while QUIET is non-empty. A pushed name appears in a message only
 # after it is classified. Any doubt is a no. Needs bash, git, jq and python3, plus make for verdict.
 set -uo pipefail
@@ -56,13 +60,14 @@ KIND=""
 REPO=""
 TAGNAME=""
 LAST_CAUSE=""
+DECL_ABSENT=""
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 READER=$ROOT/.skeleton/render_tags.py
 HEX40='^([0-9a-f]{40}|[0-9a-f]{64})$'
 SAFE_RE='^[A-Za-z0-9 ._/()-]{1,64}$'
 MAIN_REF=refs/remotes/origin/main
-USAGE="usage: ci-tag kind <name> | verify | verdict | green <kind> <sha> | newest <kind> (newest: exit 1: no green tag among the nearest 20 (nothing to deploy), a kind origin/main's declaration does not accept, or a usage error; exit 2, nothing on stdout: a nearer tag or the means of listing the tags could not be read; a deploy must fail, not skip)"
+USAGE="usage: ci-tag kind <name> | verify | verdict | green <kind> <sha> | newest <kind> (newest: exit 1: no green tag among the nearest 20 (nothing to deploy), no release_tags block on origin/main (the module turned off), a kind origin/main's declaration does not accept, or a usage error; exit 2, nothing on stdout: a nearer tag or the means of listing the tags could not be read (a failed call, an invalid or unreadable declaration on origin/main, origin/main moved since the checkout fetched it: a retry clears it); a deploy must fail, not skip)"
 MAX_CANDIDATES=20
 TAG_NOT_GREEN=1
 TAG_UNREADABLE=2
@@ -90,14 +95,18 @@ kind_of() {
 }
 
 # load_declaration [main]: sets DECL from the work tree's project.json, or with `main` from the project.json of
-# refs/remotes/origin/main (never the work tree).
+# refs/remotes/origin/main (never the work tree). It returns 0 or 1 whatever the cause; DECL_ABSENT is set to 1 when
+# the failure is "no release_tags block" (the reader's exit 1, or no project.json on main) and stays empty for an
+# invalid or unreadable declaration, so `newest` alone can tell the module turned off from a broken setup.
 load_declaration() {
   local mode=${1:-work} top errf src rc line what=""
+  DECL_ABSENT=""
   errf=$(mktemp) || { why "cannot make a temporary file"; return 1; }
   if [[ $mode == main ]]; then
     src=$(mktemp) || { rm -f "$errf"; why "cannot make a temporary file"; return 1; }
     if ! git show "$MAIN_REF:.skeleton/project.json" > "$src" 2> /dev/null; then
       rm -f "$errf" "$src"
+      DECL_ABSENT=1
       why "origin/main declares no release_tags"
       return 1
     fi
@@ -113,7 +122,7 @@ load_declaration() {
   [[ $mode != main ]] || rm -f "$src"
   case $rc in
     0) return 0 ;;
-    1) why "${what:-no release_tags block is declared}${what:+declares no release_tags}"; return 1 ;;
+    1) DECL_ABSENT=1; why "${what:-no release_tags block is declared}${what:+declares no release_tags}"; return 1 ;;
     *) why "the ${what}release_tags declaration is invalid: $(safe "$line")"; return 1 ;;
   esac
 }
@@ -389,7 +398,10 @@ cmd_newest() {
   main_chain || return "$NEWEST_UNREADABLE"
   resolve_repo || return "$NEWEST_UNREADABLE"
   main_fresh || return "$NEWEST_UNREADABLE"
-  load_declaration main || return "$NEWEST_UNREADABLE"
+  if ! load_declaration main; then
+    [[ -n $DECL_ABSENT ]] && return 1
+    return "$NEWEST_UNREADABLE"
+  fi
   kind_accepted "$kind" || { why "$kind tags are not accepted by origin/main's declaration"; return 1; }
   cands=$(newest_candidates "$kind") || return "$NEWEST_UNREADABLE"
   QUIET=1

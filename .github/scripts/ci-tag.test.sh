@@ -928,6 +928,19 @@ newest_cases() {
   one_tag; fx repos/acme/app/git/ref/heads/main "{\"ref\": \"refs/heads/main\", \"object\": {\"type\": \"commit\", \"sha\": \"$c2\"}}"
   nerr "GitHub's main is c2" production; gwhy "newest stale main" "fetch it"
 
+  # ---- main's declaration: absent is the module turned off, invalid is unreadable ----
+  one_tag; decl_main "{$PRE}"
+  nno "no release_tags block on main (the module is off)" production
+  [[ $(errlines) == 1 && $(cat "$tmp/gerr") == *"declares no release_tags"* ]] || fail "newest no block: $(cat "$tmp/gerr")"
+  gno "green with no release_tags block on main still fails" production "$c3"
+  one_tag; g update-ref refs/remotes/origin/main "$(g commit-tree -p "$c3" -m nofile "$(g mktree < /dev/null)")"; serve_main
+  nno "no project.json on main is the same as no block" production
+  one_tag; decl_main "{$PRE, \"release_tags\": {\"kinds\": 5}}"
+  nerr "an invalid release_tags block on main" production
+  one_tag
+  nerr "a malformed GITHUB_REPOSITORY" production GITHUB_REPOSITORY=acme
+  reset
+
   # ---- main's declaration only ----
   reset; tags_fx 1 "staging-20261118-1:$c3" "v1.0.0:$c3"
   good_tag staging-20261118-1 "$c3" 101 102; good_tag v1.0.0 "$c3" 103 104
