@@ -49,7 +49,7 @@ cat > "$SK/.skeleton/sync" <<'SYNC'
 answers=$2 target=${@: -1}
 printf '%s\n' "$*" > "$target/sync-args"
 cp "$answers" "$target/answers.json"
-printf 'harness:\n\t@touch harness-ran\ndoctor:\n\t@touch doctor-ran\n\t@[ ! -e fail-doctor ]\n' > "$target/Makefile"
+printf 'harness:\n\t@touch harness-ran\ndoctor:\n\t@touch doctor-ran\n\t@[ ! -e fail-doctor ]\nskeleton-render:\n\t@grep -q skip_pull_requests .skeleton/project.json && touch render-ran\n' > "$target/Makefile"
 grep -q '"agents-eval": true' "$answers" && touch "$target/fail-doctor"
 printf '## Codex\nUse codex here.\nOff in this project: module `codex` is deselected.\nA codexish word.\n' > "$target/AGENTS.md"
 exit 0
@@ -73,14 +73,21 @@ check "defaults leave off what the catalogue does not recommend" \
     'grep "^defaults " <<<"$out" | grep -qvwE "previews|agents-eval|artifact-port" && grep "^defaults " <<<"$out" | grep -qw ecc'
 check "every optional module has a profile of its own name" \
     '[ "$(cut -d" " -f1 <<<"$out" | tail -n +4 | grep -vx template-copy | sort | tr "\n" " ")" = "agents-eval artifact-port codegraph codex conventions ecc guards lots maestro pipeline post-deploy previews review tdd terraform " ]'
+# The tags-only profile exists only where the catalogue holds release-tags: the defaults plus that module.
+printf '{"modules": {"pipeline": {"default": true}, "release-tags": {"default": false, "requires": ["pipeline"]}, "previews": {"default": false}}}\n' > "$TMP/tags.json"
+out=$(python3 -I "$CP" --list --catalogue "$TMP/tags.json" 2>&1)
+check "a catalogue with release-tags yields a tags-only profile: the defaults plus release-tags" \
+    'grep -qx "tags-only core pipeline release-tags" <<<"$out"'
+check "…and a catalogue without release-tags yields none (must remain allowed)" \
+    '! python3 -I "$CP" --list --catalogue "$SK/.skeleton/catalogue.json" | grep -q "^tags-only "'
 printf '{"modules": {"a": {"requires": ["ghost"]}}}\n' > "$TMP/broken.json"
 out=$(python3 -I "$CP" --list --catalogue "$TMP/broken.json" 2>&1); rc=$?
 check "a requirement the catalogue does not hold is refused, named" '[ "$rc" = 2 ] && grep -q "ghost" <<<"$out"'
 if [ -f "$ROOT/.skeleton/catalogue.json" ]; then
     out=$(python3 -I "$HERE/catalogue-profiles" --list 2>&1); rc=$?
     modules=$(python3 -c 'import json, sys; print(len([m for m in json.load(open(sys.argv[1]))["modules"] if m != "core"]))' "$ROOT/.skeleton/catalogue.json")
-    check "this tree's catalogue: one profile per optional module, plus all, defaults, core and template-copy" \
-        '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$((modules + 4))" ]'
+    check "this tree's catalogue: one profile per optional module, plus all, defaults, core, template-copy and tags-only" \
+        '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$((modules + 5))" ] && grep -q "^tags-only .*release-tags" <<<"$out"'
 else
     echo "  skip this tree's catalogue: .skeleton/catalogue.json not in this tree yet"
 fi
@@ -115,6 +122,11 @@ check "the template-copy profile starts as the checkout's tracked files, committ
 check "…passing --retire for each module its answers turn off, and only those" \
     '[ "$(cat "$TMP/p-tc/sync-args")" = "--features-from $TMP/a.json --retire module-agents-eval --retire module-codex $TMP/p-tc" ]'
 check "…while any other profile starts empty (must remain allowed)" '[ ! -e "$TMP/p-maestro/.skeleton/catalogue.json" ]'
+printf '{"pipeline": true, "release-tags": true, "agents-eval": false}\n' > "$TMP/t.json"
+out=$(python3 -I "$CP" --one tags-only "$TMP/t.json" "$TMP/p-to" 2>&1); rc=$?
+check "the tags-only profile sets skip_pull_requests, renders, and commits it before the harness runs" \
+    '[ "$rc" = 0 ] && [ -e "$TMP/p-to/render-ran" ] && python3 -c "import json, sys; c = json.load(open(sys.argv[1])); sys.exit(0 if c[\"release_tags\"][\"skip_pull_requests\"] is True and \"gate\" not in c else 1)" "$TMP/p-to/.skeleton/project.json" && [ -z "$(git -C "$TMP/p-to" status --porcelain -- .skeleton)" ] && [ -e "$TMP/p-to/harness-ran" ]'
+check "…while another profile leaves project.json alone (must remain allowed)" '[ ! -e "$TMP/p-maestro/render-ran" ] && [ ! -e "$TMP/p-maestro/.skeleton/project.json" ]'
 printf '{"agents-eval": true}\n' > "$TMP/b.json"
 out=$(python3 -I "$CP" --one agents-eval "$TMP/b.json" "$TMP/p-ae" 2>&1); rc=$?
 check "a failing make doctor fails the profile, naming the step" \

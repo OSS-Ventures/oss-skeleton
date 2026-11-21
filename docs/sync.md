@@ -517,7 +517,8 @@ off.
 profile, one after another, and runs its harness and doctor: every module on,
 the defaults, core alone, each module with what it requires, and the defaults
 again synced into a template copy of the checkout, answering `--retire` for
-each module they turn off.
+each module they turn off, and `tags-only`: the defaults plus `release-tags`, the
+project then setting `release_tags.skip_pull_requests` and rendering before its harness runs.
 
 ## The `.gitignore` block
 
