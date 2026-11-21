@@ -411,7 +411,8 @@ runobj() {
       repo=*) repo=${a#repo=} ;; hrepo=*) hrepo=${a#hrepo=} ;; attempt=*) att=${a#attempt=} ;;
     esac
   done
-  printf '{"id": %s, "head_branch": "%s", "head_sha": "%s", "path": "%s", "event": "%s", "status": "%s", "conclusion": "%s", "run_attempt": %s, "repository": {"full_name": "%s"}, "head_repository": {"full_name": "%s"}}' \
+  [[ $co == null ]] || co="\"$co\""
+  printf '{"id": %s, "head_branch": "%s", "head_sha": "%s", "path": "%s", "event": "%s", "status": "%s", "conclusion": %s, "run_attempt": %s, "repository": {"full_name": "%s"}, "head_repository": {"full_name": "%s"}}' \
     "$id" "$tag" "$sha" "$path" "$ev" "$st" "$co" "$att" "$repo" "$hrepo"
 }
 runs_fx() { # basename sha runjson... (RUNS_TOTAL overrides total_count)
@@ -420,7 +421,12 @@ runs_fx() { # basename sha runjson... (RUNS_TOTAL overrides total_count)
   for r; do body=$body${body:+, }$r; n=$((n + 1)); done
   fx_page "repos/acme/app/actions/workflows/$bn/runs?event=push&head_sha=$sha&per_page=100" 1 "{\"total_count\": ${RUNS_TOTAL:-$n}, \"workflow_runs\": [$body]}"
 }
-jobobj() { printf '{"name": "%s", "run_id": %s, "run_attempt": %s, "status": "completed", "conclusion": "%s"}' "$1" "$2" "$3" "$4"; }
+# jobobj name runid attempt conclusion: a conclusion of exactly `null` is written as the JSON null, not a string.
+jobobj() {
+  local co=$4
+  [[ $co == null ]] || co="\"$co\""
+  printf '{"name": "%s", "run_id": %s, "run_attempt": %s, "status": "completed", "conclusion": %s}' "$1" "$2" "$3" "$co"
+}
 # jobs_fx runid name... [skip=n] [conclude=n:c] [attempt=n] [jobattempt=n:a] [jobrun=id] [filler=n] [total=n]
 jobs_fx() {
   local id=$1 skip="" conc="" att=1 jatt="" jrun=$1 filler=0 total="" a i c ja n start p body all=() names=()
@@ -802,7 +808,47 @@ newest_cases() {
   tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
   good_tag v1.1.0 "$c2" 201 202; good_tag v1.2.0 "$c3" 101 102
   runs_fx ci.yml "$c3" "$(runobj 101 v1.2.0 "$c3" status=in_progress conclusion=null)"
-  nok "a newer tag still running is skipped" production "$c2" v1.1.0
+  nok "a newer tag still running (first attempt, JSON null conclusion) is skipped" production "$c2" v1.1.0
+  reset
+  tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
+  good_tag v1.1.0 "$c2" 201 202; good_tag v1.2.0 "$c3" 101 102
+  jobs_fx 101 build "shard (rest)" "conclude=build:null"
+  nok "a required job with a JSON null conclusion is not green, skipped" production "$c2" v1.1.0
+  reset
+  tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
+  good_tag v1.1.0 "$c2" 201 202; good_tag v1.2.0 "$c3" 101 102
+  runs_fx ci.yml "$c3" "$(runobj 101 v1.2.0 "$c3" status=in_progress conclusion=null attempt=2)"
+  nerr "a re-run in progress (attempt 2) on the newer tag pauses newest" production
+  [[ $(cat "$tmp/gerr") == *"is being re-run"* ]] || fail "newest re-run: cause: $(cat "$tmp/gerr")"
+  reset
+  tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
+  good_tag v1.1.0 "$c2" 201 202; good_tag v1.2.0 "$c3" 101 102
+  runs_fx ci.yml "$c3" "$(runobj 101 v1.2.0 "$c3" attempt=2)"
+  jobs_fx 101 build "shard (rest)" attempt=2 "conclude=build:failure"
+  nok "a completed red re-run on the newer tag is skipped" production "$c2" v1.1.0
+  reset
+  tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
+  good_tag v1.1.0 "$c2" 201 202; good_tag v1.2.0 "$c3" 101 102
+  runs_fx ci.yml "$c3" "$(runobj 101 v1.2.0 "$c3" attempt=2)"
+  jobs_fx 101 build "shard (rest)" attempt=2
+  nok "a completed green re-run on the newer tag is returned" production "$c3" v1.2.0
+  reset
+  tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
+  good_tag v1.1.0 "$c2" 201 202; good_tag v1.2.0 "$c3" 101 102
+  runs_fx ci.yml "$c3" "$(runobj 101 v1.2.0 "$c3" | sed 's/"conclusion": "success", //')"
+  nerr "a completed run with no conclusion key on the newer tag" production
+  reset
+  tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
+  good_tag v1.1.0 "$c2" 201 202; good_tag v1.2.0 "$c3" 101 102
+  jobs_fx 101 build "shard (rest)"
+  fx_page "repos/acme/app/actions/runs/101/jobs?filter=latest&per_page=100" 1 \
+    "{\"total_count\": 2, \"jobs\": [$(jobobj build 101 1 success), $(jobobj "shard (rest)" 101 1 success | sed 's/, "conclusion": "success"//')]}"
+  nerr "a required job with no conclusion key" production
+  reset
+  tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
+  good_tag v1.1.0 "$c2" 201 202; good_tag v1.2.0 "$c3" 101 102
+  runs_fx ci.yml "$c3" "$(runobj 101 v1.2.0 "$c3" | sed 's/"status": "completed", //')"
+  nerr "a run with no status key on the newer tag" production
   reset
   tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
   good_tag v1.2.0 "$c3" 101 102; good_tag v1.1.0 "$c2" 201 202
@@ -845,7 +891,12 @@ newest_cases() {
   for ((i = 1; i <= 29; i++)); do a+=("v8.$i.0:$c1"); done
   tags_fx 2 "${a[@]}" "v1.0.0:$c3"; good_tag v1.0.0 "$c3" 101 102
   nok "130 tags over two pages" production "$c3" v1.0.0
-  nno "a failed second page" production FAKE_FAIL_PAGE=2
+  nerr "a failed second page" production FAKE_FAIL_PAGE=2
+  reset; tags_fx 1 "v1.0.0:$c3"; good_tag v1.0.0 "$c3" 101 102
+  nerr "the tag listing fails on its first page" production FAKE_FAIL_PAGE=1
+  reset; tags_fx 1
+  nno "no tag at all" production
+  [[ $(cat "$tmp/gerr") == *"no green production tag among the nearest 0"* ]] || fail "newest no tag: $(cat "$tmp/gerr")"
   reset; a=()
   for ((i = 10; i <= 30; i++)); do a+=("v1.$i.0:$c3"); done
   tags_fx 1 "${a[@]}"; good_tag v1.30.0 "$c3" 101 102
@@ -856,7 +907,7 @@ newest_cases() {
 
   # ---- bad input ----
   one_tag
-  nno "a gh failure" production FAKE_GH_FAIL=1
+  nerr "a gh failure" production FAKE_GH_FAIL=1
   : > "$tmp/ghlog"; nno "kind qa" qa; nocalls "kind qa"
   nno "kind prod" prod; nno "kind empty" ""
   cienv "${GBASE[@]}" -- newest > /dev/null 2>&1 && fail "newest with no argument: expected exit 1"
@@ -864,18 +915,18 @@ newest_cases() {
   nocalls "newest argument count"
   nno "a kind main does not accept" staging
   one_tag; fx_page "repos/acme/app/tags?per_page=100" 1 '{}'
-  nno "a listing page that is not a list" production
+  nerr "a listing page that is not a list" production
   one_tag; rm -f "$FX"/repos_acme_app_tags_per_page_100.*
-  nno "no listing" production
+  nerr "no listing" production
   rm -rf "$tmp/gnomain" "$tmp/gshallow"
   git clone -q "$origin" "$tmp/gnomain" 2> /dev/null && git -C "$tmp/gnomain" update-ref -d refs/remotes/origin/main
   git clone -q --depth 1 "file://$origin" "$tmp/gshallow" 2> /dev/null
   one_tag; CIDIR=$tmp/gnomain; : > "$tmp/ghlog"
-  nno "no origin/main" production; gwhy "newest no origin/main" fetch; nocalls "newest no origin/main"
-  CIDIR=$tmp/gshallow; nno "shallow clone" production; nocalls "newest shallow clone"
+  nerr "no origin/main" production; gwhy "newest no origin/main" fetch; nocalls "newest no origin/main"
+  CIDIR=$tmp/gshallow; nerr "shallow clone" production; nocalls "newest shallow clone"
   CIDIR=""
   one_tag; fx repos/acme/app/git/ref/heads/main "{\"ref\": \"refs/heads/main\", \"object\": {\"type\": \"commit\", \"sha\": \"$c2\"}}"
-  nno "GitHub's main is c2" production; gwhy "newest stale main" "fetch it"
+  nerr "GitHub's main is c2" production; gwhy "newest stale main" "fetch it"
 
   # ---- main's declaration only ----
   reset; tags_fx 1 "staging-20261118-1:$c3" "v1.0.0:$c3"
