@@ -337,6 +337,17 @@ def _select(kind):
 
 
 def main(argv):
+    """The CLI entry. Exit 1 keeps its documented meaning (no block, not a kind): an unexpected exception, which
+    Python would otherwise report as exit 1 with a traceback, is one line on stderr and EXIT_ERROR. SystemExit
+    (argparse's usage errors) and KeyboardInterrupt are not Exceptions and pass through."""
+    try:
+        return _run(argv)
+    except Exception as err:
+        print("render_tags: unexpected %s: %s" % (type(err).__name__, err), file=sys.stderr)
+        return EXIT_ERROR
+
+
+def _run(argv):
     parser = argparse.ArgumentParser(prog="render_tags", description="Read the release_tags declaration and classify tag names.")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--declaration", metavar="PROJECT_JSON")

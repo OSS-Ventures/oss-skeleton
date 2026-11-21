@@ -311,6 +311,7 @@ An option of this module: `"skip_pull_requests": true` in the `release_tags` blo
    - set the key, remove every refused `gate` key, run `make skeleton-render`, and commit `.skeleton/project.json` and `.github/workflows/gate.yml` together;
    - remove the pull request and push-of-`main` triggers from the project's own workflows;
    - fill `AGENTS.md` § Project "What CI gates": a pull request runs nothing in Actions (the local gate, or the on-demand run); a push of `main` runs nothing; a tag of an accepted kind runs every `gate.yml` job, ending in `tag verdict`, plus the project's tag jobs; a deploy waits for `ci-tag green`.
+   - the same rewrite moves two more things: the project's own workflow guards (a project test that pins a pull request trigger on one of its workflows) change with the triggers removed above, and the part of `AGENTS.md` outside the skeleton markers, which `docs-check` holds to a size limit, must still fit once "What CI gates" says the above.
 3. Open it as a draft and run `land` (`.claude/skills/land/SKILL.md` § Ready for review). It runs the local gate and posts `skeleton/local-gate`.
 4. A human administrator, in every ruleset and branch protection of the default branch:
    - removes `make all`, `make harness`, `action pins`, the `gate-shard (…)` legs and the project's pull request jobs from the required checks, because a required check that no run reports stays pending forever;
