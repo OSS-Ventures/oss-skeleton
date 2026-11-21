@@ -768,6 +768,22 @@ check "render_tags --declaration: a block beside gate.skip_tested_tree exits 2" 
     '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "release_tags: refused beside \`gate.skip_tested_tree\`" "$TMP/err"'
 python3 -I "$TAGS" --declaration "$TMP/absent.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration: an absent file exits 2" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && [ -s "$TMP/err" ]'
+# A crash is never exit 1, which means "no block": callers read 1 as an answer. Two trees whose sibling `render`
+# is missing, or raises, hold only the reader.
+mkdir -p "$TMP/rt-nosib" "$TMP/rt-raises"
+cp "$TAGS" "$TMP/rt-nosib/render_tags.py"
+cp "$TAGS" "$TMP/rt-raises/render_tags.py"
+printf 'raise RuntimeError("boom")\n' > "$TMP/rt-raises/render"
+for tree in rt-nosib rt-raises; do
+    python3 -I "$TMP/$tree/render_tags.py" --declaration "$TMP/rt-ok.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+    check "render_tags --declaration with a crashing reader ($tree) exits 2, one line on stderr, no traceback" \
+        '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && [ "$(wc -l < "$TMP/err" | tr -d " ")" -eq 1 ] && grep -q "^render_tags: unexpected" "$TMP/err"'
+done
+python3 -I "$TMP/rt-raises/render_tags.py" --kind v1.2.3 >"$TMP/out" 2>&1; rc=$?
+check "render_tags --kind needs no render, so a render that raises does not touch it (must remain allowed)" \
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "production" ]'
+python3 -I "$TAGS" --declaration "$TMP/rt-none.json" >/dev/null 2>&1; rc=$?
+check "…and a valid file with no block still exits 1 (must remain allowed)" '[ "$rc" -eq 1 ]'
 sed 's/"version": 3/"version": 2/' "$TMP/rt-ok.json" > "$TMP/rt-v2.json"
 python3 -I "$TAGS" --declaration "$TMP/rt-v2.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration: a version 2 file exits 2" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ]'

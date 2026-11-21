@@ -12,7 +12,9 @@ The profiles are read off .skeleton/catalogue.json: every module on (`all`),
 the catalogue's defaults (`defaults`), core alone (`core`), and each optional
 module with the modules it requires, transitively (named after the module),
 then the defaults again as `template-copy`: a project that starts as this
-checkout's tracked files, as a template copy does, rather than empty.
+checkout's tracked files, as a template copy does, rather than empty, and
+`tags-only`: the defaults plus release-tags, whose project then sets
+`release_tags.skip_pull_requests` and renders, so the mode's harness is measured.
 
 Each profile is a fresh git project the real .skeleton/sync fills from this
 checkout with `--features-from <answers>`, then that project's own
@@ -51,6 +53,11 @@ STUB_LINE = "Off in this project: module"
 # The profile that starts as `gh repo create --template` does: this checkout's
 # tracked files, committed, before the sync.
 TEMPLATE = "template-copy"
+# The profile that turns the tags-only mode on after the sync: gate.yml then has no pull_request trigger.
+TAGS_ONLY = "tags-only"
+TAGS_ONLY_MODULE = "release-tags"
+TAGS_ONLY_BLOCK = {"workflow": ".github/workflows/gate.yml", "kinds": ["staging"], "required_jobs": ["tag verdict"],
+                   "skip_default_branch_push": True, "skip_pull_requests": True}
 GIT_QUIET = ["-c", "user.name=catalogue-profiles", "-c", "user.email=catalogue-profiles@invalid",
              "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"]
 
@@ -100,6 +107,8 @@ def profiles(modules):
     # The defaults again, synced into a template copy rather than an empty
     # directory: its AGENTS.md is this checkout's, § Project tagged.
     found.append((TEMPLATE, found[1][1]))
+    if TAGS_ONLY_MODULE in modules:
+        found.append((TAGS_ONLY, found[1][1] | closure(TAGS_ONLY_MODULE, modules)))
     return found
 
 
@@ -116,6 +125,30 @@ def run(cmd, cwd):
     proc = subprocess.run(cmd, cwd=cwd, env=clean_env(), stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True)
     return proc.returncode, proc.stdout
+
+
+def enable_tags_only(project):
+    """Sets the tags-only mode in the project's .skeleton/project.json; (exit code, output) like `run`.
+
+    The whole `gate` block goes. The mode refuses gate keys by two rules in .skeleton/render_tags.py:
+    TAGS_ONLY_REFUSED (eight keys, beside skip_pull_requests) and _refuse_beside_switches (skip_make_all_job and
+    skip_tested_tree, beside any release_tags block), and a real sync seeds skip_tested_tree. This profile asks
+    for none of them, so dropping the block keeps a third list from drifting from those two.
+    A project.json missing after the sync is a broken sync, never filled in here."""
+    path = os.path.join(project, ".skeleton", "project.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            config = json.load(f)
+    except OSError:
+        return 1, f"{path}: missing after the sync"
+    except ValueError as e:
+        return 1, f"{path}: not JSON: {e}"
+    config.pop("gate", None)
+    config["release_tags"] = dict(TAGS_ONLY_BLOCK)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(config, f, indent=2)
+        f.write("\n")
+    return 0, f"{path}: release_tags.skip_pull_requests set"
 
 
 def review_lines(agents, off):
@@ -148,13 +181,22 @@ def one(name, answers_path, project):
         ("sync", [SYNC, "--features-from", answers_path, *retire, project]),
         ("commit the sync", ["sh", "-c", "git " + " ".join(GIT_QUIET) + " add -A && git "
                              + " ".join(GIT_QUIET) + " commit -qm sync"]),
+    ]
+    if name == TAGS_ONLY:
+        commit = "git " + " ".join(GIT_QUIET) + " add -A && git " + " ".join(GIT_QUIET) + " commit -qm tags-only"
+        steps += [
+            ("tags-only mode", enable_tags_only),
+            ("render", ["make", "--no-print-directory", "skeleton-render"]),
+            ("commit the mode", ["sh", "-c", commit]),
+        ]
+    steps += [
         ("hooks path", ["git", "config", "core.hooksPath", ".githooks"]),
         ("make harness", ["make", "--no-print-directory", "harness"]),
         ("make doctor", ["make", "--no-print-directory", "doctor"]),
     ]
     failed = []
     for label, cmd in steps:
-        rc, out = run(cmd, project)
+        rc, out = cmd(project) if callable(cmd) else run(cmd, project)
         print(f"--- {name}: {label} (exit {rc})")
         print(out.rstrip())
         if rc != 0:
