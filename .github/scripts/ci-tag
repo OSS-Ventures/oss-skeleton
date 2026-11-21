@@ -23,13 +23,18 @@
 #                        every `checks` entry is green on its own push runs (the rule of green), and that tag's name
 #                        on stderr's last line. Order is the commit's place on main's first-parent chain, then the
 #                        tag name; at most the 20 nearest tags are judged. Runs where green runs, same inputs.
+#                        A candidate read and found not green (red, missing, still running) is skipped for the next
+#                        older one. A candidate that could not be read (a failed call, an incomplete listing) is never
+#                        skipped: newest exits 1 with nothing on stdout and an `::error::` naming it, because an older
+#                        green tag would answer for a newer one nobody could judge, and a deploy would roll back.
 #
 # Inputs, from the environment only: GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_REF, GITHUB_REF_NAME,
 # GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_RUN_ID, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY; for verdict alone
 # TAG_HARNESS, TAG_MAKE_ALL, TAG_PINS; for green alone GITHUB_REPOSITORY (else the origin URL), GITHUB_RUN_ID (a run
 # it excludes) and GH_TOKEN (else gh's login). No other variable is read, and none of them is fetched over a network:
 # the job's own checkout (fetch-depth: 0) is the fetch of main this reads.
-# Exit: 0 means yes; 1 means everything else, a usage error included. Each cause goes to stderr as
+# Exit: 0 means yes; 1 means everything else, a usage error included, and `green` and `newest` never exit otherwise
+# (tag_green's own distinct status for an unreadable tag stays inside the script). Each cause goes to stderr as
 # `::error::<cause>`, or as `  note: <cause>` while QUIET is non-empty. A pushed name appears in a message only
 # after it is classified. Any doubt is a no. Needs bash, git, jq and python3, plus make for verdict.
 set -uo pipefail
@@ -53,6 +58,8 @@ SAFE_RE='^[A-Za-z0-9 ._/()-]{1,64}$'
 MAIN_REF=refs/remotes/origin/main
 USAGE="usage: ci-tag kind <name> | verify | verdict | green <kind> <sha> | newest <kind>"
 MAX_CANDIDATES=20
+TAG_NOT_GREEN=1
+TAG_UNREADABLE=2
 SHA1_RE='^[0-9a-f]{40}$'
 REPO_RE='^[A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$'
 RUN_ID_RE='^[0-9]+$'
@@ -268,53 +275,59 @@ list_tags() {
 }
 
 # run_green <workflow> <jobs-json> <tag> <sha>: the tag's own push run of the workflow, and its latest jobs.
+# Returns 0 green; TAG_NOT_GREEN when the answers were read and say the tag is not green (no run yet, a run still going
+# or red, a required job missing or not success); TAG_UNREADABLE when they could not be read or trusted (a failed call,
+# an incomplete listing, an ambiguous or unusable run).
 run_green() {
   local wf=$1 jobs=$2 tag=$3 sha=$4 base pages runs id att jpages
   base=${wf##*/}
-  [[ $base =~ $WORKFLOW_BASE_RE ]] || { why "the workflow $(safe "$wf") is not a plain workflow file"; return 1; }
+  [[ $base =~ $WORKFLOW_BASE_RE ]] || { why "the workflow $(safe "$wf") is not a plain workflow file"; return "$TAG_UNREADABLE"; }
   pages=$(get_pages "repos/$REPO/actions/workflows/$base/runs?event=push&head_sha=$sha&per_page=100") \
-    || { why "cannot read the runs of $wf for tag $tag"; return 1; }
+    || { why "cannot read the runs of $wf for tag $tag"; return "$TAG_UNREADABLE"; }
   jq -e 'length >= 1 and all(.[]; type == "object" and (.total_count | type) == "number" and (.workflow_runs | type) == "array")
       and ([.[].workflow_runs[]] | length) == .[0].total_count' <<< "$pages" > /dev/null 2>&1 \
-    || { why "the runs of $wf for tag $tag are not a complete listing"; return 1; }
+    || { why "the runs of $wf for tag $tag are not a complete listing"; return "$TAG_UNREADABLE"; }
   runs=$(jq -c --arg t "$tag" --arg s "$sha" --arg wf "$wf" --arg repo "$REPO" --arg rid "${GITHUB_RUN_ID:-}" \
     '[.[].workflow_runs[] | select(type == "object" and .event == "push" and .head_sha == $s and .head_branch == $t
       and .path == $wf and (.repository | objects | .full_name) == $repo and (.head_repository | objects | .full_name) == $repo
-      and ($rid == "" or (.id | tostring) != $rid))]' <<< "$pages") || { why "cannot read the runs of $wf for tag $tag"; return 1; }
+      and ($rid == "" or (.id | tostring) != $rid))]' <<< "$pages") || { why "cannot read the runs of $wf for tag $tag"; return "$TAG_UNREADABLE"; }
   case $(jq 'length' <<< "$runs") in
-    0) why "no run of $wf for tag $tag"; return 1 ;;
+    0) why "no run of $wf for tag $tag"; return "$TAG_NOT_GREEN" ;;
     1) ;;
-    *) why "ambiguous runs for tag $tag: $wf"; return 1 ;;
+    *) why "ambiguous runs for tag $tag: $wf"; return "$TAG_UNREADABLE" ;;
   esac
   jq -e '.[0] | .status == "completed" and .conclusion == "success" and (.id | type) == "number" and (.run_attempt | type) == "number"
-      and .run_attempt >= 1' <<< "$runs" > /dev/null 2>&1 || { why "the run of $wf for tag $tag is not green"; return 1; }
+      and .run_attempt >= 1' <<< "$runs" > /dev/null 2>&1 || { why "the run of $wf for tag $tag is not green"; return "$TAG_NOT_GREEN"; }
   id=$(jq -r '.[0].id | tostring' <<< "$runs")
   att=$(jq -r '.[0].run_attempt | tostring' <<< "$runs")
-  [[ $id =~ $RUN_ID_RE && $att =~ $RUN_ID_RE ]] || { why "the run of $wf for tag $tag has no usable id"; return 1; }
-  jpages=$(get_pages "repos/$REPO/actions/runs/$id/jobs?filter=latest&per_page=100") || { why "cannot read the jobs of $wf for tag $tag"; return 1; }
+  [[ $id =~ $RUN_ID_RE && $att =~ $RUN_ID_RE ]] || { why "the run of $wf for tag $tag has no usable id"; return "$TAG_UNREADABLE"; }
+  jpages=$(get_pages "repos/$REPO/actions/runs/$id/jobs?filter=latest&per_page=100") || { why "cannot read the jobs of $wf for tag $tag"; return "$TAG_UNREADABLE"; }
   jq -e --argjson id "$id" --argjson att "$att" 'length >= 1 and all(.[]; type == "object" and (.total_count | type) == "number"
       and (.jobs | type) == "array") and ([.[].jobs[]] | length) == .[0].total_count
       and all(.[].jobs[]; type == "object" and .run_id == $id and (.run_attempt | type) == "number" and .run_attempt <= $att
         and (.name | type) == "string")' <<< "$jpages" > /dev/null 2>&1 \
-    || { why "the jobs of $wf for tag $tag are not a complete listing of that run"; return 1; }
+    || { why "the jobs of $wf for tag $tag are not a complete listing of that run"; return "$TAG_UNREADABLE"; }
   jq -e --argjson want "$jobs" '[.[].jobs[]] as $j | all($want[]; . as $n | [$j[] | select(.name == $n)]
       | length >= 1 and all(.[]; .conclusion == "success"))' <<< "$jpages" > /dev/null 2>&1 \
-    || { why "a required job of $wf is missing or not green for tag $tag"; return 1; }
+    || { why "a required job of $wf is missing or not green for tag $tag"; return "$TAG_NOT_GREEN"; }
 }
 
 # tag_green <tag> <sha>: every `checks` entry green on this tag's own runs. DECL and REPO are set; the caller made
 # sure the tag is live, of an accepted kind, and peels to a sha on main's first-parent chain.
+# Returns 0 green; TAG_NOT_GREEN (1) read and not green; TAG_UNREADABLE (2) could not be read: never a verdict.
 tag_green() {
-  local tag=$1 sha=$2 ans entry wf jobs
-  ans=$(get "repos/$REPO/git/matching-refs/heads/$tag") || { why "cannot read the branches named like tag $tag"; return 1; }
+  local tag=$1 sha=$2 ans entry wf jobs rc
+  ans=$(get "repos/$REPO/git/matching-refs/heads/$tag") || { why "cannot read the branches named like tag $tag"; return "$TAG_UNREADABLE"; }
   jq -e 'type == "array" and all(.[]; type == "object" and (.ref | type) == "string")' <<< "$ans" > /dev/null 2>&1 \
-    || { why "the branch lookup for tag $tag is not a list of refs"; return 1; }
+    || { why "the branch lookup for tag $tag is not a list of refs"; return "$TAG_UNREADABLE"; }
   jq -e --arg r "refs/heads/$tag" 'all(.[]; .ref != $r)' <<< "$ans" > /dev/null 2>&1 \
-    || { why "a branch has the name of tag $tag"; return 1; }
+    || { why "a branch has the name of tag $tag"; return "$TAG_NOT_GREEN"; }
   while IFS= read -r entry; do
     wf=$(jq -r '.[0]' <<< "$entry")
     jobs=$(jq -c '.[1]' <<< "$entry")
-    run_green "$wf" "$jobs" "$tag" "$sha" || return 1
+    run_green "$wf" "$jobs" "$tag" "$sha"
+    rc=$?
+    [[ $rc -eq 0 ]] || return "$rc"
   done <<< "$(jq -c '.checks[]' <<< "$DECL")"
 }
 
@@ -352,7 +365,7 @@ newest_candidates() {
 }
 
 cmd_newest() {
-  local kind cands pos tsha tname n=0
+  local kind cands pos tsha tname rc n=0
   [[ $# -eq 1 ]] || { why "$USAGE"; return 1; }
   kind=$1
   python3 -I "$READER" --select="$kind" < /dev/null > /dev/null 2>&1 || { why "the kind is not a release tag kind"; return 1; }
@@ -367,10 +380,17 @@ cmd_newest() {
     [[ -n $tname ]] || continue
     [[ $n -lt $MAX_CANDIDATES ]] || break
     n=$((n + 1))
-    if tag_green "$tname" "$tsha"; then
+    tag_green "$tname" "$tsha"
+    rc=$?
+    if [[ $rc -eq 0 ]]; then
       printf '%s\n' "$tsha"
       echo "$tname" >&2
       return 0
+    fi
+    if [[ $rc -ne $TAG_NOT_GREEN ]]; then
+      QUIET=""
+      why "cannot tell whether the newer $kind tag $tname is green: it could not be read, so no older tag is returned"
+      return 1
     fi
   done <<< "$cands"
   QUIET=""

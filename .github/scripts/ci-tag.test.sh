@@ -742,6 +742,34 @@ newest_cases() {
   nok "a red newer tag is skipped" production "$c2" v1.1.0
   [[ $(cat "$tmp/gerr") == *"note:"* && $(errlines) == 0 ]] || fail "newest skipped tag: cause is not a note: $(cat "$tmp/gerr")"
   reset
+  tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
+  good_tag v1.2.0 "$c3" 101 102; good_tag v1.1.0 "$c2" 201 202
+  rm -f "$FX/$(fname "repos/acme/app/actions/runs/101/jobs?filter=latest&per_page=100").1"
+  nno "an unreadable newer tag (its jobs) is never skipped" production
+  [[ $(errlines) == 1 && $(cat "$tmp/gerr") == *"::error::cannot tell whether the newer production tag v1.2.0 is green"* ]] \
+    || fail "newest unreadable newer tag: cause is not one error naming it: $(cat "$tmp/gerr")"
+  gno "green on that unreadable tag still fails" production "$c3"
+  reset
+  tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
+  good_tag v1.2.0 "$c3" 101 102; good_tag v1.1.0 "$c2" 201 202
+  rm -f "$FX/$(fname "repos/acme/app/actions/workflows/ci.yml/runs?event=push&head_sha=$c3&per_page=100").1"
+  nno "an unreadable newer tag (its runs) is never skipped" production
+  reset
+  tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
+  good_tag v1.2.0 "$c3" 101 102; good_tag v1.1.0 "$c2" 201 202
+  fx "repos/acme/app/git/matching-refs/heads/v1.2.0" 'not json'
+  nno "a malformed branch lookup of the newer tag is never skipped" production
+  reset
+  tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
+  good_tag v1.1.0 "$c2" 201 202; good_tag v1.2.0 "$c3" 101 102
+  runs_fx ci.yml "$c3" "$(runobj 101 v1.2.0 "$c3" status=in_progress conclusion=null)"
+  nok "a newer tag still running is skipped" production "$c2" v1.1.0
+  reset
+  tags_fx 1 "v1.1.0:$c2" "v1.2.0:$c3"
+  good_tag v1.2.0 "$c3" 101 102; good_tag v1.1.0 "$c2" 201 202
+  rm -f "$FX/$(fname "repos/acme/app/actions/runs/201/jobs?filter=latest&per_page=100").1"
+  nok "an unreadable older tag after a green newer one is not reached" production "$c3" v1.2.0
+  reset
   tags_fx 1 "v1.0.0:$c3" "v1.0.1:$c3"
   good_tag v1.0.0 "$c3" 101 102 red; good_tag v1.0.1 "$c3" 103 104
   nok "per tag on one commit" production "$c3" v1.0.1
@@ -759,6 +787,7 @@ newest_cases() {
   nok "staging is c3" staging "$c3" staging-20261118-1
   reset
   tags_fx 1 "v1.0.0:$c3"
+  runs_fx ci.yml "$c3"
   nno "none green" production
   [[ $(errlines) == 1 && $(cat "$tmp/gerr") == *"::error::no green production tag among the nearest 1 on origin/main"* ]] \
     || fail "newest none green: $(cat "$tmp/gerr")"
