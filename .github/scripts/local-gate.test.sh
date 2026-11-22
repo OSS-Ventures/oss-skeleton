@@ -678,6 +678,64 @@ LG_FLAKE=fail LG_FIXTURE=pass lg "$TMP/mfo" run
 check "outside the mode, a failing test-changed: 0, recorded as today, the flake check is never run (must remain allowed)" \
     '[ "$rc" = 0 ] && [ "$(flake_runs)" = 0 ] && ! grep -qi "flake" <<<"$out"'
 
+# The flake check's evidence: a record of make all alone is no evidence that the check ran.
+plain_record() { local cd; cd=$(common_dir "$1"); mkdir -p "$cd/skeleton-gate-attest"; printf 'tree=x\n' > "$cd/skeleton-gate-attest/$(tree_of "$1")"; }
+modefix mpr || exit 1; flakefix "$TMP/mpr"; plain_record "$TMP/mpr"
+: > "$LG_LOG"; rm -f "$LG_FLAKE_LOG"
+lg "$TMP/mpr" check
+check "mode, a tree recorded by a plain make all and no flake evidence: check says run:, fresh, flake check only" \
+    '[ "$rc" = 0 ] && grep -q "^run: $TOKEN fresh: .*only the flake check runs" <<<"$out"'
+LG_FLAKE=fail LG_FIXTURE=pass lg "$TMP/mpr" run
+check "mode, that tree, flake red: 3, red, not recorded, make all not run again" \
+    '[ "$rc" = 3 ] && grep -q "^local-gate: $TOKEN red: " <<<"$(lastline)" && [ "$(log_lines)" = 0 ]'
+rm -f "$LG_FLAKE_LOG"
+LG_FIXTURE=pass lg "$TMP/mpr" run
+check "mode, that tree, flake green: 0, recorded, 3 flake runs, make all run zero times" \
+    '[ "$rc" = 0 ] && grep -q "^local-gate: $TOKEN recorded: " <<<"$(lastline)" && [ "$(flake_runs)" = 3 ] && [ "$(log_lines)" = 0 ]'
+lg "$TMP/mpr" check
+check "mode, then check: recorded, no second flake run" '[ "$rc" = 1 ] && grep -q "^skip: $TOKEN recorded: " <<<"$out" && [ "$(flake_runs)" = 3 ]'
+modefix mpf || exit 1; flakefix "$TMP/mpf"; rm -f "$LG_FLAKE_LOG"; : > "$LG_LOG"
+LG_FIXTURE=pass lg "$TMP/mpf" run; lg "$TMP/mpf" check
+check "mode, a full run then check: recorded with no second flake run (must remain allowed)" '[ "$rc" = 1 ] && grep -q "^skip: $TOKEN recorded: " <<<"$out" && [ "$(flake_runs)" = 3 ]'
+echo y > "$TMP/mpf/own.txt"; save "$TMP/mpf" newtree; rm -f "$LG_FLAKE_LOG"; : > "$LG_LOG"
+lg "$TMP/mpf" check
+check "mode, a commit that changes the tree: check is fresh for both, not flake only" '[ "$rc" = 0 ] && ! grep -q "only the flake check" <<<"$out"'
+LG_FIXTURE=pass lg "$TMP/mpf" run
+check "mode, a commit that changes the tree: the flake check and make all both run" '[ "$rc" = 0 ] && [ "$(flake_runs)" = 3 ] && [ "$(log_lines)" = 1 ]'
+modefix mpp || exit 1; flakefix "$TMP/mpp" '$(call todo,fill me)'; plain_record "$TMP/mpp"
+lg "$TMP/mpp" check
+check "mode, a plain record and a flake-ready that refuses: recorded (a skip owes no evidence)" '[ "$rc" = 1 ] && grep -q "^skip: $TOKEN recorded: " <<<"$out"'
+fixture mpo || exit 1; flakefix "$TMP/mpo"; plain_record "$TMP/mpo"; rm -f "$LG_FLAKE_LOG"
+LG_FLAKE=fail LG_FIXTURE=pass lg "$TMP/mpo" run
+check "outside the mode, a plain record is skipped as today and no flake check runs (must remain allowed)" \
+    '[ "$rc" = 1 ] && grep -q "^skip: make all already passed" <<<"$out" && [ "$(flake_runs)" = 0 ]'
+
+# The base: a dangling origin/HEAD, a valid one, an explicit one, and one equal to HEAD.
+modefix mbd || exit 1; flakefix "$TMP/mbd"; git -C "$TMP/mbd" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/gone
+rm -f "$LG_FLAKE_LOG"
+LG_FIXTURE=pass lg "$TMP/mbd" run
+check "a dangling origin/HEAD falls back to origin/main: 0, 3 flake runs" '[ "$rc" = 0 ] && [ "$(flake_runs)" = 3 ]'
+modefix mbv || exit 1; flakefix "$TMP/mbv"
+git -C "$TMP/mbv" update-ref refs/remotes/origin/dev "$(git -C "$TMP/mbv" rev-parse HEAD~1)"
+git -C "$TMP/mbv" update-ref refs/remotes/origin/main "$(git -C "$TMP/mbv" rev-parse HEAD)"
+git -C "$TMP/mbv" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/dev
+rm -f "$LG_FLAKE_LOG"
+LG_FIXTURE=pass lg "$TMP/mbv" run
+check "a valid origin/HEAD is used over origin/main (must remain allowed): 3 flake runs" '[ "$rc" = 0 ] && [ "$(flake_runs)" = 3 ]'
+modefix mbe || exit 1; flakefix "$TMP/mbe"; git -C "$TMP/mbe" update-ref -d refs/remotes/origin/main
+EBASE=$(git -C "$TMP/mbe" rev-parse HEAD~1); rm -f "$LG_FLAKE_LOG"; : > "$LG_LOG"
+LGSET=SKELETON_FLAKE_BASE=$EBASE LG_FIXTURE=pass lg "$TMP/mbe" run
+check "an explicit SKELETON_FLAKE_BASE needs no origin: 0, run against that base" '[ "$rc" = 0 ] && grep -q "against base $EBASE" <<<"$out" && [ "$(flake_runs)" = 3 ]'
+git -C "$TMP/mbe" update-ref -d refs/remotes/origin/main; modefix mbx || exit 1; flakefix "$TMP/mbx"; : > "$LG_LOG"
+LGSET=SKELETON_FLAKE_BASE=abc LG_FIXTURE=pass lg "$TMP/mbx" run
+check "SKELETON_FLAKE_BASE=abc: 2, git, make all never ran" '[ "$rc" = 2 ] && grep -q "^cannot tell: $TOKEN git: .*SKELETON_FLAKE_BASE" <<<"$out" && [ "$(log_lines)" = 0 ]'
+LGSET=SKELETON_FLAKE_BASE=0123456789012345678901234567890123456789 LG_FIXTURE=pass lg "$TMP/mbx" run
+check "SKELETON_FLAKE_BASE a full id this clone lacks: 2, git" '[ "$rc" = 2 ] && grep -q "^cannot tell: $TOKEN git: " <<<"$out" && [ "$(log_lines)" = 0 ]'
+modefix mbh || exit 1; flakefix "$TMP/mbh"; git -C "$TMP/mbh" update-ref refs/remotes/origin/main "$(git -C "$TMP/mbh" rev-parse HEAD)"; : > "$LG_LOG"
+LG_FIXTURE=pass lg "$TMP/mbh" run
+check "a base equal to HEAD (origin is the pull request's own repository): 2, git naming HEAD, make all never ran" \
+    '[ "$rc" = 2 ] && grep -q "^cannot tell: $TOKEN git: .*HEAD itself" <<<"$out" && [ "$(log_lines)" = 0 ]'
+
 # Locks in the mode.
 set_slots 1
 modefix ml || exit 1; ML=$TMP/ml; wt "$ML" mlw2 || exit 1

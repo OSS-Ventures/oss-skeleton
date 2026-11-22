@@ -342,7 +342,7 @@ make all job (render_on_demand.py), a workflow a person starts by hand for one p
 is the job head (its id, `name: "gate on demand: make all"`, `needs: resolve`, `permissions: contents: read`, and
 `packages: read` with `release_tags.on_demand_packages_token`), or each leg's with its matrix under shards. `toolchain-on-demand` is the `toolchain-gate` slot's steps under
 ROLE_IF["gate"] alone (never the skip_paths decision), a shard's profile still on its legs, and the packages token
-(PACKAGES_TOKEN_VALUE, through `_step_fields`) only with `release_tags.on_demand_packages_token`. `on-demand-gate-run` is `make all`, or a leg's `make gate-shard` with its targets through `env`.
+(PACKAGES_TOKEN_VALUE, through `_step_fields`) only with `release_tags.on_demand_packages_token`. `on-demand-gate-run` is the flake check (the first leg's alone under shards) and then `make all`, or a leg's `make gate-shard` with its targets through `env`.
 `on-demand-aggregate` is, under shards, the job that keeps the name `make all` and fails unless every leg
 succeeded; nothing otherwise. `on-demand-packages-skip` is the `flake-packages-skip` line when a step carries
 `packages_token` and the token is not accepted (the readiness step fails where gate.yml's flake check skips), and
