@@ -784,10 +784,10 @@ runs it once, just before a pull request is marked ready
   path outside the worktree). The skeleton's own targets meet it, and nothing
   checks it: a machine where it fails sets `skeleton.localGateSlots` to 1. The
   decision is docs/decisions/2026-11-19-local-gate-slots.md.
-  Under its locks it checks again, then runs plain `make all`, no variable and no
+  Under its locks it checks again, then, in the tags-only mode only, runs `make flake-check` on the tests the pull request adds or changes (base: HEAD's merge-base with `origin/HEAD`, else `origin/main`; none found is `cannot tell`, code `git`; a `make flake-ready` that refuses skips it with a notice; a red one is `red`, exit 3, before `make all`, so nothing is recorded), then runs plain `make all`, no variable and no
   flag, which records the tree through `ATTEST_WHOLE_GATE` and `gate-attest`, and
   reports whether that record exists: 0 recorded (post it), 1 skip, 2 cannot
-  tell, 3 `make all` failed, 4 it passed and recorded nothing (the tree or `HEAD`
+  tell, 3 `make all` failed (or, in the tags-only mode, the flake check did), 4 it passed and recorded nothing (the tree or `HEAD
   moved during the run, or a variable or `-i` reached `make` through
   `MAKEFLAGS`).
 - **What it guarantees**: never again on a tree it already recorded, never two

@@ -11,7 +11,7 @@ step, with `packages: read` on the gate job. Without it, a project needing the t
 
 _HOST = None
 
-# Mirrored in gate-on-demand.yml's `if` of `resolve` and `post`: the dispatched ref is the default branch.
+# Mirrored in gate-on-demand.yml's `if` of `resolve` and `post`.
 GUARD = "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
 # The aggregator's and `post`'s own bound, as the template's resolve and post jobs spell it.
 AGGREGATE_TIMEOUT_MINUTES = 10
@@ -55,21 +55,32 @@ def toolchain_lines(config):
     return _HOST["gate_toolchain_lines"](config, _HOST["ROLE_IF"]["gate"], token=_granted(config))
 
 
+def _flake_lines(condition):
+    """`make flake-check` against HEAD's merge-base with the default branch, skipped with a notice when flake-ready refuses."""
+    return ("- if: " + condition, "  name: Flake check", "  env:", "    DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}", "  run: |",
+            '    if why=$(make -s flake-ready 2>&1); then',
+            '      make flake-check SKELETON_FLAKE_BASE="$(git merge-base HEAD "origin/$DEFAULT_BRANCH")"',
+            '    else echo "flake check skipped: $why"; fi')
+
+
 def gate_run_lines(config):
-    """The step that runs the gate: `make all`, or a leg's own targets, handed through `env`, after a step that
-    fails the leg unless the candidate's `PARALLEL` is the union of every leg's targets: the dispatched file is the
-    default branch's, so a pull request that adds a target would otherwise be posted green without it running."""
+    """The flake check (on the first leg alone under shards), then `make all`, or a leg's own targets, handed
+    through `env`, after a step that fails the leg unless the candidate's `PARALLEL` is the union of every leg's
+    targets: the dispatched file is the default branch's, so a pull request that adds a target would otherwise be
+    posted green without it running."""
     condition = _HOST["ROLE_IF"]["gate"]
     if not config["shards"]:
-        return ("- if: " + condition, "  run: make all")
+        return _flake_lines(condition) + ("- if: " + condition, "  run: make all")
+    first = "matrix.shard == '%s'" % config["shards"][0][0]
     union = " ".join(dict.fromkeys(target for _, targets in config["shards"] for target in targets))
-    return ("- if: " + condition, "  name: Do the default branch's shards cover this pull request?",
-            "  env:", "    SHARD_TARGETS: " + _HOST["yaml_quote"](union), "  run: |",
-            '    SKELETON_GATE_OUT="$RUNNER_TEMP/targets" make -s --no-print-directory gate-targets',
-            '    if [ "$(tr " " "\\n" <<<"$SHARD_TARGETS" | sort -u)" != "$(sort -u "$RUNNER_TEMP/targets")" ]; then',
-            '      echo "::error::this pull request changes the gate\'s targets, so the default branch\'s shards do not cover it: it needs the local gate" >&2',
-            "      exit 1", "    fi",
-            "- if: " + condition, "  run: make gate-shard", "  env:", "    SKELETON_GATE_TARGETS: ${{ matrix.targets }}")
+    return _flake_lines("%s && %s" % (condition, first)) + (
+        "- if: " + condition, "  name: Do the default branch's shards cover this pull request?",
+        "  env:", "    SHARD_TARGETS: " + _HOST["yaml_quote"](union), "  run: |",
+        '    SKELETON_GATE_OUT="$RUNNER_TEMP/targets" make -s --no-print-directory gate-targets',
+        '    if [ "$(tr " " "\\n" <<<"$SHARD_TARGETS" | sort -u)" != "$(sort -u "$RUNNER_TEMP/targets")" ]; then',
+        '      echo "::error::this pull request changes the gate\'s targets, so the default branch\'s shards do not cover it: it needs the local gate" >&2',
+        "      exit 1", "    fi",
+        "- if: " + condition, "  run: make gate-shard", "  env:", "    SKELETON_GATE_TARGETS: ${{ matrix.targets }}")
 
 
 def gate_aggregate_lines(config):

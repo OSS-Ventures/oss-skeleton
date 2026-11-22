@@ -40,7 +40,7 @@
 #   recorded          skip:, 1; local-gate:, 0 a record for HEAD's tree; the line ends HEAD <full sha>
 #   dirty             skip:, 1                 the worktree is not HEAD's tree
 #   locked            skip:, run 1             a slot, or the worktree lock, is held
-#   red               local-gate:, run 3       make all failed
+#   red               local-gate:, run 3       make all failed, or in the mode the flake check did (before make all, so nothing is recorded)
 #   unrecorded        local-gate:, run 4       it passed and recorded nothing
 #   no-docker         cannot tell:, 2          no record for HEAD's tree, and harness-linux check fails
 #   no-linux-harness  cannot tell:, 2          PARALLEL names no harness-linux, nor harness on Linux
@@ -48,6 +48,9 @@
 #   config            cannot tell:, 2          a raw true the declaration refuses; an invalid slots key
 #   git               cannot tell:, 2          no HEAD, no common dir, no git dir, a lock that cannot
 #                                              be opened or taken, gate-attest tree refuses
+# In the mode `run` first re-runs the tests the pull request adds or changes (`make flake-check`, base: HEAD's
+# merge-base with origin/HEAD, else origin/main; none found is `git`, exit 2, nothing ran). A `make flake-ready`
+# that refuses (a placeholder test-changed) skips it with the line "local-gate: flake check skipped: <why>".
 # In the mode PARALLEL must name harness-linux or, on Linux only (HARNESS_LINUX_UNAME
 # stands in for uname -s), harness. The order of the answers: gate-ready, that rule,
 # the dirty tree, the record for HEAD's tree, and only then harness-linux check (which
@@ -320,6 +323,35 @@ take_worktree_lock() {
     esac
 }
 
+# flake_base: the commit the pull request branched from: HEAD's merge-base with the default branch as the clone
+# knows it (origin/HEAD, else origin/main). Nothing on stdout when it cannot tell.
+flake_base() {
+    local ref
+    ref=$(git symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null) || ref=refs/remotes/origin/main
+    git merge-base HEAD "$ref" 2>/dev/null
+}
+
+# The tags-only mode re-runs the tests this pull request adds or changes before make all, so a red flake check
+# records nothing: GitHub runs no flake check job there. A flake-ready that refuses (no test-changed, a
+# placeholder) skips with a notice, as CI's job does. 0 go on, 2 cannot tell, 3 red.
+flake_gate() {
+    local why base rc
+    [ "$MODE" = on ] || return 0
+    why=$(make -s --no-print-directory flake-ready 2>&1) || {
+        echo "local-gate: flake check skipped: $(printf '%s\n' "$why" | head -n 1)"; return 0
+    }
+    base=$(flake_base)
+    if [ -z "$base" ]; then
+        refuse git "cannot tell: the flake check needs the pull request's base and the merge-base of HEAD with origin/HEAD (or origin/main) cannot be found: fetch the default branch"; return 2
+    fi
+    echo "local-gate: make flake-check on HEAD $HEADSHA against base $base"
+    make flake-check SKELETON_FLAKE_BASE="$base"; rc=$?
+    if [ "$rc" != 0 ]; then
+        refuse red "local-gate: the flake check failed (exit $rc): fix the flaky test, never weaken it, then commit, push and run local-gate again"
+        return 3
+    fi
+}
+
 cmd_run() {
     local before_head rc
     TOP=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "cannot tell: not in a git worktree"; return 2; }
@@ -333,6 +365,8 @@ cmd_run() {
     cmd_check; rc=$?
     if [ "$rc" != 0 ]; then echo "$LINE"; return "$rc"; fi
     before_head=$HEADSHA
+    flake_gate; rc=$?
+    if [ "$rc" != 0 ]; then return "$rc"; fi
     echo "local-gate: make all on HEAD $HEADSHA (tree $TREE)"
     make all; rc=$?
     if [ "$rc" != 0 ]; then
