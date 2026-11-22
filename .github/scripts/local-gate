@@ -41,7 +41,7 @@
 #   dirty             skip:, 1                 the worktree is not HEAD's tree
 #   locked            skip:, run 1             a slot, or the worktree lock, is held
 #   red               local-gate:, run 3       make all failed, or in the mode the flake check did (before make all, so nothing is recorded)
-#   unrecorded        local-gate:, run 4       it passed and recorded nothing
+#   unrecorded        local-gate:, run 4       it passed and recorded nothing (in the mode also: the flake check did)
 #   no-docker         cannot tell:, 2          no record for HEAD's tree, and harness-linux check fails
 #   no-linux-harness  cannot tell:, 2          PARALLEL names no harness-linux, nor harness on Linux
 #   not-ready         cannot tell:, 2          make gate-ready refuses, or PARALLEL cannot be read
@@ -49,11 +49,13 @@
 #   git               cannot tell:, 2          no HEAD, no common dir, no git dir, a lock that cannot
 #                                              be opened or taken, gate-attest tree refuses
 # In the mode `run` first re-runs the tests the pull request adds or changes (`make flake-check`, base: HEAD's
-# merge-base with SKELETON_FLAKE_BASE, a full commit id the caller names (land passes the pull request's base), else
+# merge-base with SKELETON_FLAKE_BASE, a full commit id the caller names (land passes the pull request's base; set and
+# empty is `git`), else
 # with the default branch's tip, origin/HEAD when it resolves, else origin/main; none found, an invalid id, or a base
 # equal to HEAD is `git`, exit 2, nothing ran). A `make flake-ready` that refuses (a placeholder
 # test-changed) skips it with the line "local-gate: flake check skipped: <why>"; a skip is no evidence. A pass leaves
-# <git common dir>/skeleton-flake-check/<tree>-<base>, and `recorded` in the mode needs it beside make all's record:
+# <git common dir>/skeleton-flake-check/<tree>-<base> (written through a temp file) only when the tree and HEAD did not
+# move and no variable or -i reached make (else `unrecorded`, run 4), and `recorded` in the mode needs it beside make all's record:
 # a tree make all alone recorded answers `fresh`, and `run` then runs the flake check only, never make all again.
 # In the mode PARALLEL must name harness-linux or, on Linux only (HARNESS_LINUX_UNAME
 # stands in for uname -s), harness. The order of the answers: gate-ready, that rule,
@@ -356,6 +358,9 @@ flake_state() {
         FLAKE_WHY=$(printf '%s\n' "$FLAKE_WHY" | head -n 1); return 1
     fi
     FLAKE_WHY="the flake check needs the pull request's base and cannot find it: run git fetch and git remote set-head origin -a, or name it with SKELETON_FLAKE_BASE=<40-hex commit>"
+    if [ "${SKELETON_FLAKE_BASE+set}" = set ] && [ -z "$given" ]; then
+        FLAKE_WHY="SKELETON_FLAKE_BASE is set and empty: name the pull request's base as a full commit id, or unset it"; return 2
+    fi
     if [ -n "$given" ]; then
         cand=
         if [[ $given =~ ^[0-9a-f]{40}$ ]]; then cand=$(git rev-parse --verify --quiet "$given^{commit}" 2>/dev/null); fi
@@ -379,9 +384,12 @@ flake_record() { printf '%s/%s/%s-%s' "$COMMON" "$FLAKE_DIR" "$TREE" "$FLAKE_BAS
 
 # The tags-only mode re-runs the tests this pull request adds or changes before make all, so a red flake check
 # records nothing: GitHub runs no flake check job there. A flake-ready that refuses (no test-changed, a
-# placeholder) skips with a notice, as CI's job does. 0 go on, 2 cannot tell, 3 red.
+# placeholder) skips with a notice, as CI's job does. A pass is recorded under the rule make all's record has: the
+# tree and HEAD are the ones the check started on, and make runs with no variable and no -i (whole-gate-env), and with
+# the run count of skeleton.mk's own default, never the caller's SKELETON_FLAKE_RUNS. Only the latest result counts:
+# an older record of the same tree and base is removed first. 0 go on, 2 cannot tell, 3 red, 4 passed, recorded nothing.
 flake_gate() {
-    local rc
+    local rc plain=1 tmp now
     [ "$MODE" = on ] || return 0
     flake_state; rc=$?
     case $rc in
@@ -389,12 +397,20 @@ flake_gate() {
         2) refuse git "cannot tell: $FLAKE_WHY"; return 2 ;;
     esac
     echo "local-gate: make flake-check on HEAD $HEADSHA against base $FLAKE_BASE"
-    make flake-check SKELETON_FLAKE_BASE="$FLAKE_BASE"; rc=$?
+    rm -f "$(flake_record)"
+    [ "$(make -s --no-print-directory whole-gate-env 2>/dev/null)" = y ] || plain=0
+    env -u SKELETON_FLAKE_RUNS SKELETON_FLAKE_BASE="$FLAKE_BASE" make flake-check; rc=$?
     if [ "$rc" != 0 ]; then
         refuse red "local-gate: the flake check failed (exit $rc): fix the flaky test, never weaken it, then commit, push and run local-gate again"
         return 3
     fi
-    if ! { mkdir -p "$COMMON/$FLAKE_DIR" && printf 'tree %s base %s\n' "$TREE" "$FLAKE_BASE" > "$(flake_record)"; }; then
+    now=$(bash "$HERE/gate-attest" tree 2>/dev/null)
+    if [ "$plain" = 0 ] || [ "$now" != "$TREE" ] || [ "$(git rev-parse HEAD 2>/dev/null)" != "$HEADSHA" ]; then
+        refuse unrecorded "local-gate: the flake check passed but nothing is recorded (a variable or -i reached make, or the tree or HEAD changed while it ran): post nothing and report the on-demand run (.claude/skills/land/SKILL.md § Ready for review)"
+        return 4
+    fi
+    if ! { mkdir -p "$COMMON/$FLAKE_DIR" && tmp=$(mktemp "$COMMON/$FLAKE_DIR/.tmp.XXXXXX") \
+        && printf 'tree %s base %s\n' "$TREE" "$FLAKE_BASE" > "$tmp" && mv "$tmp" "$(flake_record)"; }; then
         refuse git "cannot tell: cannot write the flake check's record under $COMMON/$FLAKE_DIR"; return 2
     fi
 }

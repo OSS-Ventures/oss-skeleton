@@ -35,6 +35,7 @@ DIR_NAME=skeleton-gate-attest
 RETENTION_DAYS=30
 MAX_DESCRIPTION=140
 
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 say() { printf 'gate-attest: %s\n' "$*" >&2; }
 
 # Why the index's view of this worktree cannot be trusted, or nothing.
@@ -129,7 +130,7 @@ cmd_record() {
 }
 
 cmd_post() {
-    local sha=${1:-HEAD} full want now cd rec repo os arch at desc
+    local sha=${1:-HEAD} full want now cd rec repo os arch at desc mode
     full=$(git rev-parse --verify --quiet "$sha^{commit}") || { say "post: $sha is not a commit"; return 1; }
     want=$(git rev-parse --verify --quiet "$sha^{tree}") || { say "post: no tree for $sha"; return 1; }
     now=$(worktree_tree) || { say "post: not a git worktree"; return 1; }
@@ -137,6 +138,14 @@ cmd_post() {
     cd=$(git rev-parse --path-format=absolute --git-common-dir) || return 1
     rec=$cd/$DIR_NAME/$want
     [ -f "$rec" ] || { say "post: no local make all record for this tree"; return 1; }
+    # In the tags-only mode a make all record alone is not enough: local-gate check says `recorded` only with the flake check's
+    # evidence beside it, for HEAD. Outside the mode its line carries no token and nothing changes.
+    if [ -f "$HERE/local-gate" ]; then
+        mode=$(bash "$HERE/local-gate" check 2>&1 || true); mode=${mode##*$'\n'}
+        if [[ $mode == *"release_tags.skip_pull_requests "* ]] && { [[ $mode != *"release_tags.skip_pull_requests recorded:"* ]] || [ "${mode##* }" != "$full" ]; }; then
+            say "post: in the tags-only mode the flake check must have passed on this tree too (local-gate: ${mode#*: })"; return 1
+        fi
+    fi
     command -v gh >/dev/null 2>&1 || { say "post: gh is not installed"; return 1; }
     repo=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null) && [ -n "$repo" ] || { say "post: cannot tell which repository this is"; return 1; }
     gh api "repos/$repo/commits/$full" >/dev/null 2>&1 || { say "post: $full is not on GitHub (push it first)"; return 1; }

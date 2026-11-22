@@ -4,7 +4,7 @@
 # The project's half — PARALLEL and the targets it lists — is the Makefile that
 # includes this file (AGENTS.md § Gate).
 
-.PHONY: all gate-shard gate-targets help doctor gate-ready flake-ready flake-check harness harness-docs harness-linux skeleton-render skeleton-update skeleton-update-prepare lot lot-list lot-remove agents-eval artifact-port-browser check-docs check-actions catalogue-profiles
+.PHONY: all gate-shard gate-targets help doctor gate-ready flake-ready flake-check whole-gate-env harness harness-docs harness-linux skeleton-render skeleton-update skeleton-update-prepare lot lot-list lot-remove agents-eval artifact-port-browser check-docs check-actions catalogue-profiles
 
 todo = @printf '\033[31mmake %s is not configured yet.\033[0m\nFill it in: %s\nSee AGENTS.md § Gate.\n' "$@" "$(1)" >&2; exit 1
 
@@ -115,6 +115,11 @@ need_module = $(if $(call module_on,$(1)),,@printf '%s\n' 'make $@ is off here: 
 # VAR=value). $$PPID in both recipe lines is this make process, one run id for begin
 # and record.
 ATTEST_WHOLE_GATE = $(and $(filter file,$(origin PARALLEL)),$(if $(strip $(MAKEOVERRIDES)),,y),$(if $(findstring i,$(filter-out --% %=%,$(MAKEFLAGS))),,y))
+
+## whole-gate-env: prints y when this make run is one the gate may record (ATTEST_WHOLE_GATE above), nothing otherwise (-i
+## would ignore an exit status): local-gate asks it before it records a passed flake check, so a variable or -i that would stop make all's record stops that one too
+whole-gate-env:
+	@echo '$(ATTEST_WHOLE_GATE)'
 
 ## all: the gate — every step, in parallel where possible
 all:

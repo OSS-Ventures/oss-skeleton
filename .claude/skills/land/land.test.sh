@@ -169,6 +169,10 @@ check "the ready sequence is in order, by the line of each label" \
 check "SKILL.md says never to post after a skip or a held lock" \
     bash -c 'tr "\n" " " < "$1" | grep -qF "Never post after a skip, a held lock"' _ "$SKILL"
 check "SKILL.md checks the head with headRefOid" grep -qF 'headRefOid' "$SKILL"
+check "SKILL.md resolves the base once, 40-hex, fetched, then exported, and stops on failure" \
+    bash -c 'tr "\n" " " < "$1" | grep -qF "git fetch origin \"\$BASE_OID\" && export SKELETON_FLAKE_BASE=\$BASE_OID" && grep -qF "on any failure stop and quote the line" "$1"' _ "$SKILL"
+check "the adapter shows the same base commands as SKILL.md" \
+    bash -c 'tr "\n" " " < "$1" | grep -qF "git fetch origin \"\$BASE_OID\" && export SKELETON_FLAKE_BASE=\$BASE_OID" && grep -qF "BASE_OID=\$(gh pr view --json baseRefOid --jq .baseRefOid)" "$1"' _ "$ADAPTER"
 check "the adapter carries local-gate run" grep -qF 'local-gate run' "$ADAPTER"
 check "the adapter carries headRefOid" grep -qF 'headRefOid' "$ADAPTER"
 check "the adapter has no on-the-tree-you-commit wording (must remain refused)" \
