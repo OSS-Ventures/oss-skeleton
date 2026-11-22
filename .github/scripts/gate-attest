@@ -139,12 +139,18 @@ cmd_post() {
     rec=$cd/$DIR_NAME/$want
     [ -f "$rec" ] || { say "post: no local make all record for this tree"; return 1; }
     # In the tags-only mode a make all record alone is not enough: local-gate check says `recorded` only with the flake check's
-    # evidence beside it, for HEAD. Outside the mode its line carries no token and nothing changes.
+    # evidence beside it, for HEAD. Today's behaviour stays for the answers that positively say the mode is off (a plain run: or
+    # skip:) or that check is skipped in GitHub Actions; a `cannot tell:` about the project, or any other answer, refuses.
     if [ -f "$HERE/local-gate" ]; then
         mode=$(bash "$HERE/local-gate" check 2>&1 || true); mode=${mode##*$'\n'}
-        if [[ $mode == *"release_tags.skip_pull_requests "* ]] && { [[ $mode != *"release_tags.skip_pull_requests recorded:"* ]] || [ "${mode##* }" != "$full" ]; }; then
-            say "post: in the tags-only mode the flake check must have passed on this tree too (local-gate: ${mode#*: })"; return 1
-        fi
+        case $mode in
+            *"release_tags.skip_pull_requests recorded:"*) [ "${mode##* }" = "$full" ] || { say "post: local-gate recorded another head than $full ($mode)"; return 1; } ;;
+            *"release_tags.skip_pull_requests "*) say "post: in the tags-only mode the flake check must have passed on this tree too (local-gate: ${mode#*: })"; return 1 ;;
+            "skip: running in GitHub Actions"*) ;;
+            "cannot tell: .skeleton/project.json"* | "cannot tell: not in a git worktree"*) say "post: local-gate cannot tell whether the tags-only mode is on, so the flake check cannot be verified (local-gate: ${mode#*: })"; return 1 ;;
+            "run: "* | "skip: "* | "cannot tell: "*) ;;
+            *) say "post: local-gate check gave no answer it documents, so the flake check cannot be verified (${mode:-no output})"; return 1 ;;
+        esac
     fi
     command -v gh >/dev/null 2>&1 || { say "post: gh is not installed"; return 1; }
     repo=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null) && [ -n "$repo" ] || { say "post: cannot tell which repository this is"; return 1; }

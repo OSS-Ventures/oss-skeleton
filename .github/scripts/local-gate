@@ -389,7 +389,7 @@ flake_record() { printf '%s/%s/%s-%s' "$COMMON" "$FLAKE_DIR" "$TREE" "$FLAKE_BAS
 # the run count of skeleton.mk's own default, never the caller's SKELETON_FLAKE_RUNS. Only the latest result counts:
 # an older record of the same tree and base is removed first. 0 go on, 2 cannot tell, 3 red, 4 passed, recorded nothing.
 flake_gate() {
-    local rc plain=1 tmp now
+    local rc plain=1 tmp now probe
     [ "$MODE" = on ] || return 0
     flake_state; rc=$?
     case $rc in
@@ -397,8 +397,12 @@ flake_gate() {
         2) refuse git "cannot tell: $FLAKE_WHY"; return 2 ;;
     esac
     echo "local-gate: make flake-check on HEAD $HEADSHA against base $FLAKE_BASE"
-    rm -f "$(flake_record)"
-    [ "$(make -s --no-print-directory whole-gate-env 2>/dev/null)" = y ] || plain=0
+    if ! rm -f "$(flake_record)"; then
+        refuse git "cannot tell: cannot remove the flake check's earlier record $(flake_record): its evidence could not be invalidated"; return 2
+    fi
+    probe=$(mktemp) || probe=
+    if [ -z "$probe" ] || ! SKELETON_GATE_OUT=$probe make -s --no-print-directory whole-gate-env >/dev/null 2>&1 || [ "$(cat "$probe")" != y ]; then plain=0; fi
+    rm -f "$probe"
     env -u SKELETON_FLAKE_RUNS SKELETON_FLAKE_BASE="$FLAKE_BASE" make flake-check; rc=$?
     if [ "$rc" != 0 ]; then
         refuse red "local-gate: the flake check failed (exit $rc): fix the flaky test, never weaken it, then commit, push and run local-gate again"
@@ -411,6 +415,7 @@ flake_gate() {
     fi
     if ! { mkdir -p "$COMMON/$FLAKE_DIR" && tmp=$(mktemp "$COMMON/$FLAKE_DIR/.tmp.XXXXXX") \
         && printf 'tree %s base %s\n' "$TREE" "$FLAKE_BASE" > "$tmp" && mv "$tmp" "$(flake_record)"; }; then
+        rm -f "$tmp"
         refuse git "cannot tell: cannot write the flake check's record under $COMMON/$FLAKE_DIR"; return 2
     fi
 }

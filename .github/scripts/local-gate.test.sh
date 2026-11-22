@@ -759,17 +759,52 @@ modefix mse || exit 1; flakefix "$TMP/mse"
 LGSET=SKELETON_FLAKE_BASE= LG_FIXTURE=pass lg "$TMP/mse" run
 check "mode, SKELETON_FLAKE_BASE set and empty: 2, git, never a fallback to origin/HEAD" '[ "$rc" = 2 ] && grep -q "^cannot tell: $TOKEN git: .*set and empty" <<<"$out"'
 
-# gate-attest post, in the mode, needs the flake evidence too.
+# gate-attest post, in the mode, needs the flake evidence too. The fake gh prints nothing, so a post that gets past every
+# rule stops at "cannot tell which repository this is".
+post_in() {
+    out=$(cd "$1" && env -u MAKEFLAGS -u MFLAGS -u GNUMAKEFLAGS -u MAKELEVEL -u MAKEOVERRIDES -u PARALLEL -u SKELETON_HARNESS_JOB \
+        -u GITHUB_ACTIONS ${LGSET:+"$LGSET"} GIT_CONFIG_GLOBAL="$TMP/gitconfig" PATH="$TMP/bin:$PATH" bash .github/scripts/gate-attest post 2>&1); rc=$?
+}
+PAST="gate-attest: post: cannot tell which repository this is"
 modefix mpo2 || exit 1; flakefix "$TMP/mpo2"; cp "$SCRIPT" "$TMP/mpo2/.github/scripts/local-gate"; save "$TMP/mpo2" lg
 plain_record "$TMP/mpo2"
-out=$(cd "$TMP/mpo2" && PATH="$TMP/bin:$PATH" bash .github/scripts/gate-attest post 2>&1); rc=$?
+post_in "$TMP/mpo2"
 check "mode, a plain make all record and a direct post: refused naming the flake check" '[ "$rc" = 1 ] && grep -q "flake check must have passed" <<<"$out"'
 rm -f "$LG_FLAKE_LOG"; LG_FIXTURE=pass lg "$TMP/mpo2" run
-out=$(cd "$TMP/mpo2" && PATH="$TMP/bin:$PATH" bash .github/scripts/gate-attest post 2>&1); rc=$?
-check "mode, flake evidence beside the record: post goes on past the flake rule (must remain allowed)" '! grep -q "flake check must" <<<"$out"'
+post_in "$TMP/mpo2"
+check "mode, flake evidence beside the record: post gets past the flake rule, to the gh step (must remain allowed)" '[ "$rc" = 1 ] && [ "$out" = "$PAST" ]'
 fixture mpo3 || exit 1; flakefix "$TMP/mpo3"; cp "$SCRIPT" "$TMP/mpo3/.github/scripts/local-gate"; save "$TMP/mpo3" lg; plain_record "$TMP/mpo3"
-out=$(cd "$TMP/mpo3" && PATH="$TMP/bin:$PATH" bash .github/scripts/gate-attest post 2>&1); rc=$?
-check "outside the mode, a plain record and post: no flake rule (must remain allowed)" '! grep -q "flake check must" <<<"$out"'
+post_in "$TMP/mpo3"
+check "outside the mode, a plain record and post: gets past to the gh step (must remain allowed)" '[ "$rc" = 1 ] && [ "$out" = "$PAST" ]'
+modefix mpu "not json" || exit 1; flakefix "$TMP/mpu"; cp "$SCRIPT" "$TMP/mpu/.github/scripts/local-gate"; save "$TMP/mpu" lg; plain_record "$TMP/mpu"
+post_in "$TMP/mpu"
+check "mode unknowable (project.json unreadable) and a plain record: post refused, naming local-gate" '[ "$rc" = 1 ] && grep -q "local-gate cannot tell whether the tags-only mode is on" <<<"$out"'
+printf '#!/bin/sh\nexit 7\n' > "$TMP/mpu/.github/scripts/local-gate"; save "$TMP/mpu" crash; plain_record "$TMP/mpu"
+post_in "$TMP/mpu"
+check "a local-gate that gives no documented answer: post refused" '[ "$rc" = 1 ] && grep -q "no answer it documents" <<<"$out"'
+LGSET=GITHUB_ACTIONS=true post_in "$TMP/mpo3"
+check "inside GitHub Actions the check is skipped and post is as today (must remain allowed)" '[ "$rc" = 1 ] && [ "$out" = "$PAST" ]'
+
+# The probe reads a file, never stdout; a noisy Makefile still records a passing flake check, -i still does not.
+modefix mfq || exit 1; flakefix "$TMP/mfq"
+{ printf '$(info noise while parsing)\n'; cat "$TMP/mfq/Makefile"; } > "$TMP/mfq/Makefile.n" && mv "$TMP/mfq/Makefile.n" "$TMP/mfq/Makefile"; save "$TMP/mfq" noisy2
+rm -f "$LG_FLAKE_LOG"
+LG_FIXTURE=pass lg "$TMP/mfq" run
+check "mode, a Makefile printing while it parses and a passing flake check: recorded, the flake record exists" \
+    '[ "$rc" = 0 ] && grep -q "^local-gate: $TOKEN recorded: " <<<"$(lastline)" && [ -n "$(ls "$(common_dir "$TMP/mfq")/skeleton-flake-check")" ]'
+modefix mfv || exit 1; flakefix "$TMP/mfv"
+{ printf '$(info noise while parsing)\n'; cat "$TMP/mfv/Makefile"; } > "$TMP/mfv/Makefile.n" && mv "$TMP/mfv/Makefile.n" "$TMP/mfv/Makefile"; save "$TMP/mfv" noisy3
+LGSET=MAKEFLAGS=-i LG_FLAKE=fail LG_FIXTURE=pass lg "$TMP/mfv" run
+check "mode, a noisy Makefile under MAKEFLAGS=-i: still not recorded (must remain refused)" \
+    '[ "$rc" = 4 ] && [ ! -d "$(common_dir "$TMP/mfv")/skeleton-flake-check" ]'
+modefix mfk || exit 1; flakefix "$TMP/mfk"; rm -f "$LG_FLAKE_LOG"
+LG_FIXTURE=pass lg "$TMP/mfk" run
+MFKD=$(common_dir "$TMP/mfk")/skeleton-flake-check; rm -f "$(common_dir "$TMP/mfk")/skeleton-gate-attest/$(tree_of "$TMP/mfk")"
+chmod 555 "$MFKD"; : > "$LG_LOG"
+LG_FIXTURE=pass lg "$TMP/mfk" run
+chmod 755 "$MFKD"
+check "mode, an earlier flake record that cannot be removed: 2, git, nothing run" \
+    '[ "$rc" = 2 ] && grep -q "^cannot tell: $TOKEN git: .*cannot remove" <<<"$out" && [ "$(log_lines)" = 0 ]'
 
 # Locks in the mode.
 set_slots 1

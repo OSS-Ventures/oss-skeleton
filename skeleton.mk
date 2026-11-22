@@ -116,10 +116,12 @@ need_module = $(if $(call module_on,$(1)),,@printf '%s\n' 'make $@ is off here: 
 # and record.
 ATTEST_WHOLE_GATE = $(and $(filter file,$(origin PARALLEL)),$(if $(strip $(MAKEOVERRIDES)),,y),$(if $(findstring i,$(filter-out --% %=%,$(MAKEFLAGS))),,y))
 
-## whole-gate-env: prints y when this make run is one the gate may record (ATTEST_WHOLE_GATE above), nothing otherwise (-i
-## would ignore an exit status): local-gate asks it before it records a passed flake check, so a variable or -i that would stop make all's record stops that one too
+## whole-gate-env: writes y to the file SKELETON_GATE_OUT names (as gate-targets does, never stdout, which a Makefile
+## printing while it parses would contaminate) when this make run is one the gate may record (ATTEST_WHOLE_GATE above),
+## and nothing otherwise (-i would ignore an exit status): local-gate asks it before it records a passed flake check
 whole-gate-env:
-	@echo '$(ATTEST_WHOLE_GATE)'
+	@test -n "$$SKELETON_GATE_OUT" || { echo 'SKELETON_GATE_OUT is not set: name the file whole-gate-env writes' >&2; exit 1; }
+	@printf '%s' '$(ATTEST_WHOLE_GATE)' > "$$SKELETON_GATE_OUT"
 
 ## all: the gate — every step, in parallel where possible
 all:
