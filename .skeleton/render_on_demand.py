@@ -57,7 +57,7 @@ def fetch_depth_lines(config):  # the full history only the flake step's merge-b
 def _flake_lines(config, condition):
     """`make flake-check` on HEAD's merge-base with the default branch, skipped with a notice when flake-ready refuses; with the opt-out, one step saying none ran."""
     if _HOST["TAGS"].skip_on_demand_flake_check(config):
-        return ("- if: " + condition, "  name: Flake check", "  run: 'echo \"flake check not run on demand: release_tags.skip_on_demand_flake_check (.skeleton/project.json); the local gate runs it\"'",)
+        return ("- if: " + condition, "  name: Flake check not run", "  run: 'echo \"flake check not run on demand: release_tags.skip_on_demand_flake_check (.skeleton/project.json); the local gate runs it\"'",)
     return ("- if: " + condition, "  name: Flake check", "  env:", "    DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}", "  run: |",
             '    if why=$(make -s flake-ready 2>&1); then',
             '      make flake-check SKELETON_FLAKE_BASE="$(git merge-base HEAD "origin/$DEFAULT_BRANCH")"',
