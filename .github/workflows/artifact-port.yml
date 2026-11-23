@@ -4,20 +4,27 @@
 # `make harness` (docs/pipeline.md § Gate). Skeleton-only: .skeleton/manifest
 # never ships it.
 #
+# It does not start on a push of main: the full suite costs about twenty runner
+# minutes and a merge only replays what its pull request just passed. It starts
+# on a pull request, on a version tag (the production kind of
+# .skeleton/render_tags.py KINDS) and by hand (workflow_dispatch, on the ref it
+# is started from); the last two always run the full suite.
+#
 # ADVISORY: it is not in gate.yml's REQUIRED_JOBS and no ruleset requires it. A
 # red run says the collector broke; it does not block a merge.
 #
 # No `paths:` filter, on purpose: a path-filtered workflow that does not start
-# leaves a required check pending forever. It starts on every pull request and
-# push, and its first step decides whether anything it covers changed; when
-# nothing did, the job succeeds at once.
+# leaves a required check pending forever. It starts on every pull request, and
+# its first step decides whether anything it covers changed; when nothing did,
+# the job succeeds at once.
 name: artifact-port
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('artifact-port-pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
@@ -37,8 +44,10 @@ jobs:
     timeout-minutes: 20
     steps:
       # Asks the compare API rather than a checkout, so a skipped run costs no
-      # clone. A push to the default branch always runs; so does anything the
-      # API could not answer (a failed call, a truncated file list).
+      # clone. A tag push and a hand-started run always run the full suite, with
+      # no range to compute; so does anything the API could not answer (a failed
+      # call, a truncated file list). A renamed file matches under both its names, so a
+      # move out of a covered tree still runs the suite, and counts once.
       - id: scope
         env:
           GH_TOKEN: ${{ github.token }}
@@ -50,16 +59,19 @@ jobs:
           set -u
           if [ "$EVENT" != pull_request ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "push to the default branch: running"
+            echo "$EVENT: running the full suite"
             exit 0
           fi
-          if ! files=$(gh api "repos/$REPO/compare/$BASE_SHA...$HEAD_SHA" --jq '.files[].filename'); then
+          if ! files=$(gh api "repos/$REPO/compare/$BASE_SHA...$HEAD_SHA" --jq '.files[] | [.filename, (.previous_filename // "")] | @tsv'); then
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "::warning::could not list the changed files: running"
             exit 0
           fi
+          # One line per file: its name, a tab, and its old name when it was renamed; so the
+          # count is of files and a path matches under either name.
           count=$(printf '%s\n' "$files" | grep -c . || true)
-          if [ "$count" -ge 300 ] || printf '%s\n' "$files" | grep -Eq '^(\.claude/skills/artifact-port/|\.github/workflows/artifact-port\.yml$|skeleton\.mk$)'; then
+          tab=$(printf '\t')
+          if [ "$count" -ge 300 ] || printf '%s\n' "$files" | grep -Eq "(^|$tab)(\.claude/skills/artifact-port/|\.github/workflows/artifact-port\.yml($tab|\$)|skeleton\.mk($tab|\$))"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "a covered path changed: running"
           else
