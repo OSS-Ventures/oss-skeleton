@@ -166,7 +166,7 @@ check "--report lists the root AGENTS.md's H2 sections by bytes, largest first" 
     bash -c "bash '$TMP/rep/.claude/bin/docs-check' --report | grep -E 'Big section|Small' | head -2 | tr '\n' ' ' | grep -q 'Big section.*Small'"
 check "--report prints the chain table, the on-demand table and the nearest-to-limit file" \
     bash -c "o=\$(bash '$TMP/rep/.claude/bin/docs-check' --report); grep -qi 'chain' <<<\"\$o\" && grep -qi 'on-demand' <<<\"\$o\" && grep -qi 'nearest' <<<\"\$o\""
-tree repfail "$SCRIPT" 'short' $'See § Nowhere.'; fill repfail 8001
+tree repfail "$SCRIPT" 'short' $'See § Nowhere.'; fill repfail 10769
 check "--report exits 0 even where a hard budget and a pointer fail, and runs no other check" \
     bash -c "o=\$(bash '$TMP/repfail/.claude/bin/docs-check' --report); [ \$? -eq 0 ] && ! grep -q 'FAIL\|dangling' <<<\"\$o\""
 tree insp "$SCRIPT" 'short' $'See § Nowhere.'; cap insp 1000; kid insp sub 995
@@ -176,9 +176,9 @@ tree inspd "$SCRIPT" 'short' $'See § Nowhere.'
 check "--instructions runs nothing else: a dangling pointer is not reported (exit 0)" \
     bash -c "o=\$(bash '$TMP/inspd/.claude/bin/docs-check' --instructions); [ \$? -eq 0 ] && ! grep -q dangling <<<\"\$o\""
 check "…while the plain run still fails on that pointer" fails insp "dangling pointer: § Nowhere"
-tree inspfail "$SCRIPT" 'short' 'readme'; fill inspfail 8001
+tree inspfail "$SCRIPT" 'short' 'readme'; fill inspfail 10769
 check "--instructions keeps the hard budgets: OUTSIDE_MAX still fails (exit 1)" \
-    bash -c "o=\$(bash '$TMP/inspfail/.claude/bin/docs-check' --instructions); [ \$? -eq 1 ] && grep -qF 'over the OUTSIDE_MAX budget of 8000' <<<\"\$o\""
+    bash -c "o=\$(bash '$TMP/inspfail/.claude/bin/docs-check' --instructions); [ \$? -eq 1 ] && grep -qF 'over the OUTSIDE_MAX budget of 10768' <<<\"\$o\""
 tree inspok "$SCRIPT" 'short' 'readme'
 check "…and a passing tree exits 0 under --instructions (must remain allowed)" \
     bash -c "bash '$TMP/inspok/.claude/bin/docs-check' --instructions >/dev/null"
