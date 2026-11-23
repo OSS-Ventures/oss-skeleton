@@ -727,7 +727,7 @@ runs it once, just before a pull request is marked ready
   (`skip:`) or 2 (`cannot tell:`). It says skip inside GitHub Actions, when this
   checkout's `.skeleton/project.json` does not set `gate.skip_when_attested` to
   `true`, when `PARALLEL` names neither `harness` nor `harness-linux` (except as the next bullet says; an
-  attestation would then stand for a gate that ran no guard suite, and a green
+  attestation would then stand for a gate that ran no harness, and a green
   verdict skips CI's `make harness` job), when the worktree is not exactly
   `HEAD`'s tree (untracked files count, as they do for `gate-attest tree`), and
   when `gate-attest` already holds a record for that tree. It says run, whatever

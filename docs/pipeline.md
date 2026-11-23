@@ -217,10 +217,13 @@ machinery — `all`, `gate-ready`, `doctor`, `help`, `harness`, `harness-linux`,
 the `lot` targets (which refuse while the lots module is off) and the two repository checks — so a
 sync updates it without touching a project command.
 
-**`make all` runs the guard suites under Linux; `make harness` stays native.**
+**`make all` runs the harness under Linux when Docker is available; `make harness` stays native.**
 A suite can pass on a Mac and fail on CI's Ubuntu runner, so on a Mac
-`harness-linux` needs Docker, and without it refuses, naming `make harness` — it
-never falls back to the native run, which would report green over the check that
+`harness-linux` runs the harness in the container whenever Docker works. Without
+Docker it runs the project check natively only for a project with no suite of its
+own (an empty `HARNESS_SUITES`, `harness` being the skeleton's own rule), saying so in
+one line; a project that appended suites gets a refusal naming `make harness` — it
+never falls back to the native run, which would report green over a check that
 did not run (the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md)).
 
 **A silent harness is not a hung one.** One `make harness-linux` on

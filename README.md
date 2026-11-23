@@ -61,8 +61,9 @@ dependency is checked when the answers are applied. An off module's scripts and 
 2. **`jq`** — without it the shell guards in `.claude/hooks` fail open.
 3. **`python3`** with **PyYAML** (`pip install pyyaml`) — the guards need
    `python3`, and `make harness`'s suites need PyYAML.
-4. **Docker**, on a Mac — `make all` runs the guard suites in a Linux container,
-   and refuses without it.
+4. **Docker**, on a Mac — `make all` runs the harness in a Linux container when
+   Docker is available; without it, a project with no suite of its own runs its
+   project check natively, and any other harness refuses.
 5. **The Codex CLI**, at least the version `.claude/bin/codex-run` enforces
    (`CODEX_MIN_VERSION`), then `codex login` — needed for the plan challenge and
    `full-review`.
