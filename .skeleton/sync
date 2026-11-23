@@ -1249,7 +1249,9 @@ cited_lines() {
     [ -s "$GEN/removed" ] || return 0
     # Owned files are the skeleton's whether a lock says so yet or not (a template copy has none): they are
     # about to be overwritten with the skeleton's own text, which is no project reference.
-    printf '%s\n' ${OWNED[@]+"${OWNED[@]}"} > "$GEN/ownednow"
+    # The same goes for what the sync generates, merges, withholds for an off module or retires.
+    printf '%s\n' ${OWNED[@]+"${OWNED[@]}"} ${RENDERED[@]+"${RENDERED[@]}"} $SETTINGS $CODEX $GITIGNORE \
+        ${WITHHELD[@]+"${WITHHELD[@]}"} ${RET_P[@]+"${RET_P[@]}"} ${UPSTREAM_COPIES[@]+"${UPSTREAM_COPIES[@]}"} > "$GEN/ownednow"
     git -C "$DST" -c core.quotePath=false ls-files | minus_file "$GEN/removed" | minus_file "$GEN/lockpaths" | minus_file "$GEN/ownednow" \
         | awk -v lock="$LOCK" '$0 != "AGENTS.md" && $0 != lock' > "$GEN/candidates"
     [ -s "$GEN/candidates" ] || return 0
