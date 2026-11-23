@@ -727,7 +727,7 @@ check "render_tags --kind still answers in the same run (must remain allowed)" '
 # --declaration: the block, read through render's strict loader.
 python3 -I "$TAGS" --declaration "$TMP/rt-ok.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration prints one line, kinds in table order, the gate check added" \
-    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/err" ] && [ "$(cat "$TMP/out")" = "{\"workflow\": \".github/workflows/ci.yml\", \"kinds\": [\"staging\", \"production\"], \"required_jobs\": [\"coverage\"], \"skip_default_branch_push\": false, \"skip_pull_requests\": false, \"on_demand_packages_token\": false, \"checks\": [[\".github/workflows/ci.yml\", [\"coverage\"]], [\".github/workflows/gate.yml\", [\"tag verdict\"]]]}" ]'
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/err" ] && [ "$(cat "$TMP/out")" = "{\"workflow\": \".github/workflows/ci.yml\", \"kinds\": [\"staging\", \"production\"], \"required_jobs\": [\"coverage\"], \"skip_default_branch_push\": false, \"skip_pull_requests\": false, \"on_demand_packages_token\": false, \"skip_on_demand_flake_check\": false, \"checks\": [[\".github/workflows/ci.yml\", [\"coverage\"]], [\".github/workflows/gate.yml\", [\"tag verdict\"]]]}" ]'
 rt_json '"release_tags": {"workflow": ".github/workflows/gate.yml", "kinds": ["preprod"], "required_jobs": ["tag verdict", "make all"], "skip_default_branch_push": true}' "$TMP/rt-gate.json"
 python3 -I "$TAGS" --declaration "$TMP/rt-gate.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration with gate.yml as the workflow holds one check" \
@@ -739,7 +739,11 @@ check "render_tags --declaration prints skip_pull_requests true after skip_defau
 printf '%s\n' '{"version": 3, "toolchain": {"profiles": {"base": [{"run": ["npm ci"], "packages_token": true}]}}, "release_tags": {"workflow": ".github/workflows/ci.yml", "kinds": ["staging"], "required_jobs": ["coverage"], "skip_default_branch_push": true, "skip_pull_requests": true, "on_demand_packages_token": true}}' > "$TMP/rt-token.json"
 python3 -I "$TAGS" --declaration "$TMP/rt-token.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration prints on_demand_packages_token true after skip_pull_requests" \
-    '[ "$rc" -eq 0 ] && grep -qF "\"skip_pull_requests\": true, \"on_demand_packages_token\": true, \"checks\"" "$TMP/out"'
+    '[ "$rc" -eq 0 ] && grep -qF "\"skip_pull_requests\": true, \"on_demand_packages_token\": true, \"skip_on_demand_flake_check\": false, \"checks\"" "$TMP/out"'
+printf '%s\n' '{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"workflow": ".github/workflows/ci.yml", "kinds": ["staging"], "required_jobs": ["coverage"], "skip_default_branch_push": true, "skip_pull_requests": true, "skip_on_demand_flake_check": true}}' > "$TMP/rt-noflake.json"
+python3 -I "$TAGS" --declaration "$TMP/rt-noflake.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_tags --declaration prints skip_on_demand_flake_check true after on_demand_packages_token" \
+    '[ "$rc" -eq 0 ] && grep -qF "\"on_demand_packages_token\": false, \"skip_on_demand_flake_check\": true, \"checks\"" "$TMP/out"'
 python3 -I "$TAGS" --declaration "$FX/invalid/release-tags-skip-prs-beside-cache.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration: skip_pull_requests beside gate.cache exits 2" \
     '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "refused beside \`gate.cache\`" "$TMP/err"'
@@ -1585,9 +1589,9 @@ spec = importlib.util.spec_from_loader("render", loader)
 mod = importlib.util.module_from_spec(spec)
 loader.exec_module(mod)
 used = set()
-# Only the five on-demand slots may be exercised by a real template (gate-on-demand.yml has no fixture twin);
+# Only the on-demand slots may be exercised by a real template (gate-on-demand.yml has no fixture twin);
 # every other slot must appear in a fixture template.
-REAL_OK = re.compile(r"on-demand-gate-head|toolchain-on-demand|on-demand-gate-run|on-demand-aggregate|on-demand-packages-skip")
+REAL_OK = re.compile(r"on-demand-gate-head|toolchain-on-demand|on-demand-gate-run|on-demand-aggregate|on-demand-packages-skip|on-demand-fetch-depth")
 for roots, only in ((sys.argv[2:4], None), (sys.argv[4:], REAL_OK)):
     for d, _, files in (entry for root in roots for entry in os.walk(root)):
         for f in files:

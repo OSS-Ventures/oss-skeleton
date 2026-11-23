@@ -2,12 +2,13 @@
 
     "release_tags": {"workflow": ".github/workflows/<file>.yml", "kinds": ["staging", "preprod", "production"],
                      "required_jobs": ["<job name>", ...], "skip_default_branch_push": <bool>,
-                     "skip_pull_requests": <bool>, "on_demand_packages_token": <bool>}
+                     "skip_pull_requests": <bool>, "on_demand_packages_token": <bool>,
+                     "skip_on_demand_flake_check": <bool>}
 
 The one table of tag kinds (KINDS), the validator of the block, and the one reader the scripts call.
 `.skeleton/render` loads this module from its own directory and hands over the helpers it shares with the
 rest of the schema through `bind`. `workflow`, `kinds` and `required_jobs` are required, in that order;
-`skip_default_branch_push`, `skip_pull_requests` and `on_demand_packages_token` are false when absent; any other key is refused. When `workflow` is GATE_WORKFLOW the
+`skip_default_branch_push`, `skip_pull_requests`, `on_demand_packages_token` and `skip_on_demand_flake_check` are false when absent; any other key is refused. When `workflow` is GATE_WORKFLOW the
 job list must hold VERDICT_JOB. The block is refused beside `gate.skip_make_all_job` (a tag's run must run
 make all) and beside `gate.skip_tested_tree` (that switch's nightly and skipped pushes have no place here).
 `skip_pull_requests` needs `skip_default_branch_push` (the mode runs gate.yml on a tag alone) and is refused beside
@@ -15,6 +16,7 @@ the eight gate keys of TAGS_ONLY_REFUSED, each named with its reason; with it tr
 `pull_request` trigger and no flake check, and runs on a release tag alone.
 `on_demand_packages_token` needs `skip_pull_requests` and a toolchain step with `packages_token` (the caller
 passes whether one exists): the on-demand gate run then hands its own read-only token to that step, as gate.yml does.
+`skip_on_demand_flake_check` needs `skip_pull_requests`: the on-demand run then renders no flake check (docs/release-tags.md).
 A staging tag's eight digits are checked for their shape only, not as a calendar date. Schema v3 only.
 
 The reader, one flag of three:
@@ -24,7 +26,7 @@ The reader, one flag of three:
     python3 -I .skeleton/render_tags.py --select <kind>     (tag names on stdin, one per line)
 
 --declaration loads the whole file with render's own strict loader and prints one JSON line: workflow, kinds
-(in KINDS order), required_jobs, skip_default_branch_push, skip_pull_requests, on_demand_packages_token and `checks`, [[workflow, [jobs]]] followed by
+(in KINDS order), required_jobs, skip_default_branch_push, skip_pull_requests, on_demand_packages_token, skip_on_demand_flake_check and `checks`, [[workflow, [jobs]]] followed by
 [GATE_WORKFLOW, [VERDICT_JOB]] when `workflow` is another file. Exit 0 when valid; 1 when the block is absent
 (nothing on stdout, one line on stderr); 2 for an invalid or unreadable file or block. --kind prints the kind of
 one name and exits 0, or exits 1 with nothing on stdout; it reads no config. --select prints, in input order, the
@@ -68,8 +70,9 @@ KINDS = types.MappingProxyType(collections.OrderedDict((
 BLOCK = "release_tags"
 SKIP_PULL_REQUESTS = "skip_pull_requests"
 ON_DEMAND_PACKAGES_TOKEN = "on_demand_packages_token"
+SKIP_ON_DEMAND_FLAKE_CHECK = "skip_on_demand_flake_check"
 BLOCK_KEYS = ("workflow", "kinds", "required_jobs", "skip_default_branch_push", SKIP_PULL_REQUESTS,
-              ON_DEMAND_PACKAGES_TOKEN)
+              ON_DEMAND_PACKAGES_TOKEN, SKIP_ON_DEMAND_FLAKE_CHECK)
 REQUIRED_KEYS = ("workflow", "kinds", "required_jobs")
 GATE_WORKFLOW = ".github/workflows/gate.yml"
 VERDICT_JOB = "tag verdict"
@@ -182,6 +185,16 @@ def _packages_token(block, path, skip_prs, has_step):
     return value
 
 
+def _skip_on_demand_flake(block, path, skip_prs):
+    where = BLOCK + "." + SKIP_ON_DEMAND_FLAKE_CHECK
+    value = block.get(SKIP_ON_DEMAND_FLAKE_CHECK, False)
+    if type(value) is not bool:
+        _fail(path, where, "must be `true` or `false`")
+    if value and not skip_prs:
+        _fail(path, where, "needs `%s`: only the on-demand gate run is left out" % SKIP_PULL_REQUESTS)
+    return value
+
+
 def _refuse_beside_tags_only(switches, path):
     for key, reason in TAGS_ONLY_REFUSED:
         if switches.get(key):
@@ -212,9 +225,10 @@ def validate_release_tags(block, path, switches, has_packages_step=False):
     if skip_prs:
         _refuse_beside_tags_only(switches, path)
     token = _packages_token(block, path, skip_prs, has_packages_step)
+    no_flake = _skip_on_demand_flake(block, path, skip_prs)
     return types.MappingProxyType({"workflow": workflow, "kinds": kinds, "required_jobs": jobs,
                                    "skip_default_branch_push": skip_push, SKIP_PULL_REQUESTS: skip_prs,
-                                   ON_DEMAND_PACKAGES_TOKEN: token})
+                                   ON_DEMAND_PACKAGES_TOKEN: token, SKIP_ON_DEMAND_FLAKE_CHECK: no_flake})
 
 
 def tags_only(config):
@@ -227,6 +241,12 @@ def on_demand_packages_token(config):
     """Whether the on-demand gate run hands its own read-only token to the packages_token step."""
     declaration = config[BLOCK]
     return declaration is not None and declaration[ON_DEMAND_PACKAGES_TOKEN]
+
+
+def skip_on_demand_flake_check(config):
+    """Whether the on-demand gate run renders no flake check, the project having accepted that in writing."""
+    declaration = config[BLOCK]
+    return declaration is not None and declaration[SKIP_ON_DEMAND_FLAKE_CHECK]
 
 
 def push_trigger_lines(config):
@@ -310,6 +330,7 @@ def _declaration(path):
                       "skip_default_branch_push": declaration["skip_default_branch_push"],
                       SKIP_PULL_REQUESTS: declaration[SKIP_PULL_REQUESTS],
                       ON_DEMAND_PACKAGES_TOKEN: declaration[ON_DEMAND_PACKAGES_TOKEN],
+                      SKIP_ON_DEMAND_FLAKE_CHECK: declaration[SKIP_ON_DEMAND_FLAKE_CHECK],
                       "checks": _checks(declaration)}, ensure_ascii=False))
     return EXIT_OK
 

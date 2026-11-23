@@ -662,6 +662,17 @@ rm -f "$LG_FLAKE_LOG"
 LG_FIXTURE=pass lg "$TMP/mfr" run
 check "mode, a flake check that passes: 0, recorded, the flake check ran before make all (must remain allowed)" \
     '[ "$rc" = 0 ] && grep -q "^local-gate: $TOKEN recorded: " <<<"$(lastline)" && [ "$(flake_runs)" = 3 ] && [ "$(log_lines)" = 1 ]'
+# release_tags.skip_on_demand_flake_check opts the on-demand run out only: the local gate still runs the flake check.
+OPTOUT_PROJECT="{$TAGS_HEAD, \"release_tags\": {$TAGS_KEYS, \"skip_default_branch_push\": true, \"skip_pull_requests\": true, \"skip_on_demand_flake_check\": true}}"
+modefix mfo2 "$OPTOUT_PROJECT" || exit 1; flakefix "$TMP/mfo2"
+: > "$LG_LOG"; rm -f "$LG_FLAKE_LOG"
+LG_FLAKE=fail LG_FIXTURE=pass lg "$TMP/mfo2" run
+check "mode with skip_on_demand_flake_check true, a failing flake check: 3, red, make all never ran (the local gate ignores the key)" \
+    '[ "$rc" = 3 ] && grep -q "^local-gate: $TOKEN red: .*flake check" <<<"$(lastline)" && [ "$(log_lines)" = 0 ]'
+rm -f "$LG_FLAKE_LOG"
+LG_FIXTURE=pass lg "$TMP/mfo2" run
+check "mode with skip_on_demand_flake_check true, a passing flake check: 0, recorded, 3 flake runs before make all" \
+    '[ "$rc" = 0 ] && grep -q "^local-gate: $TOKEN recorded: " <<<"$(lastline)" && [ "$(flake_runs)" = 3 ] && [ "$(log_lines)" = 1 ]'
 modefix mfp || exit 1; flakefix "$TMP/mfp" '$(call todo,fill me)'
 rm -f "$LG_FLAKE_LOG"; : > "$LG_LOG"
 LG_FLAKE=fail LG_FIXTURE=pass lg "$TMP/mfp" run

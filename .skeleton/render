@@ -336,8 +336,8 @@ nothing otherwise.
 `schedule-trigger`: under `on:`, with `skip_tested_tree` the nightly
 `schedule` (NIGHTLY_CRON); nothing otherwise.
 
-`on-demand-gate-head`, `toolchain-on-demand`, `on-demand-gate-run`, `on-demand-aggregate` and
-`on-demand-packages-skip`: gate-on-demand.yml's
+`on-demand-gate-head`, `toolchain-on-demand`, `on-demand-gate-run`, `on-demand-aggregate`,
+`on-demand-packages-skip` and `on-demand-fetch-depth`: gate-on-demand.yml's
 make all job (render_on_demand.py), a workflow a person starts by hand for one pull request. `on-demand-gate-head`
 is the job head (its id, `name: "gate on demand: make all"`, `needs: resolve`, `permissions: contents: read`, and
 `packages: read` with `release_tags.on_demand_packages_token`), or each leg's with its matrix under shards. `toolchain-on-demand` is the `toolchain-gate` slot's steps under
@@ -346,7 +346,7 @@ ROLE_IF["gate"] alone (never the skip_paths decision), a shard's profile still o
 `on-demand-aggregate` is, under shards, the job that keeps the name `make all` and fails unless every leg
 succeeded; nothing otherwise. `on-demand-packages-skip` is the `flake-packages-skip` line when a step carries
 `packages_token` and the token is not accepted (the readiness step fails where gate.yml's flake check skips), and
-nothing when it is. The workflow reuses `runs-on`, `harness-timeout` and `gate-timeout`.
+nothing when it is. `on-demand-fetch-depth` is the gate checkout's `fetch-depth: 0`, which only the flake step needs, left out with `release_tags.skip_on_demand_flake_check`, when `on-demand-gate-run` renders one notice step in the flake step's place. The workflow reuses `runs-on`, `harness-timeout` and `gate-timeout`.
 `decide-job`: first in `jobs`, the `decide` job — its `if` (the events its
 halves read, no draft under `skip_draft_gate`), read-only `permissions` each
 only with the switch that needs it, the outputs SKIP_HARNESS_OUTPUT,
@@ -959,7 +959,8 @@ def _build_slots():
     # gate-on-demand.yml's shapes (render_on_demand.py); it reuses runs-on, harness-timeout and gate-timeout.
     slots.update({"on-demand-gate-head": ON_DEMAND.gate_head_lines, "toolchain-on-demand": ON_DEMAND.toolchain_lines,
                   "on-demand-gate-run": ON_DEMAND.gate_run_lines, "on-demand-aggregate": ON_DEMAND.gate_aggregate_lines,
-                  "on-demand-packages-skip": ON_DEMAND.packages_skip_lines})
+                  "on-demand-packages-skip": ON_DEMAND.packages_skip_lines,
+                  "on-demand-fetch-depth": ON_DEMAND.fetch_depth_lines})
     # The proof switches' shapes (render_proof.py).
     slots.update({"schedule-trigger": PROOF.schedule_trigger_lines, "decide-job": PROOF.decide_job_lines,
                   "tested-tree-job": PROOF.tested_tree_job_lines, "gate-ran": PROOF.gate_ran_lines,
