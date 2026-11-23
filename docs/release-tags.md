@@ -98,7 +98,8 @@ The jobs of `gate.yml` and their names as it reports them on a tag:
 - `make all` runs, or the legs `gate-shard (<shard>)` and their aggregator `make all` run. On a tag an unfilled gate fails them instead of skipping.
 - `flake check` is rendered unless `gate.skip_flake_check_job` or `skip_pull_requests` (the mode renders none), and is skipped on a tag.
 - `action pins` runs.
-- `tag verdict` runs last, whatever the other three concluded, and runs `ci-tag verdict`.
+- `tag verdict` runs last, whatever the other three concluded, and runs `ci-tag verdict`. It is one checkout and one script, so with `gate.small_runs_on` it runs on that runner (under its own 10-minute timeout), and on `runs_on` otherwise.
+  - Unproven on `ubuntu-slim`: `make -s gate-ready` (it may run project-defined targets through the project's own Makefile, needing tools the slim image may lack), the availability of `jq` and `gh`, and the unprivileged container without Docker. The proof is one real tag run in a project that sets `gate.small_runs_on`.
 - `gate decision` is rendered only with `gate.skip_when_checked_by` or `gate.skip_when_attested`, and is skipped on a tag.
 - `tested tree` is never rendered, since it needs `gate.skip_tested_tree`.
 
