@@ -356,10 +356,17 @@ def shipped_bytes(project, rel, skeleton_root):
     """True when <project>/<rel> is a regular file holding bytes the skeleton checkout shipped at <rel>.
 
     The commit it stands on, or any commit before it that touched the path: the mirror of the sync's
-    skeleton_bytes, which a template copy's file is recognised by. A checkout that cannot answer says no.
+    skeleton_bytes, which a template copy's file is recognised by. A checkout that cannot answer says no,
+    which keeps a signal: a block the project holds is never pre-filled off by a guess. One that cannot is
+    the project's own repository (a copy running its own script): its history holds every version of its
+    own file, so a match would prove nothing.
     """
-    path = os.path.join(project, rel)
+    path = os.path.join(os.path.abspath(project), rel)
     if os.path.islink(path) or not os.path.isfile(path):
+        return False
+    top = _git(skeleton_root, "rev-parse", "--show-toplevel")
+    here = _git(os.path.dirname(path), "rev-parse", "--show-toplevel")
+    if top and here and os.path.realpath(top) == os.path.realpath(here):
         return False
     have = _git(skeleton_root, "hash-object", "--no-filters", "--", path)
     history = _git(skeleton_root, "log", "--full-history", "--format=%H", "HEAD", "--", rel)

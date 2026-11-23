@@ -198,6 +198,18 @@ make_project; : > "$STUB_LOG"
 "$TMP/skel/.skeleton/sync" --features-from "$ALL_ON" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
 check "all modules on through --features-from syncs" '[ $rc -eq 0 ]'
 check "…naming no module's files as shipped unused (must remain allowed)" '! grep -q "is off:" "$TMP/out"'
+
+# A first import whose project.json is its own: the seed is not used, and the preview says so apart from the write
+# (the module answers are recorded in it), as the real sync does.
+make_project; mkdir -p "$TMP/proj/.skeleton"
+OWN_JSON='{"version": 3, "toolchain": {"profiles": {"base": [{"name": "Install", "run": ["make deps"]}]}}}'
+printf '%s\n' "$OWN_JSON" > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --preview --features-from "$ALL_ON" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "the preview of a first import with the project's own project.json says it would write it (answers recorded) and that the seed is not used" \
+    '[ $rc -eq 0 ] && grep -q "would write: .skeleton/project.json (the module answers recorded)" "$TMP/out" && ! grep -q "would keep: .skeleton/project.json" "$TMP/out" && grep -q "note: .skeleton/project.json is the project.s own.*the seed is not used" "$TMP/out"'
+"$TMP/skel/.skeleton/sync" --features-from "$ALL_ON" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "…as the real sync does: the project's steps kept, the answers recorded, the seed not used" \
+    '[ $rc -eq 0 ] && grep -q "make deps" "$TMP/proj/.skeleton/project.json" && grep -q "\"features\"" "$TMP/proj/.skeleton/project.json" && grep -q "kept .skeleton/project.json as the project.s own (the seed was not used" "$TMP/out"'
 lock_body() { grep -v -e '^#' -e '^source ' -e ' features#skeleton$' -e ' .skeleton/features$' -e ' .skeleton/catalogue.json$' -e ' .skeleton/agents-block$' "$1/.skeleton/lock"; }
 check "all on: every file but the helpers, the lock and project.json equals the sync without the catalogue" \
     'diff -r -x .git -x lock -x project.json -x features -x catalogue.json -x agents-block "$TMP/proj-before-modules" "$TMP/proj" >/dev/null'

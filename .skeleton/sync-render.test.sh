@@ -422,6 +422,32 @@ SYNC "$TMP/proj"; rc=$?
 check "a symlinked project.json in a template copy is refused as before, never replaced" \
     '[ $rc -ne 0 ] && grep -q "symlink" "$TMP/out" && [ -L "$TMP/proj/.skeleton/project.json" ] && grep -q release_tags "$TMP/real-project.json"'
 
+# --adopt-rendered adopts the project's own config. A template copy's file the seed replaces is not one.
+make_tags_skeleton; make_template_copy
+SYNC --adopt-rendered "$TMP/proj"; rc=$?
+check "--adopt-rendered on a template copy whose project.json the seed replaces is refused, naming the config to supply first" \
+    '[ $rc -ne 0 ] && grep -q "adopt-rendered" "$TMP/out" && grep -q "seed" "$TMP/out" && grep -q "Nothing was written\|nothing was written" "$TMP/out" && [ ! -e "$TMP/proj/.skeleton/lock" ] && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+make_tags_skeleton; make_template_copy
+printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+SYNC --adopt-rendered "$TMP/proj"; rc=$?
+check "…while --adopt-rendered with a project-owned config still works (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/proj/.skeleton/project.json")" = "$FILLED_JSON" ]'
+
+# The preview says whether the seed is used apart from whether the file is written: a project's own file the
+# sync still rewrites (here a schema migration) is written, and the seed is not used, as the real sync does.
+V2_OWN='{"version": 2, "toolchain": {"profiles": {"base": [{"name": "Install", "run": ["make deps"]}]}}}'
+make_tags_skeleton; make_template_copy
+printf '%s\n' "$V2_OWN" > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+SYNC --preview "$TMP/proj"; rc=$?
+check "the preview of a project-owned file the sync migrates says it would write it, not keep it, and that the seed is not used" \
+    '[ $rc -eq 0 ] && grep -q "would write: .skeleton/project.json (migrated to schema v3)" "$TMP/out" && ! grep -q "would keep: .skeleton/project.json" "$TMP/out" && grep -q "note: .skeleton/project.json is the project.s own.*the seed is not used" "$TMP/out"'
+SYNC "$TMP/proj"; rc=$?
+check "…as the real sync does: migrated, the project's own steps kept, the seed not used" \
+    '[ $rc -eq 0 ] && grep -q "make deps" "$TMP/proj/.skeleton/project.json" && grep -q "\"version\": 3" "$TMP/proj/.skeleton/project.json" && grep -q "kept .skeleton/project.json as the project.s own (the seed was not used" "$TMP/out"'
+make_tags_skeleton; make_template_copy
+SYNC --preview "$TMP/proj"; rc=$?
+check "…while a replaced file's preview says nothing of a project's own (must remain allowed)" '! grep -q "note: .skeleton/project.json" "$TMP/out"'
+
 # A shallow skeleton checkout cannot tell an older skeleton file from an edit. A sync that went on would write
 # the lock, and the retry would no longer be a first sync: it refuses before anything is written.
 make_tags_skeleton

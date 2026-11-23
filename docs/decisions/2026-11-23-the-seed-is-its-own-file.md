@@ -37,6 +37,10 @@ project a `release_tags` block, a `gate.yml` with no pull request trigger and a
   affected the same way (`release-tags`: a `release_tags` block; `previews`: a
   `preview` block). The project's own lockless file keeps its signal; a stored
   answer keeps its meaning.
+- **`--adopt-rendered` is refused while the seed replaces the file**: it adopts
+  the project's own config, which a template copy's skeleton file is not. The
+  preview reports a project's own file as a `note:` (the seed is not used),
+  apart from `would write:`, since the answers or a migration still rewrite it.
 - **One rule for a lock**: a regular file, not a link, with a `source <40 hex>`
   line, as `make doctor` and `.skeleton/features` read it. The sync's first-sync
   test uses it, so an empty or source-less file is no lock there either, and a
@@ -64,7 +68,10 @@ skeleton's own file is no longer the seed.
   it syncs first (`docs/sync.md` § Importing into an existing project).
 - A lockless project holding the skeleton's own file (an exact or an earlier
   version) is not pre-filled on for `release-tags` or `previews`; the same
-  project holding its own file is, as before. The two checks mirror each other
+  project holding its own file is, as before. A skeleton root that is the
+  project's own repository (a copy running its own script) cannot say what was
+  shipped, so it keeps the signal: a block the project holds is never pre-filled
+  off by a guess. The two checks mirror each other
   (bash `skeleton_bytes`, Python `shipped_bytes`) and move together.
 
 Rollback: revert the pull request.

@@ -815,6 +815,19 @@ assert all(m[s][\"prefill\"] == {\"answer\": False, \"today\": \"non\", \"signal
     python3 -I "$SKF/.skeleton/features" questions --project "$TMP/jc-cur" --skeleton-root "$TMP/no-such-skeleton" --format json >"$TMP/out" 2>"$TMP/err"; rc=$?
     check "a skeleton root that is no checkout cannot say a file is the skeleton's, so the signal stays (must remain allowed)" \
         '[ "$rc" -eq 0 ] && python3 -I -c "import json,sys; m={x[\"slug\"]: x for x in json.load(open(sys.argv[1]))[\"modules\"]}; sys.exit(0 if m[\"release-tags\"][\"prefill\"][\"source\"] == \"strong\" else 1)" "$TMP/out"'
+    # A relative --project is the project's, never the skeleton's file at the same relative path; a skeleton root that
+    # is the project itself cannot say what was shipped, so a block the project holds is never pre-filled off by a guess.
+    (cd "$TMP/jc-own" && python3 -I "$SKF/.skeleton/features" questions --project . --format json >"$TMP/out" 2>"$TMP/err")
+    check "pre-fill: --project . from inside a lockless project holding its own release_tags keeps the strong signal" \
+        'python3 -I -c "import json,sys; m={x[\"slug\"]: x[\"prefill\"] for x in json.load(open(sys.argv[1]))[\"modules\"]}; sys.exit(0 if (m[\"release-tags\"][\"answer\"], m[\"release-tags\"][\"source\"]) == (True, \"strong\") else 1)" "$TMP/out"'
+    (cd "$TMP/jc-cur" && python3 -I "$SKF/.skeleton/features" questions --project . --format json >"$TMP/out" 2>"$TMP/err")
+    check "…while --project . holding the skeleton's own file, a real separate skeleton root, is still no signal (must remain allowed)" \
+        'python3 -I -c "import json,sys; m={x[\"slug\"]: x[\"prefill\"] for x in json.load(open(sys.argv[1]))[\"modules\"]}; sys.exit(0 if (m[\"release-tags\"][\"answer\"], m[\"release-tags\"][\"source\"]) == (False, \"default\") else 1)" "$TMP/out"'
+    rm -rf "$TMP/tcopy"; mkdir -p "$TMP/tcopy"; git -C "$SKF" archive HEAD | tar -xf - -C "$TMP/tcopy"
+    git -C "$TMP/tcopy" init -q && git -C "$TMP/tcopy" add -A && git -C "$TMP/tcopy" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm copy
+    (cd "$TMP/tcopy" && python3 -I .skeleton/features questions --project . --format json >"$TMP/out" 2>"$TMP/err")
+    check "pre-fill: a template copy running its own script on itself cannot tell what was shipped, so its release_tags block keeps the strong signal" \
+        'python3 -I -c "import json,sys; m={x[\"slug\"]: x[\"prefill\"] for x in json.load(open(sys.argv[1]))[\"modules\"]}; sys.exit(0 if (m[\"release-tags\"][\"answer\"], m[\"release-tags\"][\"source\"]) == (True, \"strong\") else 1)" "$TMP/out"'
     # One rule for "has a lock": a regular file with a source line, as the sync's first-sync test reads it.
     for shape in empty sourceless link; do
         skf_project "jc-$shape" "$SKF_V2"
