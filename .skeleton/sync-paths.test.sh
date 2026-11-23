@@ -82,19 +82,33 @@ check "every unchanged file of the family is deleted" \
     '[ ! -e "$TMP/proj/tools/t1.test.sh" ] && [ ! -e "$TMP/proj/tools/t2.test.sh" ] && [ ! -e "$TMP/proj/tools/t6.test.sh" ]'
 check "an edited one is kept, and named (must remain allowed)" \
     'grep -qx edited "$TMP/proj/tools/t3.test.sh" && grep -qF "tools/t3.test.sh" "$TMP/out"'
-check "one summary line counts the removed files" 'grep -qx "sync: removed 5 file(s) the skeleton no longer ships to projects (.*" "$TMP/out" && [ "$(grep -c "removed [0-9]* file(s) the skeleton no longer ships" "$TMP/out")" = 1 ]'
+check "one summary line counts the removed files" 'grep -qx "sync: removed 5 skeleton-only file(s) the skeleton no longer ships to projects (.*" "$TMP/out" && [ "$(grep -c "skeleton-only file(s) the skeleton no longer ships" "$TMP/out")" = 1 ]'
 check "the project's seeded file is byte-identical" 'cmp -s "$TMP/proj/Makefile" "$TMP/mk.before"'
 check "and the lock no longer records the family, the edited file included" '! grep -q "t[0-9]*.test.sh" "$TMP/proj/.skeleton/lock"'
 
+# A template copy holds many skeleton-only files: past the listing limit the sync prints the one summary
+# and no per-file line; a few are still named (the cases above), summary after them.
+make_skeleton
+mkdir -p "$TMP/skel/docs/hist"
+for i in $(seq 1 25); do printf 'h%s\n' "$i" > "$TMP/skel/docs/hist/h$i.md"; done
+printf 'skeleton-only docs/hist/\n' >> "$TMP/skel/.skeleton/manifest"; commit_all "$TMP/skel"
+make_project; mkdir -p "$TMP/proj/docs/hist"; for i in $(seq 1 25); do printf 'h%s\n' "$i" > "$TMP/proj/docs/hist/h$i.md"; done; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a template copy holding 25 skeleton-only files: all removed, one summary line, no per-file line" \
+    '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/docs/hist/h25.md" ] && grep -qx "sync: removed 25 skeleton-only file(s) .*" "$TMP/out" && ! grep -q "removed a skeleton-only file" "$TMP/out"'
+
 # The lock walk is linear in the lock: counted as the sync's own trace lines, never timed.
-# A family of 0, 100 and 200 files: a constant per-file cost makes 200 files cost twice what
-# 100 do, a nested membership loop makes them cost four times.
-trace_lines() {  # <n>: the xtrace line count of the first sync after n files became skeleton-only
+# A family of 1, 101 and 201 files (never 0: a manifest glob that matches no file is a refused sync, and
+# a refused one traces nothing comparable): a constant per-file cost makes the 200 added files cost twice
+# what the first 100 do, a nested membership loop makes them cost four times.
+trace_lines() {  # <n>: the xtrace line count of the first sync after n files became skeleton-only, or "failed"
     reclassified "$1"
-    bash -x "$TMP/skel/.skeleton/sync" "$TMP/proj" 2>&1 >/dev/null | wc -l | tr -d ' '
+    bash -x "$TMP/skel/.skeleton/sync" "$TMP/proj" 2>"$TMP/trace" >/dev/null || { echo failed; return; }
+    wc -l < "$TMP/trace" | tr -d ' '
 }
-t0=$(trace_lines 0); t1=$(trace_lines 100); t2=$(trace_lines 200)
-check "the lock walk's cost is linear in the reclassified paths: 200 files cost under 2.1 times what 100 cost ($t0, $t1, $t2 trace lines for 0, 100, 200)" \
+t0=$(trace_lines 1); t1=$(trace_lines 101); t2=$(trace_lines 201)
+check "each of the three traced syncs succeeded ($t0, $t1, $t2)" 'case "$t0$t1$t2" in *failed*|"") false ;; *) true ;; esac'
+check "the lock walk's cost is linear in the reclassified paths: 200 more files cost under 2.1 times what 100 more cost ($t0, $t1, $t2 trace lines for 1, 101, 201)" \
     '[ $(( (t2 - t0) * 10 )) -lt $(( (t1 - t0) * 21 )) ] && [ "$t1" -gt "$t0" ]'
 
 # A template copy has no lock, but carries the skeleton's own history: byte-equal

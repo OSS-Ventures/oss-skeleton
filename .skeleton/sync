@@ -1726,10 +1726,13 @@ done < <(lock_lines_not_in "$GEN/new-owned")
 # commit shipped (the synced one, an earlier one touching the path, the lock's)
 # are the skeleton's own history and go; anything else matches no version it
 # shipped and stays, said once.
+# Each is named while there are few; a template copy holds the skeleton's whole test tree, and its
+# thousand lines would bury the one summary below.
+SKONLY_LISTED_MAX=20
 for path in ${SKONLY_GO[@]+"${SKONLY_GO[@]}"}; do
     rm "$DST/$path"
     SKONLY_REMOVED=1
-    echo "sync: removed a skeleton-only file, never shipped to projects: $path"
+    [ ${#SKONLY_GO[@]} -gt "$SKONLY_LISTED_MAX" ] || echo "sync: removed a skeleton-only file, never shipped to projects: $path"
 done
 for path in ${SKONLY_KEEP[@]+"${SKONLY_KEEP[@]}"}; do
     if [ "$SHALLOW" = true ]; then
@@ -1741,10 +1744,11 @@ done
 # A withheld file of a module turned off that no lock recorded: deleted with
 # the module's --retire, having been proved a skeleton commit's bytes above.
 for p in ${MODULE_DELETE[@]+"${MODULE_DELETE[@]}"}; do rm "$DST/$p"; done
-# One line for the removals, whatever their number: a first sync on the version
-# that stopped shipping the skeleton's own test suites removes about a thousand.
+# One line counts every removal of a skeleton-only path, whatever their number or kind (the skeleton's
+# decision history, its test suites and fixtures): a sync that moves a family of paths to skeleton-only
+# removes a great many at once.
 SKONLY_TOTAL=$((SKONLY_REMOVED_N + ${#SKONLY_GO[@]}))
-[ "$SKONLY_TOTAL" -eq 0 ] || echo "sync: removed $SKONLY_TOTAL file(s) the skeleton no longer ships to projects (its own test suites and fixtures, which run upstream only: docs/sync.md § A harness suite reads no file the project owns)"
+[ "$SKONLY_TOTAL" -eq 0 ] || echo "sync: removed $SKONLY_TOTAL skeleton-only file(s) the skeleton no longer ships to projects (its decision history, test suites and fixtures; the suites run upstream only: docs/sync.md § A harness suite reads no file the project owns)"
 [ "$SKONLY_REMOVED" -eq 0 ] || echo "sync: check this project's own files for references to the removed paths (an old README linking the removed decisions file, say)"
 # A retired rendered path the lock never recorded (a template copy): the banner
 # alone says it is machine output.
