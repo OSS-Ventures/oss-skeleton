@@ -22,6 +22,12 @@
 # global config marks every directory safe, since the mount's owner is
 # whatever the host reports.
 #
+# A project with no suite of its own to run (`make -s harness-native-ok` exits 0:
+# its HARNESS_SUITES is empty, the skeleton's suites staying upstream) needs no
+# Linux at all: its `make harness` is the project check, which behaves the same
+# on any kernel, so the run and `check` use this machine and say so in one line.
+# Any other answer, a make that errors included, is the Docker path below.
+#
 # `harness-linux check` answers whether the gate's harness can run on this
 # host, building and running nothing: exit 0 on Linux or with a reachable
 # Docker daemon, else 1 with the reason. make doctor asks it, so the detection
@@ -35,6 +41,7 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ROOT_DIR=$(cd "$HERE/../.." && pwd)
 DOCKERFILE="$HERE/harness-linux.Dockerfile"
 KERNEL=${HARNESS_LINUX_UNAME:-$(uname -s)}
 
@@ -47,10 +54,14 @@ docker_problem() {
     fi
 }
 
+# Whether this project's harness holds no suite that needs Linux.
+native_ok() { make -s -C "$ROOT_DIR" harness-native-ok >/dev/null 2>&1; }
+
 case "${1-}" in
     "") ;;
     check)
         [ "$KERNEL" = Linux ] && exit 0
+        native_ok && exit 0
         problem=$(docker_problem)
         [ -z "$problem" ] && exit 0
         echo "harness-linux: $problem" >&2
@@ -65,6 +76,11 @@ esac
 ROOT=$(cd "$(git -C "$HERE" rev-parse --show-toplevel)" && pwd -P)
 
 if [ "$KERNEL" = Linux ]; then
+    exec make -C "$ROOT" harness
+fi
+
+if native_ok; then
+    echo "harness-linux: no suite of this project needs Linux (HARNESS_SUITES is empty): running make harness on this $KERNEL host"
     exec make -C "$ROOT" harness
 fi
 

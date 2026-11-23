@@ -50,10 +50,18 @@ for tool in bash git dirname basename id cat env tr sed mkdir; do
     p=$(command -v "$tool") && ln -s "$p" "$BIN/$tool"
 done
 
-# fake_make <exit status>: logs its argv and its working directory.
+# What the fake answers to `make -s harness-native-ok`: 1 (a suite is left to run) unless a case says 0.
+set_native_ok() { printf '%s' "$1" > "$TMP/native-ok-status"; }
+set_native_ok 1
+
+# fake_make <exit status>: logs its argv and its working directory; the
+# harness-native-ok question is answered apart, from set_native_ok, and logged in native.log.
 fake_make() {
     cat >"$BIN/make" <<FAKE
 #!/bin/sh
+case "\$*" in
+    *harness-native-ok*) printf '%s\n' "\$*" >> "$TMP/native.log"; exit "\$(cat "$TMP/native-ok-status")" ;;
+esac
 printf '%s | cwd=%s\n' "\$*" "\$(pwd -P)" >> "$TMP/make.log"
 exit $1
 FAKE
@@ -235,6 +243,55 @@ fake_docker 0 0
 runcheck Darwin; rc=$?
 [ "$rc" = 0 ] && [ "$(cat "$TMP/docker.log")" = info ] && [ ! -s "$TMP/make.log" ]
 check $? "check off Linux with a reachable daemon passes, and builds and runs nothing (rc $rc)"
+
+# --- a project with no suite to run: any host runs make harness natively ------
+
+fake_make 0
+rm -f "$BIN/docker"
+set_native_ok 0
+run Darwin "$MAIN"; rc=$?
+[ "$rc" = 0 ] && grep -qxF -e "-C $MAIN harness | cwd=$MAIN" "$TMP/make.log" && grep -q "no suite of this project needs Linux" "$TMP/out"
+check $? "off Linux with no Docker and an empty suite list: make harness runs here, said in one line (rc $rc)"
+[ "$(grep -c . "$TMP/out")" = 1 ]
+check $? "…and that is the only line the script adds"
+
+fake_docker 0 0
+run Darwin "$MAIN"; rc=$?
+[ "$rc" = 0 ] && [ ! -s "$TMP/docker.log" ] && grep -q "harness | cwd=$MAIN" "$TMP/make.log"
+check $? "an empty suite list never starts Docker, even where Docker works (rc $rc)"
+
+rm -f "$BIN/docker"
+set_native_ok 1
+run Darwin "$MAIN"; rc=$?
+[ "$rc" != 0 ] && grep -q "docker is not installed" "$TMP/out" && [ ! -s "$TMP/make.log" ]
+check $? "a suite left to run still refuses without Docker (must remain refused) (rc $rc)"
+
+set_native_ok 2
+run Darwin "$MAIN"; rc=$?
+[ "$rc" != 0 ] && grep -q "docker is not installed" "$TMP/out" && [ ! -s "$TMP/make.log" ]
+check $? "a make that errors on the question takes the Docker path, never the native run (rc $rc)"
+
+fake_docker 0 0
+run Darwin "$MAIN"; rc=$?
+[ "$rc" = 0 ] && grep -q "^build " "$TMP/docker.log" && [ ! -s "$TMP/make.log" ]
+check $? "…and with Docker it builds and runs the container as before (rc $rc)"
+set_native_ok 1
+
+fake_make 0
+rm -f "$BIN/docker"
+set_native_ok 0
+runcheck Darwin; rc=$?
+[ "$rc" = 0 ] && [ ! -s "$TMP/make.log" ] && [ ! -s "$TMP/out" ]
+check $? "check with an empty suite list and no Docker passes, silently (rc $rc)"
+set_native_ok 1
+runcheck Darwin; rc=$?
+[ "$rc" = 1 ] && grep -q "docker is not installed" "$TMP/out"
+check $? "check with a suite left to run and no Docker fails, naming why (must remain refused) (rc $rc)"
+set_native_ok 2
+runcheck Darwin; rc=$?
+[ "$rc" = 1 ] && grep -q "docker is not installed" "$TMP/out"
+check $? "check with a make that errors takes the Docker path: fails without Docker (rc $rc)"
+set_native_ok 1
 
 : >"$TMP/docker.log"
 (cd "$MAIN" && env PATH="$BIN" HARNESS_LINUX_UNAME=Darwin bash "$MAIN/.github/scripts/harness-linux" bogus) >"$TMP/out" 2>&1 </dev/null; rc=$?
