@@ -1741,6 +1741,9 @@ self_fixture self_nosuites_copy git@github.com:SomeOrg/some-project.git
 rm "$TMP/self_nosuites_copy/.skeleton/harness-suites.mk"
 inner "$TMP/self_nosuites_copy" -s harness-native-ok
 check "a project without the suites file parses, and its harness has no suite (must remain allowed)" '[ "$rc" = 0 ] && [ -z "$out" ]'
+inner "$TMP/self_skel" -s artifact-port-browser
+check "in the skeleton, a missing extractor suite fails, naming it (must remain refused)" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "collect.test.sh is missing from oss-skeleton itself" <<<"$out" && ! grep -q "skeleton only" <<<"$out"'
 self_fixture self_copy git@github.com:SomeOrg/some-project.git
 inner "$TMP/self_copy" -s gate-ready
 check "a template copy holding self.mk: gate-ready still refuses with the placeholder message" \
