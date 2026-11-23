@@ -1149,6 +1149,13 @@ check "maestro off: make harness launches one suite entry fewer, the specify sui
     '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$((listed - 1))" ] && ! grep -q "skills/specify/" <<<"$out"'
 check "…and an entry holding spaces, && and quotes reaches the launcher as one argument (must remain)" \
     'grep -qx "bash -n .claude/hooks/dangerous-actions-blocker.sh && bash -n .claude/hooks/plan-challenge-gate.sh" <<<"$out"'
+# The module filter drops the skeleton's suites an off module owns, never a suite the project appended.
+cp -R "$TMP/features" "$TMP/features_own"
+printf 'include skeleton.mk\nPARALLEL = a\nHARNESS_SUITES += "bash .claude/skills/specify/own.sh"\n%s' "$TARGETS" > "$TMP/features_own/Makefile"
+select_modules "$TMP/features_own" "$(off_list maestro)"
+inner "$TMP/features_own" -s harness HARNESS_RUN="$TMP/launch/count"
+check "maestro off: a project's own suite naming an off module's path is still launched, the skeleton's specify suite dropped (must remain allowed)" \
+    '[ "$rc" = 0 ] && grep -qx "bash .claude/skills/specify/own.sh" <<<"$out" && ! grep -q "specify.test.sh" <<<"$out" && [ "$(wc -l <<<"$out" | tr -d " ")" = "$listed" ]'
 select_modules "$TMP/features" ERROR
 inner "$TMP/features" -s harness HARNESS_RUN="$TMP/launch/count"
 check "a selection features cannot read: make harness fails, with the check's message, launching nothing" \

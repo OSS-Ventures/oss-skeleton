@@ -371,6 +371,12 @@ include .skeleton/harness-suites.mk
 else ifeq ($(wildcard .skeleton/lock),)
 -include .skeleton/harness-suites.mk
 endif
+# What the suites file listed, and nothing a project appends after the include: the module filter of `harness`
+# applies to these and to PROJECT_CHECK only, so a project's own suite is never dropped for naming a path an
+# off module owns (a kept, edited copy of a module's test, say).
+SKELETON_SUITES := $(HARNESS_SUITES)
+# The entries the project appended: the words of HARNESS_SUITES past the skeleton's own.
+HARNESS_OWN_SUITES = $(wordlist $(words x $(SKELETON_SUITES)),$(words $(HARNESS_SUITES)),$(HARNESS_SUITES))
 
 # What launches the entries: overridable so a test can count them without
 # starting hundreds of processes.
@@ -410,7 +416,7 @@ ifeq ($(HARNESS_HANDED_OFF),1)
 	@echo "harness: gate.yml's make harness job runs the harness for this commit; not run twice"
 else
 	$(need_features)
-	@$(if $(FEATURES_PRESENT),list=$$(python3 -I $(FEATURES_CLI) suites -- $(PROJECT_CHECK) $(HARNESS_SUITES)) || exit 1; eval "set -- $$list",set -- $(PROJECT_CHECK) $(HARNESS_SUITES)); $(HARNESS_REORDER); RUN_PARALLEL_JOBS=$(HARNESS_JOBS) $(HARNESS_RUN) "$$@"
+	@$(if $(FEATURES_PRESENT),list=$$(python3 -I $(FEATURES_CLI) suites -- $(PROJECT_CHECK) $(SKELETON_SUITES)) || exit 1; eval "set -- $$list"; set -- "$$@" $(HARNESS_OWN_SUITES),set -- $(PROJECT_CHECK) $(HARNESS_SUITES)); $(HARNESS_REORDER); RUN_PARALLEL_JOBS=$(HARNESS_JOBS) $(HARNESS_RUN) "$$@"
 endif
 
 # Whether `harness` would run exactly what the skeleton's own rule runs: the project's `make -n harness` and
@@ -429,7 +435,7 @@ HARNESS_NATIVE_PROBE = t=$$(command -v true) && a=$$(LC_ALL=C $(MAKE) --no-print
 ## no suite that needs Linux, and nothing hangs on the `harness` target beside the skeleton's own recipe,
 ## so harness-linux runs it here; non-zero otherwise (read with `make -s`)
 harness-native-ok:
-	@$(if $(strip $(HARNESS_SUITES)),false,$(HARNESS_NATIVE_PROBE))
+	@$(if $(strip $(HARNESS_SUITES) $(SKELETON_SUITES)),false,$(HARNESS_NATIVE_PROBE))
 
 ## harness-docs: the doc checks alone — what gate.yml's harness job runs when gate.route_harness finds
 ## a change that touches no harness input but a doc (docs/project-json.md § Routing the harness)
