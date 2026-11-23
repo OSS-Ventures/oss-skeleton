@@ -571,13 +571,13 @@ PY
     check "selected on the real catalogue with nothing stored prints core and the 17 modules" \
         '[ "$rc" -eq 0 ] && [ "$(wc -w < "$TMP/out")" -eq 18 ] && [ "$(cut -d" " -f1 "$TMP/out")" = core ]'
     real describe release-tags
-    check "describe release-tags: the script and its suite active, the doc dormant, one region holding the rule" \
-        '[ "$rc" -eq 0 ] && python3 -I -c '"'"'import json,sys; d=json.load(open(sys.argv[1]))["projection"]; a=d["agents"]; sys.exit(not (d["active"]==[".github/scripts/ci-tag",".github/scripts/ci-tag.test.sh"] and d["files"]==d["active"]+["docs/release-tags.md"] and len(a)==1 and a[0]["expr"]=="release-tags" and "never move or delete" in a[0]["text"]))'"'"' "$TMP/out"'
+    check "describe release-tags: the script active (its suite stays upstream), the doc dormant, one region holding the rule" \
+        '[ "$rc" -eq 0 ] && python3 -I -c '"'"'import json,sys; d=json.load(open(sys.argv[1]))["projection"]; a=d["agents"]; sys.exit(not (d["active"]==[".github/scripts/ci-tag"] and d["files"]==d["active"]+["docs/release-tags.md"] and len(a)==1 and a[0]["expr"]=="release-tags" and "never move or delete" in a[0]["text"]))'"'"' "$TMP/out"'
     real describe post-deploy
     check "describe post-deploy keeps its two regions, the Project field and the runbook rule, which the adjacent region does not absorb" \
         '[ "$rc" -eq 0 ] && python3 -I -c '"'"'import json,sys; a=json.load(open(sys.argv[1]))["projection"]["agents"]; sys.exit(not (len(a)==2 and all("Post-deploy runbook" in r["text"] for r in a) and not any("release tag" in r["text"] for r in a)))'"'"' "$TMP/out"'
     # oss-audit is prose only: a validator or an evaluation tree coming back would need its own suite and owner.
-    SUITES_BLOCK=$(awk '/^HARNESS_SUITES =/ { on = 1 } on { print } on && !/\\$/ { exit }' "$ROOT/skeleton.mk")
+    SUITES_BLOCK=$(awk '/^(HARNESS_SUITES \+=|PROJECT_CHECK =)/ { on = 1 } on { print } on && !/\\$/ { on = 0 }' "$ROOT/.skeleton/harness-suites.mk" "$ROOT/skeleton.mk")
     check "HARNESS_SUITES names no oss-audit suite" \
         '! grep -qF "oss-audit" <<<"$SUITES_BLOCK"'
     check "no oss-audit evaluation tree is shipped" \
