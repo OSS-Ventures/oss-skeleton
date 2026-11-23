@@ -54,6 +54,8 @@ out({"type": "item.completed", "item": {"type": "agent_message", "text": "left m
 out({"type": "turn.completed"})
 EOF
 chmod +x "$TMP/bin/claude" "$TMP/bin/codex"
+# PyYAML may live in the user site, which HOME places: pin that site before HOME moves.
+PYTHONUSERBASE=${PYTHONUSERBASE:-$(python3 -c 'import site; print(site.getuserbase())')}; export PYTHONUSERBASE
 export HOME="$TMP/home" TMPDIR="$TMP"
 # The baselines are skeleton-only (.skeleton/manifest): a synced project never has them.
 IS_SKELETON=0; bash "$DIR/../../.github/scripts/is-skeleton" "$DIR/../.." && IS_SKELETON=1

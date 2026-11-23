@@ -34,17 +34,39 @@ left out; it would not run either. Workflow content is only read, never executed
 
 Exit 0: the list, possibly empty. Exit 2: it cannot decide (PyYAML missing, unreadable directory,
 an unknown base branch, a branch pattern outside the grammar above).
+PyYAML is looked for in the user site too (appended last to sys.path), because `-I` drops it.
 PR_WORKFLOWS_NO_YAML=1 simulates a missing PyYAML (the test seam of pr-workflows.test.sh).
 """
 import os
 import re
+import site
 import subprocess
 import sys
 
-try:
-    import yaml
-except ImportError:
-    yaml = None
+
+def import_yaml():
+    """PyYAML, or None. `-I` drops the user site, where a pip install --user puts it, so the user site is
+    tried last: appended, never inserted, and never read from PYTHONPATH. The script's own directory comes
+    off sys.path first: it leads the path of a script file, so a yaml.py beside it would run."""
+    here = os.path.dirname(os.path.realpath(__file__))
+    sys.path[:] = [entry for entry in sys.path if entry and os.path.realpath(entry) != here]
+    try:
+        import yaml
+        return yaml
+    except ImportError:
+        pass
+    user_site = site.getusersitepackages()
+    if not os.path.isdir(user_site) or user_site in sys.path:
+        return None
+    sys.path.append(user_site)
+    try:
+        import yaml
+        return yaml
+    except ImportError:
+        return None
+
+
+yaml = import_yaml()
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")

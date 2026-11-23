@@ -748,6 +748,11 @@ not trust: `gate.yml` runs `python3 -m pip` from `runner.temp` (a `pip.py` at a
 pull request's root would otherwise run there), the workflow suite runs from
 `/`, and `make doctor` probes PyYAML from `/`.
 
+`.github/scripts/pr-workflows` runs as `python3 -I`, which drops the user site where `pip install --user`
+puts PyYAML, so it looks there last: the directory is appended to the end of `sys.path`, only when it exists,
+never read from `PYTHONPATH`, and the script's own directory leaves the path first, so a planted `yaml.py`
+never runs. The `make doctor` probe sees the same user site.
+
 ## The floor: what the Bash guards refuse because they cannot read it
 
 **The Bash guards re-read bash in Python. They refuse what they cannot read, but

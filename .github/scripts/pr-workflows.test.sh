@@ -183,6 +183,27 @@ out=$(PR_WORKFLOWS_NO_YAML=1 python3 -I "$dir/.github/scripts/pr-workflows" main
 [ -z "$out" ] && ok "nothing on stdout" || bad "stdout: $out"
 grep -qx 'pr-workflows: PyYAML missing' "$dir/err" && ok "stderr says PyYAML missing" || bad "stderr: $(cat "$dir/err")"
 
+echo "pr-workflows: PyYAML in the user site only"
+# `-I` drops the user site; the helper looks there last. HOME places the user site, so a fake one is
+# built under a fake HOME; `-S` hides the real site-packages, leaving only that fake user site.
+YAML_DIR=$(python3 -c 'import os, yaml; print(os.path.dirname(yaml.__file__))' 2>/dev/null)
+user_home=$(mktemp -d "$TMP/home.XXXXXX")
+user_site=$(HOME="$user_home" PYTHONUSERBASE= python3 -c 'import site; print(site.getusersitepackages())')
+dir=$(mktemp -d "$TMP/case.XXXXXX"); fixture "$dir"
+printf 'on: [pull_request]\njobs: {}\n' > "$dir/.github/workflows/g.yml"
+out=$(HOME="$user_home" python3 -I -S "$dir/.github/scripts/pr-workflows" main 2>"$dir/err"); rc=$?
+{ [ "$rc" -eq 2 ] && grep -qx 'pr-workflows: PyYAML missing' "$dir/err"; } && ok "no PyYAML anywhere stays exit 2 (must remain refused)" || bad "rc=$rc err=$(cat "$dir/err")"
+if [ -n "$YAML_DIR" ] && mkdir -p "$user_site" && cp -R "$YAML_DIR" "$user_site/yaml"; then
+    out=$(HOME="$user_home" python3 -I -S "$dir/.github/scripts/pr-workflows" main 2>"$dir/err"); rc=$?
+    { [ "$rc" -eq 0 ] && [ "$out" = "g.yml" ]; } && ok "PyYAML found in the user site is used" || bad "rc=$rc out=$out err=$(cat "$dir/err")"
+    printf 'import os\nopen(os.environ["MARK"], "w").close()\n' > "$dir/.github/scripts/yaml.py"
+    cp "$dir/.github/scripts/yaml.py" "$dir/yaml.py"
+    out=$(cd "$dir" && MARK="$dir/planted" HOME="$user_home" python3 -I -S "$dir/.github/scripts/pr-workflows" main 2>"$dir/err"); rc=$?
+    { [ "$rc" -eq 0 ] && [ "$out" = "g.yml" ] && [ ! -e "$dir/planted" ]; } && ok "a yaml.py beside the script and in the working directory never runs" || bad "rc=$rc out=$out planted=$([ -e "$dir/planted" ] && echo yes)"
+else
+    bad "no PyYAML to copy into the fake user site"
+fi
+
 # declared_mode <root>: prints `on` when the project's release_tags block sets skip_pull_requests, `off` when
 # it does not (the reader exits 1 for no block at all). Any other reader outcome is an error, never `off`.
 declared_mode() {
