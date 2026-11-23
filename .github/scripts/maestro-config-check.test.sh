@@ -638,6 +638,11 @@ out=$(cd / && python3 "$TMP/no-yaml.py" "$d/.github/scripts/maestro-config-check
 check "default mode without PyYAML still refuses with its own text, exit 2" \
     '[ $rc = 2 ] && grep -q "^maestro-config-check needs PyYAML" <<<"$out"'
 
+d=$(fixture no-maestro-no-yaml); rm -f "$d/.maestro.yml"
+out=$(cd / && python3 "$TMP/no-yaml.py" "$d/.github/scripts/maestro-config-check" 2>&1); rc=$?
+check "default mode without PyYAML and without a .maestro.yml: the skip line, exit 0, not a refusal" \
+    '[ $rc = 0 ] && grep -q "no .maestro.yml at the root" <<<"$out" && ! grep -q "needs PyYAML" <<<"$out"'
+
 # --- doctor: a lane list file the project has not ported ----------------------
 LANE_FILES=".github/agent-allowed-paths .github/agent-denied-names .github/agent-integrator-paths"
 d=$(fixture doc-lane-unfilled)

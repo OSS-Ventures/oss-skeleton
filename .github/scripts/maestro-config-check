@@ -796,14 +796,15 @@ def doctor_lines_of_file():
 def main():
     if "--doctor" in sys.argv[1:]:
         return doctor()
-    if yaml is None:
-        print("maestro-config-check needs PyYAML (pip install pyyaml); refusing to report green with no checks run",
-              file=sys.stderr)
-        return 2
     path = at(CONFIG)
     if not os.path.isfile(path):
         print(SKIP + "no .maestro.yml at the root, so this project does not use Maestro")
         return 0
+    # After the skip: a project that does not use Maestro needs no PyYAML to be told so.
+    if yaml is None:
+        print("maestro-config-check needs PyYAML (pip install pyyaml); refusing to report green with no checks run",
+              file=sys.stderr)
+        return 2
     try:
         config = load_yaml(read_text(CONFIG))
     except yaml.YAMLError as error:
