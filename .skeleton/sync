@@ -982,9 +982,11 @@ $(cat "$GEN/fheld")"
     # left one of these would leave a check it can never clear.
 
     if [ ${#FEATURES_OFF[@]} -gt 0 ] && [ ${#OWNED_PATTERNS[@]} -gt 0 ]; then
-        own=$(git -C "$DST" -c core.quotePath=false ls-files -- "${OWNED_PATTERNS[@]}" | while IFS= read -r f; do
-                  in_list "$f" ${OWNED[@]+"${OWNED[@]}"} ${SEEDED[@]+"${SEEDED[@]}"} ${WITHHELD[@]+"${WITHHELD[@]}"} || printf '%s\n' "$f"
-              done)
+        # A skeleton-only path is the skeleton's, not the project's: a template copy holds one (a module's
+        # test suite beside its active files) and the preflight below removes it, so it never refuses the off.
+        printf '%s\n' ${OWNED[@]+"${OWNED[@]}"} ${SEEDED[@]+"${SEEDED[@]}"} ${WITHHELD[@]+"${WITHHELD[@]}"} > "$GEN/not-own"
+        cat "$GEN/skonly" >> "$GEN/not-own"
+        own=$(git -C "$DST" -c core.quotePath=false ls-files -- "${OWNED_PATTERNS[@]}" | minus_file "$GEN/not-own")
         if [ -n "$own" ]; then
             held=$(printf '%s\n' "$own" | features "$FEATURES_CLI" withheld --config "$CONFIG" 2>"$GEN/fheld") \
                 || die "the withheld files could not be listed — nothing was written:
