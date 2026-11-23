@@ -994,6 +994,8 @@ rt_add("module-off", TAGS_OFF_REFUSED, TAGS_OFF_BAD, tags_answer(True, release_t
 rt_add("module-off-no-block", TAGS_OFF_REFUSED, TAGS_OFF_BAD, tags_answer(False))
 rt_add("module-off-preview-block", TAGS_OFF_REFUSED, TAGS_OFF_BAD, tags_answer(False, preview=pv()["preview"]))
 rt_add("module-unanswered", TAGS_OFF_REFUSED, TAGS_OFF_BAD, dict(ft(**{TAGS_SLUG: None}), release_tags=TAGS_BLOCK))
+rt_add("features-null", TAGS_OFF_REFUSED, TAGS_OFF_BAD, dict(rt(), features=None))
+rt_add("features-null-no-block", TAGS_OFF_REFUSED, TAGS_OFF_BAD, dict(base(), features=None))
 rt_add("no-features-key", TAGS_OFF_REFUSED, TAGS_OFF_BAD, rt())
 
 # release_tags.on_demand_packages_token: the key needs the tags-only mode and a step carrying `packages_token`.

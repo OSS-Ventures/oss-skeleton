@@ -887,7 +887,7 @@ if [ ${#RENDERED[@]} -gt 0 ] && present "$PROJECT_JSON"; then
     through_symlink "$PROJECT_JSON" && die "$PROJECT_JSON: a symlink sits on its path in the target — the config is read from the repository only; replace the link first"
     [ -x "$TREE/.skeleton/render" ] || die "the skeleton has no executable .skeleton/render to migrate $PROJECT_JSON with"
     [ -f "$CONFIG" ] || die "$PROJECT_JSON is not a regular file — move what is there, then sync again"
-    "$TREE/.skeleton/render" migrate --config "$CONFIG" >"$GEN/project.json" 2>"$GEN/migrate" \
+    "$TREE/.skeleton/render" migrate --config "$CONFIG" ${FEATURES_FROM:+--defer-module-answers} >"$GEN/project.json" 2>"$GEN/migrate" \
         || die "$PROJECT_JSON is not valid schema v1, v2 or v3 — fix it and sync again; nothing was written:
 $(cat "$GEN/migrate")"
     if ! cmp -s "$GEN/project.json" "$CONFIG"; then

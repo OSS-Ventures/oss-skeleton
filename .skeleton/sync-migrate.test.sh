@@ -251,6 +251,7 @@ check "release-tags answered off beside a release_tags block refuses the sync, n
 SYNC --preview --features-from "$TMP/tags-off.json" --retire module-release-tags "$TMP/proj"; rc=$?
 check "…and so does its preview, with the same words" \
     '[ $rc -ne 0 ] && grep -qF "answer \`release-tags\` on" "$TMP/out" && untouched'
+tags_project "$RT_PROJECT"
 SYNC --features-from "$TMP/tags-on.json" "$TMP/proj"; rc=$?
 check "release-tags answered on beside a release_tags block goes through (must remain allowed)" '[ $rc -eq 0 ] && grep -q release_tags "$TMP/proj/.skeleton/project.json"'
 commit_all "$TMP/proj"
@@ -263,12 +264,17 @@ check "a stored on answer, the block and answers turning it off refuse the sync 
 # Hand edit after a sync: the stored answer flipped off beside the block, no sync, then the render path and --check.
 python3 -I -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c["features"]["release-tags"]["on"]=False; open(p,"w").write(json.dumps(c, indent=2)+"\n")' "$TMP/proj/.skeleton/project.json"
 commit_all "$TMP/proj"
-cp "$TMP/proj/wf/a.yml" "$TMP/gate-before.yml" 2>/dev/null
 (cd "$TMP/proj" && .skeleton/render --template-dir .skeleton/templates --config .skeleton/project.json --output-dir . >"$TMP/out" 2>&1); rc=$?
 check "the render path refuses a stored off answer beside a hand-added block, writing nothing" \
     '[ $rc -ne 0 ] && grep -qF "answer \`release-tags\` on" "$TMP/out" && untouched'
 CHECK; rc=$?
 check "…and sync --check says the same" '[ $rc -ne 0 ] && grep -qF "remove the \`release_tags\` block" "$TMP/out"'
+"$TMP/proj/.skeleton/render" migrate --config "$TMP/proj/.skeleton/project.json" >"$TMP/out" 2>&1; rc=$?
+check "standalone render migrate refuses the stored off answer beside the block, as render validate does" \
+    '[ $rc -ne 0 ] && grep -qF "answer \`release-tags\` on" "$TMP/out"'
+SYNC "$TMP/proj"; rc=$?
+check "the plain sync, with no answers to apply, refuses it at the migration step, writing nothing" \
+    '[ $rc -ne 0 ] && grep -qF "is not valid schema" "$TMP/out" && grep -qF "answer \`release-tags\` on" "$TMP/out" && untouched'
 SYNC --features-from "$TMP/tags-on.json" "$TMP/proj"; rc=$?
 check "a stored off answer beside the block, answered on in the same sync, goes through (remedy one)" \
     '[ $rc -eq 0 ] && grep -q "\"release-tags\": {" "$TMP/proj/.skeleton/project.json" && python3 -I -c "import json,sys; sys.exit(not json.load(open(sys.argv[1]))[\"features\"][\"release-tags\"][\"on\"])" "$TMP/proj/.skeleton/project.json"'
