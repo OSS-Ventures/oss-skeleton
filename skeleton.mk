@@ -252,6 +252,8 @@ DOCTOR_ECC = [ -d "$$HOME/.claude/rules/ecc" ] || echo "· ECC not installed —
 # printf, not echo: a sh whose echo expands backslashes would rewrite the reason.
 # A project.json the renderer refuses (a v1 or v2 file with its hand edit, any other invalid file), in the renderer's own words.
 DOCTOR_SCHEMA = if [ -f .skeleton/project.json ] && [ -x .skeleton/render ]; then schema_err=$$(.skeleton/render validate --config .skeleton/project.json 2>&1) || { printf '%s\n' "✗ $$schema_err"; fail=1; }; fi;
+# need_features stops doctor when the features block cannot be read, so while it would, the schema refusal goes first: one line, the renderer's words.
+DOCTOR_SCHEMA_FIRST = if [ -f .skeleton/project.json ] && [ -x .skeleton/render ]; then schema_err=$$(.skeleton/render validate --config .skeleton/project.json 2>&1) || printf '%s\n' "✗ $$schema_err"; fi
 DOCTOR_DOCS_CEILINGS = docs_notice=$$(python3 -I .skeleton/render_docs.py --notice .skeleton/project.json 2>/dev/null) || docs_notice=; [ -z "$$docs_notice" ] || printf '· %s\n' "$$docs_notice";
 # A selection that reads but does not hold together — a missing dependency, a
 # revision ahead of the catalogue — is a ✗ with features check's last line.
@@ -278,6 +280,7 @@ help:
 ## A project's own checks go in DOCTOR_HOOK, set in its Makefile (empty here).
 ## Setup, not gate — deliberately outside `all` (AGENTS.md § Setup).
 doctor:
+	$(if $(findstring __FEATURES_ERROR__,$(SKELETON_FEATURES)),@$(DOCTOR_SCHEMA_FIRST))
 	$(need_features)
 	@fail=0; \
 	[ "$$(git config core.hooksPath)" = ".githooks" ] || { echo "✗ git config core.hooksPath .githooks   (main is unprotected until this runs)"; fail=1; }; \

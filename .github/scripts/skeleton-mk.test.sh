@@ -431,6 +431,11 @@ cp "$ROOT/.skeleton/features" "$ROOT/.skeleton/catalogue.json" "$TMP/filled/.ske
 inner "$TMP/filled" doctor
 check "make doctor on a v2 file holding features says the hand edit, not to run the sync, and fails" \
     '[ "$rc" != 0 ] && grep -qF "set \`version\` to 3; nothing else changes" <<<"$out" && ! grep -q "run the skeleton\|first" <<<"$out"'
+check "…and its output opens with the one ✗ render: line, before the feature output" \
+    '[ "$(head -n1 <<<"$out" | cut -c1-10)" = "✗ render: " ] && [ "$(grep -c "^✗ render:" <<<"$out")" -eq 1 ]'
+python3 -I -c 'import json, sys; mods = json.load(open(sys.argv[1]))["modules"]; print(json.dumps({"version": 3, "toolchain": {"profiles": {"base": []}}, "features": {k: {"on": True, "rev": m["rev"]} for k, m in mods.items()}}))' "$ROOT/.skeleton/catalogue.json" > "$TMP/filled/.skeleton/project.json"
+inner "$TMP/filled" doctor
+check "…while a v3 file holding a valid features block prints no ✗ render: line (must remain allowed)" '! grep -q "^✗ render:" <<<"$out"'
 rm -f "$TMP/filled/.skeleton/features" "$TMP/filled/.skeleton/catalogue.json"
 printf '{"version": 3, "toolchain": {"profiles": {"base": [{"name": "x", "run": ["true"]}]}}}\n' > "$TMP/filled/.skeleton/project.json"
 inner "$TMP/filled" doctor
