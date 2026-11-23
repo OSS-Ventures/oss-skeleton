@@ -169,6 +169,12 @@ check "the ready sequence is in order, by the line of each label" \
 check "SKILL.md says never to post after a skip or a held lock" \
     bash -c 'tr "\n" " " < "$1" | grep -qF "Never post after a skip, a held lock"' _ "$SKILL"
 check "SKILL.md checks the head with headRefOid" grep -qF 'headRefOid' "$SKILL"
+check "SKILL.md resolves the base once, 40-hex, fetched, carried as a value, and stops on failure" \
+    bash -c 'tr "\n" " " < "$1" | grep -qF "git fetch origin \"\$BASE_OID\"" && tr "\n" " " < "$1" | grep -qF "on any failure stop and quote the line" && tr "\n" " " < "$1" | grep -qF "the pull request takes the on-demand run"' _ "$SKILL"
+check "each of check, run and post carries the base as a prefix on its own command line (both copies)" \
+    bash -c 'for f in "$@"; do tr "\n" " " < "$f" | grep -qF "SKELETON_FLAKE_BASE=<oid> bash .github/scripts/local-gate check" && tr "\n" " " < "$f" | grep -qF "SKELETON_FLAKE_BASE=<oid> bash .github/scripts/gate-attest post <sha>" || exit 1; done' _ "$SKILL" "$ADAPTER"
+check "the adapter shows the same resolve command as SKILL.md" \
+    bash -c 'tr "\n" " " < "$1" | grep -qF "BASE_OID=\$(gh pr view --json baseRefOid --jq .baseRefOid) && [[ \$BASE_OID =~ ^[0-9a-f]{40}\$ ]] && git fetch origin \"\$BASE_OID\""' _ "$ADAPTER"
 check "the adapter carries local-gate run" grep -qF 'local-gate run' "$ADAPTER"
 check "the adapter carries headRefOid" grep -qF 'headRefOid' "$ADAPTER"
 check "the adapter has no on-the-tree-you-commit wording (must remain refused)" \

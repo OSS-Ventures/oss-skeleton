@@ -228,6 +228,7 @@ def problems(text, config):
         if STATUS_FN.search(str(jobs[jid].get("if", ""))):
             out.append("candidate job %s holds a status function, so it could run when resolve failed" % jid)
     out.extend(coverage_problems(jobs, config))
+    out.extend(flake_problems(jobs, config))
     if sharded:
         if jobs["gate"].get("needs") != "gate-shard" or steps(jobs["gate"]) != [AGGREGATOR_STEP]:
             out.append("the aggregator is not the pinned step reading gate-shard's result")
@@ -290,6 +291,33 @@ def coverage_problems(jobs, config):
     return out
 
 
+FLAKE_ENV = {"DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}"}
+FLAKE_RUN_PARTS = ("make -s flake-ready", 'make flake-check SKELETON_FLAKE_BASE="$(git merge-base HEAD "origin/$DEFAULT_BRANCH")"',
+                   "flake check skipped")
+
+
+def flake_problems(jobs, config):
+    """The gate job (the first leg alone under shards) re-runs the tests the pull request adds or changes before its gate
+    run, on a full-history checkout, skipping only when flake-ready refuses; its failure fails the job post waits on."""
+    jid = "gate-shard" if config["shards"] else "gate"
+    st = steps(jobs[jid])
+    flakes = [i for i, s in enumerate(st) if "make flake-check" in str(s.get("run", ""))]
+    if len(flakes) != 1:
+        return ["job %s does not run the flake check in exactly one step" % jid]
+    step, out = st[flakes[0]], []
+    if any(part not in step.get("run", "") for part in FLAKE_RUN_PARTS) or step.get("env") != FLAKE_ENV:
+        out.append("the flake check step is not the one the script describes: its run or env differs")
+    if (st[0].get("with") or {}).get("fetch-depth") != 0:
+        out.append("the gate job's checkout does not take the full history the merge-base needs")
+    gate_run = [i for i, s in enumerate(st) if s.get("run") in ("make all", "make gate-shard")]
+    if not gate_run or flakes[0] > gate_run[0]:
+        out.append("the flake check does not run before the gate run")
+    want = READY + (" && matrix.shard == '%s'" % config["shards"][0][0] if config["shards"] else "")
+    if step.get("if") != want:
+        out.append("the flake check is conditioned on %r, not %r" % (step.get("if"), want))
+    return out
+
+
 def candidate_problems(jid, job, packages_granted=False):
     out = []
     text = json.dumps(job)
@@ -306,7 +334,8 @@ def candidate_problems(jid, job, packages_granted=False):
     if jid == "harness":
         at = 1
     else:
-        runs = [i for i, s in enumerate(st) if s.get("run") in ("make all", "make gate-shard") or COVER_ENV in (s.get("env") or {})]
+        runs = [i for i, s in enumerate(st) if s.get("run") in ("make all", "make gate-shard") or COVER_ENV in (s.get("env") or {})
+                or "make flake-check" in str(s.get("run", ""))]
         at = runs[0] - 1 if runs else 1
     verify = st[at] if 0 <= at < len(st) else {}
     if '"$(git rev-parse HEAD)" != "$TESTED_SHA"' not in verify.get("run", "") or (verify.get("env") or {}) != {"TESTED_SHA": "${{ needs.resolve.outputs.sha }}"}:
@@ -691,6 +720,44 @@ mutant_wrong = cover_failures(ALWAYS_EQUAL)
 check(len(mutant_wrong) > 0, "a coverage step comparing SHARD_TARGETS with itself fails the executed cases (%s)" % "; ".join(mutant_wrong))
 NO_EXIT = cover_body.replace("  exit 1\n", "  true\n")
 check(NO_EXIT != cover_body and len(cover_failures(NO_EXIT)) > 0, "a coverage step that no longer exits non-zero on a difference fails the executed cases")
+
+print("the flake check: refused mutants, and its run body executed against a stub make")
+FLAKE_STEP_HEAD = "      - if: steps.targets.outputs.filled == 'true'\n        name: Flake check\n"
+both("the flake check step dropped", "make flake-check SKELETON_FLAKE_BASE", "echo SKELETON_FLAKE_BASE", "exactly one step")
+both("a checkout without the full history", "          persist-credentials: false\n          fetch-depth: 0\n", "          persist-credentials: false\n", "full history")
+both("a flake check that cannot fail", 'make flake-check SKELETON_FLAKE_BASE="$(git merge-base', 'make flake-check SKELETON_FLAKE_BASE=HEAD "$(git merge-base', "run or env differs")
+both("a flake check that is never skipped on a placeholder", "flake check skipped", "flake check", "run or env differs")
+mutant("a flake check on the wrong condition (unsharded)", FLAKE_STEP_HEAD, "      - if: always()\n        name: Flake check\n", "conditioned on")
+FIRST_LEG = " && matrix.shard == '%s'\n        name: Flake check\n" % SHARDED_CONFIG["shards"][0][0]
+mutant("a flake check on every leg (sharded)", FIRST_LEG, "\n        name: Flake check\n", "conditioned on", SHARDED, SHARDED_CONFIG)
+FLAKE_STUB = (".PHONY: flake-ready flake-check\nflake-ready:\n\t@test -z \"$$STUB_NOT_READY\" || { echo \"$$STUB_NOT_READY\" >&2; exit 1; }\n"
+              "flake-check:\n\t@echo \"base=$$SKELETON_FLAKE_BASE\" >> flake.log; test -z \"$$STUB_FLAKY\"\n")
+
+
+def run_flake(body, **stub):
+    """Execute the flake step's run as GitHub does (bash -e) in a scratch repository whose origin/main is its first
+    commit: (exit code, output, the lines flake-check logged, that first commit)."""
+    with tempfile.TemporaryDirectory() as work:
+        Path(work, "Makefile").write_text(FLAKE_STUB)
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+        subprocess.run(git + ["init", "-q"], cwd=work, check=True)
+        subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "base"], cwd=work, check=True)
+        first = subprocess.run(["git", "rev-parse", "HEAD"], cwd=work, capture_output=True, text=True, check=True).stdout.strip()
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", first], cwd=work, check=True)
+        subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "head"], cwd=work, check=True)
+        env = {"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "DEFAULT_BRANCH": "main", **stub}
+        done = subprocess.run(["bash", "-e", "-c", body], cwd=work, env=env, capture_output=True, text=True)
+        log = Path(work, "flake.log")
+        return done.returncode, done.stdout + done.stderr, (log.read_text().splitlines() if log.exists() else []), first
+
+
+flake_body = [st for st in yaml.safe_load(BASE)["jobs"]["gate"]["steps"] if "make flake-check" in str(st.get("run", ""))][0]["run"]
+code, out_text, log, first = run_flake(flake_body)
+check(code == 0 and log == ["base=" + first], "a ready flake check runs once against the merge-base with origin/<default branch> and passes (must remain allowed)")
+code, out_text, log, _ = run_flake(flake_body, STUB_FLAKY="1")
+check(code != 0 and len(log) == 1, "a flake check that fails fails the step, so the job post waits on is not success")
+code, out_text, log, _ = run_flake(flake_body, STUB_NOT_READY="flake check not ready: placeholder")
+check(code == 0 and log == [] and "flake check skipped" in out_text, "a flake-ready that refuses skips the flake check with a notice and passes the step (never a failure)")
 
 print("the pins this file copies")
 check(PINNED_CHECKOUT in TEMPLATE_TEXT, "the template pins the checkout of gate.yml's template")
