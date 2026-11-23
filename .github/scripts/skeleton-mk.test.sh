@@ -1108,6 +1108,39 @@ check "the browser suite is in no gate list: not HARNESS_SUITES (must remain all
     '! grep -q "collect.test.sh" <<<"$SUITES_BLOCK"'
 check "the bundle intake suite needs node, which the harness image lacks: not in HARNESS_SUITES" \
     '! grep -q "bundle.test.sh" <<<"$SUITES_BLOCK"'
+# Only here: artifact-port.yml is the skeleton's own, a project never receives it.
+if bash "$HERE/is-skeleton" "$ROOT"; then
+    # artifact-port.yml's triggers: the browser suite is the repository's largest CI cost, so a merge to
+    # main never starts it; a version tag and a hand-started run do, a pull request still does.
+    AP_WF="$ROOT/.github/workflows/artifact-port.yml"
+    AP_ON=$(awk '/^on:/{f=1;next} f&&/^[^ #]/{exit} f' "$AP_WF" 2>/dev/null)
+    AP_PROD_TAG=$(python3 -I -c 'import importlib.util as u,sys; s=u.spec_from_file_location("rt",sys.argv[1]); m=u.module_from_spec(s); s.loader.exec_module(m); print(m.KINDS["production"].push_filter)' "$ROOT/.skeleton/render_tags.py" 2>/dev/null)
+    check "artifact-port.yml: no push-of-a-branch trigger" '! grep -Eq "^    branches(-ignore)?:" <<<"$AP_ON"'
+    check "artifact-port.yml: workflow_dispatch is a trigger" 'grep -Eq "^  workflow_dispatch:" <<<"$AP_ON"'
+    check "artifact-port.yml: its tag filter is the production kind's (render_tags.py KINDS)" \
+        '[ -n "$AP_PROD_TAG" ] && [ "$(grep -E "^    tags:" <<<"$AP_ON" | tr -d "\047\"")" = "    tags: [$AP_PROD_TAG]" ]'
+    # The scope step run against a stubbed compare answer (one line per file, "name<TAB>old name").
+    AP_SCOPE="$TMP/ap-scope"; mkdir -p "$AP_SCOPE/bin"
+    awk '/^      - id: scope/{f=1} f&&/^        run: \|/{r=1;next} r&&/^      - /{exit} r{sub(/^          /,"");print}' "$AP_WF" > "$AP_SCOPE/run.sh"
+    ap_scope() {  # <compare lines on stdin>: the scope step's run=<value>
+        cat > "$AP_SCOPE/answer"
+        printf '#!/bin/sh\ncat "%s/answer"\n' "$AP_SCOPE" > "$AP_SCOPE/bin/gh"; chmod +x "$AP_SCOPE/bin/gh"
+        : > "$AP_SCOPE/out"
+        PATH="$AP_SCOPE/bin:$PATH" GITHUB_OUTPUT="$AP_SCOPE/out" EVENT=pull_request REPO=o/r BASE_SHA=a HEAD_SHA=b \
+            bash "$AP_SCOPE/run.sh" >/dev/null 2>&1
+        cat "$AP_SCOPE/out"
+    }
+    check "artifact-port.yml: the compare query emits the old name of a rename" 'grep -Fq "previous_filename" "$AP_WF"'
+    check "artifact-port.yml: a move out of the covered tree still runs" \
+        '[ "$(printf "docs/x.js\t.claude/skills/artifact-port/extract/collector.js\n" | ap_scope)" = "run=true" ]'
+    check "artifact-port.yml: 150 renames of unrelated files skip (a rename is one file, not two)" \
+        '[ "$(for i in $(seq 150); do printf "docs/n$i.md\tdocs/o$i.md\n"; done | ap_scope)" = "run=false" ]'
+    check "artifact-port.yml: 300 changed files still run (must remain allowed)" \
+        '[ "$(for i in $(seq 300); do printf "docs/n$i.md\t\n"; done | ap_scope)" = "run=true" ]'
+    check "artifact-port.yml: the pull_request trigger stays (must remain allowed)" \
+        'grep -Eq "^  pull_request:" <<<"$AP_ON" && grep -Fq "types: [opened, synchronize, reopened, ready_for_review]" <<<"$AP_ON"'
+fi
+
 select_modules "$TMP/features" "$(off_list maestro)"
 inner "$TMP/features" -s lot name=x n=1
 check "a gated target whose module is on runs while another module is off (must remain allowed)" \
