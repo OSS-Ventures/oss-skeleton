@@ -8,6 +8,19 @@
 
 todo = @printf '\033[31mmake %s is not configured yet.\033[0m\nFill it in: %s\nSee AGENTS.md § Gate.\n' "$@" "$(1)" >&2; exit 1
 
+# The skeleton's own gate. In oss-skeleton itself (read off its origin remote by
+# .github/scripts/is-skeleton, never off the file's presence: a template copy
+# holds .skeleton/self.mk until its first sync removes it) .skeleton/self.mk
+# declares what `make all` runs, because the seeded Makefile's placeholders are
+# the project's to fill. Anywhere is-skeleton cannot say yes, no git or no
+# origin included, nothing is read and the placeholders refuse as they do in a
+# project. Immediate, so the one process runs once per make parse; `override`, so
+# neither the environment (-e) nor the command line can say yes.
+override SKELETON_SELF := $(shell bash .github/scripts/is-skeleton . >/dev/null 2>&1 && echo y)
+ifneq ($(SKELETON_SELF),)
+-include .skeleton/self.mk
+endif
+
 JOBS ?= $(shell (command -v nproc >/dev/null 2>&1 && nproc) || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 
 # What make itself knows of the rules, never a guess at the Makefile's text:
@@ -114,7 +127,7 @@ need_module = $(if $(call module_on,$(1)),,@printf '%s\n' 'make $@ is off here: 
 # (the short flags are the words of MAKEFLAGS that are neither a --long option nor a
 # VAR=value). $$PPID in both recipe lines is this make process, one run id for begin
 # and record.
-ATTEST_WHOLE_GATE = $(and $(filter file,$(origin PARALLEL)),$(if $(strip $(MAKEOVERRIDES)),,y),$(if $(findstring i,$(filter-out --% %=%,$(MAKEFLAGS))),,y))
+ATTEST_WHOLE_GATE = $(and $(or $(filter file,$(origin PARALLEL)),$(and $(SKELETON_SELF),$(filter override,$(origin PARALLEL)))),$(if $(strip $(MAKEOVERRIDES)),,y),$(if $(findstring i,$(filter-out --% %=%,$(MAKEFLAGS))),,y))
 
 ## whole-gate-env: writes y to the file SKELETON_GATE_OUT names (as gate-targets does, never stdout, which a Makefile
 ## printing while it parses would contaminate) when this make run is one the gate may record (ATTEST_WHOLE_GATE above),

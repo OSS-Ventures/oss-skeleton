@@ -629,18 +629,30 @@ check "the project's Makefile: make gate-ready passes silently or names its plac
     '{ [ "$rc" = 0 ] && [ -z "$out" ]; } || { [ "$rc" != 0 ] && grep -q "still placeholders" <<<"$out" && ! grep -q "PARALLEL" <<<"$out"; }'
 
 # The skeleton itself: the Makefile it seeds lists the Linux harness and the
-# gate steps, and its gate is unready on its placeholders, not on PARALLEL —
-# so a fresh clone runs the guards under Linux and never ships a green
-# unfilled gate. Only here: a project fills both in (why: the oss-skeleton decision history, OSS-Ventures/oss-skeleton docs/decisions.md).
+# gate steps, and, as a project receives it, its gate is unready on its
+# placeholders, not on PARALLEL — so a fresh clone runs the guards under Linux
+# and never ships a green unfilled gate (why: the oss-skeleton decision history,
+# OSS-Ventures/oss-skeleton docs/decisions.md). Read in a fixture with no
+# origin: in the skeleton's own checkout .skeleton/self.mk declares the gate.
 if bash "$HERE/is-skeleton" "$ROOT"; then
-    inner "$ROOT" -s -f Makefile -f "$TMP/print.mk" skeleton-mk-print-parallel
+    fixture shipped "$(cat "$ROOT/Makefile")
+"
+    inner "$TMP/shipped" -s -f Makefile -f "$TMP/print.mk" skeleton-mk-print-parallel
     check "the shipped Makefile: PARALLEL lists the Linux harness and the gate steps" \
         '[ "$rc" = 0 ] && [ "$(tr "\n" " " <<<"$out")" = "harness-linux lint types coverage iac " ]'
-    inner "$ROOT" -s gate-ready
+    inner "$TMP/shipped" -s gate-ready
     check "the shipped Makefile: make gate-ready is unready on its placeholders, not on PARALLEL" \
         '[ "$rc" != 0 ] && grep -q "still placeholders: lint types coverage iac$" <<<"$out" && ! grep -q "PARALLEL" <<<"$out"'
+    inner "$ROOT" -s -f Makefile -f "$TMP/print.mk" skeleton-mk-print-parallel
+    check "the skeleton's own checkout: PARALLEL is its declared gate, the Linux harness" \
+        '[ "$rc" = 0 ] && [ "$(tr "\n" " " <<<"$out")" = "harness-linux " ]'
+    inner "$ROOT" -s gate-ready
+    check "the skeleton's own checkout: make gate-ready passes" '[ "$rc" = 0 ] && [ -z "$out" ]'
+    check "the seeded Makefile does not name .skeleton/self.mk" '! grep -qF .skeleton/self.mk "$ROOT/Makefile"'
+    check "self.mk declares the Linux harness as the skeleton's gate" \
+        '[ "$(grep -v "^#" "$ROOT/.skeleton/self.mk")" = "override PARALLEL = harness-linux" ]'
 else
-    echo "  skip the shipped Makefile's pins: not the skeleton's own checkout"
+    echo "  skip the shipped Makefile's pins and self.mk: not the skeleton's own checkout"
 fi
 
 # make help: a target with a `## name: description` line is listed with it, one
@@ -1558,6 +1570,83 @@ check "harness-docs fails when docs-check fails" '[ "$rc" != 0 ] && [ "$rc" != 1
 inner "$TMP/hd_ok" -s help
 check "harness-docs is in make help" 'grep -q "^harness-docs " <<<"$out"'
 check "harness-docs is in .PHONY" 'grep -E "^\.PHONY:" "$ROOT/skeleton.mk" | grep -qw harness-docs'
+
+# The skeleton's own gate (.skeleton/self.mk): declared only where is-skeleton
+# answers yes off the origin remote. A template copy holds the same file until
+# its first sync removes it, so the file's presence alone must change nothing.
+# Hermetic: the seed's placeholder Makefile and self.mk are written inline, so
+# these cases run in a project too, where neither real file is the skeleton's.
+SELF_MAKEFILE="include skeleton.mk
+.PHONY: lint types coverage iac
+PARALLEL = harness-linux lint types coverage iac
+lint types coverage iac:
+	\$(call todo,<cmd>)
+"
+SELF_MSG='gate not ready — still placeholders: lint types coverage iac'
+self_fixture() {  # <name> <origin url, or - for none>
+    fixture "$1" "$SELF_MAKEFILE"
+    printf 'override PARALLEL = harness-linux\n' > "$TMP/$1/.skeleton/self.mk"
+    git -C "$TMP/$1" init -q
+    [ "$2" = - ] || git -C "$TMP/$1" remote add origin "$2"
+}
+self_fixture self_skel git@github.com:OSS-Ventures/oss-skeleton.git
+inner "$TMP/self_skel" -s gate-ready
+check "the skeleton: make gate-ready passes on its own gate" '[ "$rc" = 0 ] && [ -z "$out" ]'
+INNER_ENV=(SKELETON_GATE_OUT="$TMP/self_skel/targets")
+inner "$TMP/self_skel" -s gate-targets
+INNER_ENV=()
+check "the skeleton: gate-targets lists the guard suites alone, not the Makefile's PARALLEL" \
+    '[ "$rc" = 0 ] && [ "$(cat "$TMP/self_skel/targets")" = harness-linux ]'
+inner "$TMP/self_skel" -n all
+check "the skeleton: make all runs harness-linux and no placeholder" \
+    '[ "$rc" = 0 ] && grep -q "harness-linux" <<<"$out" && ! grep -q "not configured yet" <<<"$out"'
+INNER_ENV=(SKELETON_GATE_OUT="$TMP/self_skel/attest")
+inner "$TMP/self_skel" -s whole-gate-env
+INNER_ENV=()
+check "the skeleton: the gate is still attestable (override is the skeleton's own)" '[ "$(cat "$TMP/self_skel/attest")" = y ]'
+inner "$TMP/self_skel" -s gate-ready PARALLEL=lint
+check "the skeleton: a command-line PARALLEL is not honoured as the gate" '[ "$rc" = 0 ]'
+INNER_ENV=(SKELETON_GATE_OUT="$TMP/self_skel/attest2")
+inner "$TMP/self_skel" -s whole-gate-env PARALLEL=lint
+INNER_ENV=()
+check "the skeleton: whole-gate-env with a command-line PARALLEL attests nothing" '[ "$rc" = 0 ] && [ ! -s "$TMP/self_skel/attest2" ]'
+INNER_ENV=(PARALLEL=lint SKELETON_GATE_OUT="$TMP/self_skel/attest3")
+inner "$TMP/self_skel" -e -s whole-gate-env
+check "the skeleton: make -e with a stray PARALLEL in the environment still attests" '[ "$rc" = 0 ] && [ "$(cat "$TMP/self_skel/attest3")" = y ]'
+INNER_ENV=(PARALLEL=lint)
+inner "$TMP/self_skel" -e -n all
+INNER_ENV=()
+check "the skeleton: make -e all with a stray PARALLEL still runs harness-linux alone" \
+    '[ "$rc" = 0 ] && grep -q "harness-linux" <<<"$out" && ! grep -q "not configured yet" <<<"$out"'
+self_fixture self_copy git@github.com:SomeOrg/some-project.git
+inner "$TMP/self_copy" -s gate-ready
+check "a template copy holding self.mk: gate-ready still refuses with the placeholder message" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "$SELF_MSG" <<<"$out"'
+INNER_ENV=(SKELETON_SELF=y SKELETON_GATE_OUT="$TMP/self_copy/attest")
+inner "$TMP/self_copy" -e -s gate-ready
+INNER_ENV=()
+check "a template copy: SKELETON_SELF=y in the environment with make -e still refuses" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "$SELF_MSG" <<<"$out"'
+inner "$TMP/self_copy" -s gate-ready SKELETON_SELF=y
+check "a template copy: SKELETON_SELF=y on the command line still refuses" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "$SELF_MSG" <<<"$out"'
+self_fixture self_fork git@github.com:OSS-Ventures/oss-skeleton-fork.git
+inner "$TMP/self_fork" -s gate-ready
+check "an origin that only starts like the skeleton's: still refuses" '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "$SELF_MSG" <<<"$out"'
+self_fixture self_noorigin -
+inner "$TMP/self_noorigin" -s gate-ready
+check "no origin (is-skeleton cannot answer): still refuses" '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "$SELF_MSG" <<<"$out"'
+self_fixture self_nogit -
+rm -rf "$TMP/self_nogit/.git"
+inner "$TMP/self_nogit" -s gate-ready
+check "no git at all: still refuses" '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "$SELF_MSG" <<<"$out"'
+self_fixture self_noscript git@github.com:OSS-Ventures/oss-skeleton.git
+rm "$TMP/self_noscript/.github/scripts/is-skeleton"
+inner "$TMP/self_noscript" -s gate-ready
+check "is-skeleton missing: still refuses" '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "$SELF_MSG" <<<"$out"'
+fixture self_project "$SELF_MAKEFILE"
+inner "$TMP/self_project" -s gate-ready
+check "a project with placeholders and no self.mk: same refusal" '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "$SELF_MSG" <<<"$out"'
 
 echo "skeleton-mk: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]
