@@ -361,12 +361,16 @@ PROJECT_CHECK = \
 $(if $(filter file,$(origin HARNESS_SUITES)),$(error HARNESS_SUITES is set before `include skeleton.mk` and is reset there, so that suite would never run: put `HARNESS_SUITES += "<command>"` after the include))
 HARNESS_SUITES =
 HARNESS_SLOW_FIRST =
-# Optional in a project, which never holds it; required in the skeleton itself, where a
-# deleted or renamed file would otherwise leave a green harness running no suite at all.
+# Required in the skeleton itself, where a deleted or renamed file would otherwise leave a green harness
+# running no suite at all. Read in a template copy before its first sync (no lock yet), which still holds
+# every suite. Never read in a project with a lock: its first sync removed the unchanged suites the file
+# lists, and a copy of it the project edited, so kept, would launch scripts that are gone.
 ifneq ($(SKELETON_SELF),)
 $(if $(wildcard .skeleton/harness-suites.mk),,$(error .skeleton/harness-suites.mk is missing: oss-skeleton's own test suites are listed there, so make harness would run none))
-endif
+include .skeleton/harness-suites.mk
+else ifeq ($(wildcard .skeleton/lock),)
 -include .skeleton/harness-suites.mk
+endif
 
 # What launches the entries: overridable so a test can count them without
 # starting hundreds of processes.

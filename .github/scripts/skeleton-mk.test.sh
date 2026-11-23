@@ -1088,6 +1088,20 @@ hung hung_check_added $'PROJECT_CHECK += "echo Y"\n'
 check "harness-native-ok: non-zero when the project adds to PROJECT_CHECK (must remain refused)" '[ "$rc" != 0 ] && [ "$rc" != 124 ]'
 hung hung_run $'HARNESS_RUN = echo\n'
 check "harness-native-ok: non-zero when the project replaces the launcher HARNESS_RUN (must remain refused)" '[ "$rc" != 0 ] && [ "$rc" != 124 ]'
+# The suites file is read in a template copy before its first sync (no lock) and never in a project with a lock:
+# its first sync removed the suites the file lists, and a copy of the file kept because it was edited would launch
+# scripts that are gone.
+mkdir -p "$TMP/locked_suites/.skeleton" && cp "$ROOT/skeleton.mk" "$TMP/locked_suites/" && cp "$SUITES_FILE" "$TMP/locked_suites/.skeleton/"
+seed_lock locked_suites; printf 'include skeleton.mk\nPARALLEL = a\n' > "$TMP/locked_suites/Makefile"
+inner "$TMP/locked_suites" -s harness HARNESS_RUN="$TMP/launch/count"
+check "a project with a lock never loads .skeleton/harness-suites.mk, even when a copy sits there: only the project check launches" \
+    '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$project_count" ]'
+inner "$TMP/locked_suites" -s harness-native-ok
+check "…and its harness-native-ok answers 0 (must remain allowed)" '[ "$rc" = 0 ]'
+rm "$TMP/locked_suites/.skeleton/lock"
+inner "$TMP/locked_suites" -s harness HARNESS_RUN="$TMP/launch/count"
+check "the same tree without a lock (a template copy before its first sync) loads it: every suite launches" \
+    '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$listed" ]'
 hung hung_plus $'harness: mine\nmine:\n\t+touch $(CURDIR)/EXECUTED\n'
 check "harness-native-ok: a prerequisite whose recipe starts with + is refused and never executed (must remain refused)" \
     '[ "$rc" != 0 ] && [ "$rc" != 124 ] && [ ! -e "$TMP/hung_plus/EXECUTED" ]'
@@ -1119,6 +1133,7 @@ PARALLEL = a
 $TARGETS"
 features_stub "$TMP/features"
 cp "$SUITES_FILE" "$TMP/features/.skeleton/"
+rm -f "$TMP/features/.skeleton/lock"   # a project with a lock never loads the suites file: this fixture is a template copy before its first sync
 mkdir -p "$TMP/features/.claude/bin" "$TMP/features/.github/scripts"
 printf '#!/bin/sh\necho ran-lot "$@"\n' > "$TMP/features/.claude/bin/lot"
 printf '#!/bin/sh\necho ran-agents-eval\n' > "$TMP/features/.claude/bin/agents-eval"
