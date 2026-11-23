@@ -73,7 +73,8 @@ PROOF_CONFIGS="gate-proofs-off gate-noop-jobs gate-draft-all gate-tested-tree ga
                gate-route-tested gate-route-tested-shards gate-route-tested-noop
                gate-small-runs-on gate-small-runs-on-shards gate-timeouts gate-timeouts-shards
                release-tags release-tags-push-off release-tags-shards
-               release-tags-tags-only release-tags-tags-only-shards"
+               release-tags-tags-only release-tags-tags-only-shards
+               release-tags-tags-only-small release-tags-tags-only-shards-small"
 for name in $PROOF_CONFIGS; do
     TEMPLATES=$FX/templates-proof render_to "$FX/configs/$name.json" "$TMP/golden-$name"
     check "renders the $name config through the proof fixture" '[ "$rc" -eq 0 ]'
@@ -95,6 +96,19 @@ check "small_runs_on with shards: decide, the aggregator, action-pins and tested
 slim_untimed() { awk '/^  [a-z-]+:$/ {job = $1} /^    runs-on: ubuntu-slim$/ {need[job] = 1} /^    timeout-minutes: [0-9]+$/ {if ($2 <= 15) ok[job] = 1} END {for (j in need) if (!(j in ok)) print j}' "$@"; }
 check "small_runs_on: every job of the small runner has a timeout of at most 15 minutes" \
     '[ -z "$(slim_untimed "$TMP/golden-gate-small-runs-on-shards/gate-proof.yml")" ] && [ -z "$(slim_untimed "$TMP/golden-gate-small-runs-on/gate-proof.yml")" ]'
+# gate.small_runs_on moves `tag verdict` (a checkout and one script) to the slim runner; the harness and the make all
+# job (Docker) keep runs_on, and a config without the key keeps its bytes (the release-tags goldens above).
+SLIM_TAGS_SOLO=$(printf '%s\n' 'harness ubuntu-latest' 'gate ubuntu-latest' 'action-pins ubuntu-slim' 'tag-verdict ubuntu-slim')
+SLIM_TAGS_SHARDED=$(printf '%s\n' 'harness ubuntu-24.04' 'gate-shard ubuntu-24.04' 'gate ubuntu-slim' 'action-pins ubuntu-slim' 'tag-verdict ubuntu-slim')
+runner_pairs() { awk '/^  [a-z-]+:$/ {job = $1; sub(/:$/, "", job)} /^    runs-on:/ {print job, $2}' "$1"; }
+check "small_runs_on with release_tags, no shards: tag verdict and action pins on ubuntu-slim, harness and make all keep runs_on" \
+    '[ "$(runner_pairs "$TMP/golden-release-tags-tags-only-small/gate-proof.yml")" = "$SLIM_TAGS_SOLO" ]'
+check "small_runs_on with release_tags and shards: tag verdict, the aggregator and action pins on ubuntu-slim, harness and the legs keep runs_on" \
+    '[ "$(runner_pairs "$TMP/golden-release-tags-tags-only-shards-small/gate-proof.yml")" = "$SLIM_TAGS_SHARDED" ]'
+check "small_runs_on: the tag verdict timeout stays 10, under the slim runner's 15" \
+    '[ "$(awk "/^  tag-verdict:\$/ {on = 1} on && /^    timeout-minutes:/ {print \$2; exit}" "$TMP/golden-release-tags-tags-only-small/gate-proof.yml")" = 10 ]'
+check "no small_runs_on: tag verdict keeps runs_on (must remain allowed)" \
+    '[ "$(runner_pairs "$TMP/golden-release-tags-tags-only/gate-proof.yml" | grep tag-verdict)" = "tag-verdict ubuntu-latest" ] && [ "$(runner_pairs "$TMP/golden-release-tags-tags-only-shards/gate-proof.yml" | grep tag-verdict)" = "tag-verdict ubuntu-24.04" ]'
 # gate.timeouts: a `timeout-minutes` on the harness, the make all job (each leg) and the action pins job as the project
 # set them, replacing the slim runner's 10 on the pins; the aggregator, the decision and the recorder keep their own.
 timeout_of() { awk '/^  [a-z-]+:$/ {job = $1} /^    timeout-minutes:/ {print job, $2}' "$1"; }
