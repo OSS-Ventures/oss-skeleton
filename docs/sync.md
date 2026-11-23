@@ -661,11 +661,40 @@ case-folded (ASCII), so `a/X` and `a/x` are one path.
 ## `--check` in the harness
 
 `make harness` runs `.skeleton/sync
---check`, which fails on any edit the next sync would silently revert.
+--check`, which fails on any edit the next sync would silently revert. In a
+project it is the whole of the skeleton's part of the harness: the project check
+(`PROJECT_CHECK` in `skeleton.mk`: `sync --check`, the doc-link check, `docs-check`,
+`gate-partition` and the config checks), about as long as `sync --check` itself, with no
+Docker.
 
 ## A harness suite reads no file the project owns
 
-`make harness` runs in every project, so its suites test the skeleton's tools
+**The skeleton's own test suites run upstream only.** Every `*.test.sh`, the
+fixtures and tooling only they use, and `.skeleton/harness-suites.mk` (the list of
+them) are `skeleton-only` in `.skeleton/manifest`: tracked here, never shipped, never
+locked. A suite reads no file a project owns that `sync --check` does not already
+cover, so running it in a project proved nothing a project check does not. A
+project that was synced before this change loses them at its first sync after it:
+each unchanged one is deleted, one edited here is kept and named, no `--retire` is
+asked, and the sync prints one line counting the removals (review that diff before
+merging it). A template copy still holds `.skeleton/harness-suites.mk` until its
+first sync, so it runs every suite until then.
+
+**A project's own suites are the supported hook.** `make harness` launches
+`PROJECT_CHECK` and `HARNESS_SUITES`, which is empty in a project; the project adds
+to it after the include, in its `Makefile`:
+
+```make
+include skeleton.mk
+HARNESS_SUITES += "bash tests/run-all.sh"
+```
+
+One quoted shell command per entry, no `#` in the list. A project that appends one
+needs Linux for it, so `make harness-linux` goes back to Docker off Linux; with the
+list empty it runs the project check natively (`make -s harness-native-ok` answers
+which).
+
+Where the skeleton itself runs its suites, they test the skeleton's tools
 against what the skeleton ships, never against a file the project fills in: a
 seeded, rendered or merged file, or `AGENTS.md` § Project. A suite reads the
 owned copy instead (`.skeleton/seeded/`, `.skeleton/templates/`), builds a
@@ -675,6 +704,10 @@ names, or checks the skeleton's own shipped file
 only where `.github/scripts/is-skeleton` says the tree is the skeleton. A
 project's own file beside the owned ones, a suite under `.github/scripts/` or a
 helper in `.githooks/`, is its own business.
+
+`docs-check` in a project treats a documented self-test, a ledger mirror or an
+enforcement file that matches a `skeleton-only` line of `.skeleton/manifest` as
+absent by design, where a lock exists; any other missing path still fails.
 
 The narrowing needs the lock. With `.skeleton/lock`, the scans of owned files
 narrow to the lock's list. Without one — a template copy before its first

@@ -851,6 +851,12 @@ nothing would read it. An extra, from `project.json` or the verdict's
 empty list of paths on stdin, makes the classifier exit 2, which every caller
 reads as an input.
 
+**What a cut saves.** In a project the harness is the project check and the suites the
+project appended (`docs/sync.md` § A harness suite reads no file the project owns): the
+skeleton's own test suites run upstream only. A `none` or `docs` scope therefore skips little
+unless the project's own suites are heavy, and the switches stay for exactly those suites;
+`route_harness`, `harness_inputs` and the `harness-route` record are unchanged.
+
 **Residuals.** The input list misses a file the `Makefile` includes under a name
 other than `*.mk`, and a project suite that reads application files the project
 has not declared in `gate.harness_inputs`: declare them, or leave `route_harness`
