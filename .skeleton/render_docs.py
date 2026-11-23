@@ -113,8 +113,9 @@ def _ceiling(value, floor, path, where, hint=""):
     if type(value) is not int:
         _fail(path, where, "must be an integer")
     if not floor <= value <= CEILING_LIMIT:
+        # The hint is advice to raise a value: only the below-the-floor branch gets it.
         _fail(path, where, "%d is outside %d..%d: a derogation raises docs-check's default of %d, never lowers it%s"
-              % (value, floor, CEILING_LIMIT, floor, hint))
+              % (value, floor, CEILING_LIMIT, floor, hint if value < floor else ""))
     return value
 
 

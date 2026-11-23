@@ -410,6 +410,21 @@ derog_project 300 "$(dcj 32768 10768)"
 check "…while a regular project.json there is read, drawing no line (must remain allowed)" \
     '! grep -q "docs_check\|bytes outside the skeleton block" "$TMP/out"'
 rm -rf "$TMP/skelnf"
+# A scratch file the budgets line cannot allocate after the writes is a line,
+# never an abort of a sync that has already written its files and lock. The
+# shim fails mktemp with no argument once the lock exists (the earlier calls of a
+# first sync all precede it).
+mkdir -p "$TMP/shim"
+printf '#!/bin/bash\n[ $# -eq 0 ] && [ -f "%s/proj/.skeleton/lock" ] && exit 1\nexec %s "$@"\n' "$TMP" "$(command -v mktemp)" > "$TMP/shim/mktemp"
+chmod +x "$TMP/shim/mktemp"
+derog_project 300 ''
+PATH="$TMP/shim:$PATH" "$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "a mktemp that fails after the writes leaves the sync at exit 0, the lock written, and says the budgets cannot be said" \
+    '[ $rc -eq 0 ] && [ -f "$TMP/proj/.skeleton/lock" ] && grep -q "^sync: the AGENTS.md budgets cannot be said: no scratch file" "$TMP/out"'
+derog_project 300 ''
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "…while the same sync with a working mktemp exits 0 and says nothing of it (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ -f "$TMP/proj/.skeleton/lock" ] && ! grep -q "budgets cannot be said" "$TMP/out"'
 # A skeleton that ships docs-check but whose owner of the budgets is broken or
 # absent says so, and never draws no line: the silent vanish the owner replaced.
 derog_project 10800 ''

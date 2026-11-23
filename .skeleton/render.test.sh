@@ -540,6 +540,10 @@ for outside in 10767 8000; do
          && grep -qF "the default rose from 8000 to 10768 when the outside budget became ROOT_MAX minus BLOCK_MAX" "$TMP/err" \
          && grep -qF "the sync refuses before writing anything" "$TMP/err"'
 done
+sed 's/"outside_max": 98304/"outside_max": 1048577/; s/"root_max": 131072/"root_max": 1048576/' "$TMP/docs.json" > "$TMP/docs-high.json"
+python3 -I "$DOCS" --limits "$TMP/docs-high.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "an outside_max past the 1048576 ceiling gets the upper-bound error, with no advice to raise it" \
+    '[ "$rc" -eq 2 ] && grep -qF "docs_check.outside_max: 1048577 is outside 10768..1048576" "$TMP/err" && ! grep -qF "raise outside_max" "$TMP/err" && ! grep -qF "rose from" "$TMP/err"'
 sed 's/"outside_max": 98304/"outside_max": 10768/' "$TMP/docs.json" > "$TMP/docs-low.json"
 python3 -I "$DOCS" --limits "$TMP/docs-low.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "…while an outside_max of exactly 10768 is read (must remain allowed)" \

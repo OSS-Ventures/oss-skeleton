@@ -424,7 +424,11 @@ codex_cap_of() {  # <lead> <raised root ceiling> <docs-check's default root ceil
 say_budgets() {  # <lead> <outside> <total>
     local omax rmax limits notice err defaults owho='docs-check allows' rwho='Codex reads of it'
     [ -f "$TREE/.claude/bin/docs-check" ] || return 0
-    err=$(mktemp)
+    # Never an abort: this runs after the files and the lock are written.
+    if ! err=$(mktemp 2>/dev/null); then
+        echo "$1the AGENTS.md budgets cannot be said: no scratch file could be allocated"
+        return 0
+    fi
     if [ ! -f "$TREE/.skeleton/render_docs.py" ]; then
         echo "$1the AGENTS.md budgets cannot be said: .skeleton/render_docs.py is missing from the skeleton this sync ships"
         rm -f "$err"; return 0
