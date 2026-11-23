@@ -31,7 +31,8 @@
 #   5. AGENTS.md fits three byte budgets, ROOT_MAX (the whole root file, which
 #      Codex reads only the first 32 768 bytes of), BLOCK_MAX (the skeleton block
 #      composed with every module on) and OUTSIDE_MAX (the bytes outside the
-#      markers). A signed `docs_check` derogation in .skeleton/project.json raises
+#      markers: ROOT_MAX - BLOCK_MAX, so no byte of the root file is reserved
+#      for nobody). A signed `docs_check` derogation in .skeleton/project.json raises
 #      ROOT_MAX and OUTSIDE_MAX, never BLOCK_MAX. Bytes, not characters: `wc -m`
 #      is locale-dependent. The composition, the derogation and the failure
 #      messages: docs/instructions.md § Who reads `AGENTS.md`, and why it stays lean.
@@ -95,8 +96,11 @@ ROOT_MAX=32768
 # The skeleton block composed with every module on: what a project that
 # enables the whole catalogue receives, leaving room for its own § Project.
 BLOCK_MAX=22000
-# What a project writes outside the markers (§ Project): the rest of ROOT_MAX.
-OUTSIDE_MAX=8000
+# What a project writes outside the markers (§ Project): the rest of ROOT_MAX
+# once the block is at its budget. .skeleton/render_docs.py spells the same
+# subtraction over its mirrors of these literals (DEFAULT_OUTSIDE_MAX), the one
+# the sync reads; render.test.sh pins the two equal.
+OUTSIDE_MAX=$((ROOT_MAX - BLOCK_MAX))
 
 # Item 8's size checks block (1: each finding is a FAIL); 0 turns them into
 # WARN lines that leave the exit code untouched.

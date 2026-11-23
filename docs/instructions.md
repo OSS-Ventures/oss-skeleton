@@ -226,10 +226,16 @@ reads only the first 32 768 bytes of the root `AGENTS.md` and drops the rest
 silently (§ Loader matrix). `BLOCK_MAX` (22 000) bounds the skeleton block
 composed with every module on: in the skeleton's source `docs-check` composes it
 through `.skeleton/agents-block compose`, and a compose failure fails the check
-closed; in a composed tree it measures the block as it stands. `OUTSIDE_MAX`
-(8 000) bounds the bytes outside the markers, § Project in a project. `ROOT_MAX`
-(32 768) bounds the whole root file. Each failure names its budget, the bytes and
-the fix. Raising a limit is never the fix: move detail into the docs or skills the
+closed; in a composed tree it measures the block as it stands. `ROOT_MAX`
+(32 768) bounds the whole root file, and `OUTSIDE_MAX` bounds the bytes outside
+the markers, § Project in a project: it is `ROOT_MAX - BLOCK_MAX` (10 768), the
+room the root file leaves once the block is at its own budget, so no byte of the
+root file is reserved for nobody. The subtraction is spelled as two named
+mirrors, one per consumer: in `.skeleton/render_docs.py` (`DEFAULT_OUTSIDE_MAX`),
+which the sync reads, and over `docs-check`'s own literals, which it applies on
+every run; the render test pins them equal. Each failure names its budget, the
+bytes and the fix. The root budget is unchanged: this hands the outside budget
+room that no budget used, and raising a limit is otherwise never the fix: move detail into the docs or skills the
 section links. A project that cannot fit yet takes a signed derogation in
 `.skeleton/project.json`, which raises `OUTSIDE_MAX` and `ROOT_MAX`, never
 `BLOCK_MAX`, and is named in every message that uses it (`docs/project-json.md`

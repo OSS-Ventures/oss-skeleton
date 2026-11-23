@@ -374,12 +374,12 @@ check "render_docs --notice names both ceilings, why, who and when, on one line"
     '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "docs-check ceilings raised: root 131072, outside 98304 — a long § Project, split pending (Joyd, 2026-10-26)" ]'
 python3 -I "$DOCS" --limits "$FX/configs/node.json" >"$TMP/out" 2>&1; rc=$?
 check "render_docs --limits: a project with no block prints the defaults, exit 0" \
-    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=8000" ]'
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=10768" ]'
 python3 -I "$DOCS" --notice "$FX/configs/node.json" >"$TMP/out" 2>&1; rc=$?
 check "render_docs --notice: a project with no block prints nothing, exit 0" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ]'
 python3 -I "$DOCS" --limits "$TMP/absent.json" >"$TMP/out" 2>&1; rc=$?
 check "render_docs --limits: an absent file prints the defaults, exit 0" \
-    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=8000" ]'
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=10768" ]'
 python3 -I "$DOCS" --limits "$TMP/pins-broken.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_docs --limits: a file that does not parse fails, naming it, and prints no limits" \
     '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "pins-broken.json" "$TMP/err" && grep -qF "invalid JSON" "$TMP/err"'
@@ -396,7 +396,7 @@ check "render_docs --limits: a version 2 file carrying the block fails" \
     '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "docs_check" "$TMP/err" && grep -qF "version 2" "$TMP/err"'
 python3 -I "$DOCS" --limits "$TMP/pins-v2-none.json" >"$TMP/out" 2>&1; rc=$?
 check "render_docs --limits: a version 2 file with no block prints the defaults (the rest is render's)" \
-    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=8000" ]'
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=10768" ]'
 python3 -I "$DOCS" --limits "$TMP/pins-array.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_docs --limits: a file that is not an object fails" '[ "$rc" -eq 2 ] && grep -qF "must be an object" "$TMP/err"'
 python3 -I "$DOCS" >"$TMP/out" 2>&1; rc=$?
@@ -518,9 +518,36 @@ check "render_docs: a remediation_owner with a format character is refused" '[ "
 dcx ', "remediation_owner": "Joyd", "expires_on": "2026-12-01"'
 check "render_docs --notice names the expiry and owner when present" \
     'DOCS_CHECK_TESTING=1 DOCS_CHECK_TODAY=2026-10-28 python3 -I "$DOCS" --notice "$TMP/dcx.json" | grep -qF "expires 2026-12-01" && DOCS_CHECK_TESTING=1 DOCS_CHECK_TODAY=2026-10-28 python3 -I "$DOCS" --notice "$TMP/dcx.json" | grep -qF "owner Joyd"'
-check "render_docs.py's defaults mirror docs-check's ROOT_MAX and OUTSIDE_MAX" \
-    'grep -qx "ROOT_MAX=32768" "$ROOT/.claude/bin/docs-check" && grep -qx "OUTSIDE_MAX=8000" "$ROOT/.claude/bin/docs-check" \
-     && grep -qx "DEFAULT_ROOT_MAX = 32768" "$DOCS" && grep -qx "DEFAULT_OUTSIDE_MAX = 8000" "$DOCS"'
+# The outside budget is the root budget minus the block's, spelled as two named
+# mirrors, one per consumer: render_docs.py's (the sync reads it) and docs-check's
+# own over its literals (it applies it on every run): the three literals mirror,
+# the two spellings agree.
+check "render_docs.py's budgets mirror docs-check's ROOT_MAX, BLOCK_MAX and derived OUTSIDE_MAX" \
+    'grep -qx "ROOT_MAX=32768" "$ROOT/.claude/bin/docs-check" && grep -qx "BLOCK_MAX=22000" "$ROOT/.claude/bin/docs-check" \
+     && grep -qx "OUTSIDE_MAX=\$((ROOT_MAX - BLOCK_MAX))" "$ROOT/.claude/bin/docs-check" \
+     && grep -qx "DEFAULT_ROOT_MAX = 32768" "$DOCS" && grep -qx "BLOCK_MAX = 22000" "$DOCS" \
+     && grep -qx "DEFAULT_OUTSIDE_MAX = DEFAULT_ROOT_MAX - BLOCK_MAX" "$DOCS"'
+check "…and the two spellings evaluate to the same figures: render_docs --defaults and docs-check's constants" \
+    '[ "$(python3 -I "$DOCS" --defaults)" = "$(eval "$(sed -n "/^ROOT_MAX=/p;/^BLOCK_MAX=/p;/^OUTSIDE_MAX=/p" "$ROOT/.claude/bin/docs-check")"; echo "ROOT_MAX=$ROOT_MAX OUTSIDE_MAX=$OUTSIDE_MAX")" ]'
+python3 -I "$DOCS" --defaults >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_docs --defaults prints the default ceilings, needing no file and no render" \
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=10768" ] && [ ! -s "$TMP/err" ]'
+for outside in 10767 8000; do
+    sed "s/\"outside_max\": 98304/\"outside_max\": $outside/" "$TMP/docs.json" > "$TMP/docs-low.json"
+    python3 -I "$DOCS" --limits "$TMP/docs-low.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+    check "render_docs --limits: a docs_check outside_max of $outside, under the 10768 default, is refused naming the floor" \
+        '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "docs_check.outside_max: '$outside' is outside 10768..1048576" "$TMP/err" \
+         && grep -qF "the default rose from 8000 to 10768 when the outside budget became ROOT_MAX minus BLOCK_MAX" "$TMP/err" \
+         && grep -qF "the sync refuses before writing anything" "$TMP/err"'
+done
+sed 's/"outside_max": 98304/"outside_max": 1048577/; s/"root_max": 131072/"root_max": 1048576/' "$TMP/docs.json" > "$TMP/docs-high.json"
+python3 -I "$DOCS" --limits "$TMP/docs-high.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "an outside_max past the 1048576 ceiling gets the upper-bound error, with no advice to raise it" \
+    '[ "$rc" -eq 2 ] && grep -qF "docs_check.outside_max: 1048577 is outside 10768..1048576" "$TMP/err" && ! grep -qF "raise outside_max" "$TMP/err" && ! grep -qF "rose from" "$TMP/err"'
+sed 's/"outside_max": 98304/"outside_max": 10768/' "$TMP/docs.json" > "$TMP/docs-low.json"
+python3 -I "$DOCS" --limits "$TMP/docs-low.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "…while an outside_max of exactly 10768 is read (must remain allowed)" \
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=131072 OUTSIDE_MAX=10768" ]'
 check "render_docs.py's Codex default mirrors docs-check's CODEX_DOC_MAX" \
     'grep -q "^CODEX_DOC_MAX=32768 " "$ROOT/.claude/bin/docs-check" && grep -qx "CODEX_DEFAULT_DOC_MAX = 32768" "$DOCS"'
 # --codex-cap: the one reader of Codex's project_doc_max_bytes, needing no render.

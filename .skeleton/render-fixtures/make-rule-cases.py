@@ -565,15 +565,17 @@ for key in ("root_max", "outside_max", "reason", "accepted_by", "accepted_on"):
     dc_add(key.replace("_", "-") + "-missing", "docs_check: `%s` is required" % key, dc(**{key: None}), dc())
 dc_add("root-zero", "docs_check.root_max: 0 is outside 32768..1048576: " + DC_RANGE, dc(root_max=0), dc(root_max=98304))
 dc_add("root-negative", "docs_check.root_max: -1 is outside 32768..1048576", dc(root_max=-1), dc(root_max=1048576))
-dc_add("root-lowers", "docs_check.root_max: 32767 is outside 32768..1048576", dc(root_max=32767, outside_max=8000),
-       dc(root_max=32768, outside_max=8000))
+dc_add("root-lowers", "docs_check.root_max: 32767 is outside 32768..1048576", dc(root_max=32767, outside_max=10768),
+       dc(root_max=32768, outside_max=10768))
 dc_add("root-huge", "docs_check.root_max: 1048577 is outside 32768..1048576", dc(root_max=1048577), dc(root_max=1048576))
 dc_add("root-float", "docs_check.root_max: must be an integer", dc(root_max=131072.0), dc(root_max=131072))
 dc_add("root-bool", "docs_check.root_max: must be an integer", dc(root_max=True), dc(root_max=131072))
 dc_add("root-string", "docs_check.root_max: must be an integer", dc(root_max="131072"), dc(root_max=131072))
-dc_add("outside-lowers", "docs_check.outside_max: 7999 is outside 8000..1048576", dc(outside_max=7999), dc(outside_max=8000))
-dc_add("outside-negative", "docs_check.outside_max: -8000 is outside 8000..1048576", dc(outside_max=-8000), dc(outside_max=8001))
-dc_add("outside-bool", "docs_check.outside_max: must be an integer", dc(outside_max=False), dc(outside_max=8000))
+# 10768 is ROOT_MAX - BLOCK_MAX, the outside budget (render_docs.py's DEFAULT_OUTSIDE_MAX).
+dc_add("outside-lowers", "docs_check.outside_max: 10767 is outside 10768..1048576", dc(outside_max=10767), dc(outside_max=10768))
+dc_add("outside-old-default", "docs_check.outside_max: 8000 is outside 10768..1048576", dc(outside_max=8000), dc(outside_max=10769))
+dc_add("outside-negative", "docs_check.outside_max: -10768 is outside 10768..1048576", dc(outside_max=-10768), dc(outside_max=10769))
+dc_add("outside-bool", "docs_check.outside_max: must be an integer", dc(outside_max=False), dc(outside_max=10768))
 dc_add("outside-over-root", "docs_check.outside_max: 131073 is over `root_max` 131072",
        dc(outside_max=131073), dc(outside_max=131072))
 dc_add("reason-empty", "docs_check.reason: must not be empty", dc(reason=""), dc(reason="x"))

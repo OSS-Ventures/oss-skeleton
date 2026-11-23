@@ -218,7 +218,7 @@ prefix entries in `.skeleton/required-settings.json` (`retired.allow`), which
 `settings-merge` removes from a project when present exactly.
 
 **`docs-check` fails when `AGENTS.md` outgrows its byte budgets**
-(`BLOCK_MAX`, `OUTSIDE_MAX` and `ROOT_MAX` in `.claude/bin/docs-check`, why in
+(`BLOCK_MAX`, `ROOT_MAX` and `OUTSIDE_MAX`, their difference, in `.claude/bin/docs-check`, why in
 `docs/instructions.md` § Who reads `AGENTS.md`, and why it stays lean). The file is loaded into every
 session, and a harness truncates an oversized one silently, the rules at the
 bottom going first. It is a failure, not a warning, and the message names the

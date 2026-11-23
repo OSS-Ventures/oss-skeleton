@@ -350,7 +350,9 @@ the markers — § Project and any tail, together — pass `OUTSIDE_MAX`, or the
 whole file passes `ROOT_MAX`; `--preview` says it before writing for an
 `AGENTS.md` that already holds the markers (one without them gets the template
 appended, measured once written). It reads both
-numbers from the `docs-check` it ships, the one owner, raised by the project's
+numbers from `.skeleton/render_docs.py --defaults`, the one owner of the
+subtraction (`OUTSIDE_MAX` is `ROOT_MAX - BLOCK_MAX`; never a sed on `docs-check`'s
+literals, which an expression would silently blind), raised by the project's
 signed `docs_check` derogation when it has one (`docs/project-json.md` § Raising the `AGENTS.md`
 ceilings). The sync still writes:
 the next `make harness` fails, naming the budget and the fix.

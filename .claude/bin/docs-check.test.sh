@@ -229,8 +229,8 @@ dn dnindent 'Nothing here.' $'  # a comment\nacme-downstream'
 check "an indented comment line in the list is skipped and a clean tree passes" passes dnindent
 
 echo "docs-check AGENTS.md budgets:"
-# BLOCK_MAX 22000, OUTSIDE_MAX 8000, ROOT_MAX 32768 are the script's; every
-# fixture straddles its budget by one byte.
+# BLOCK_MAX 22000, ROOT_MAX 32768 and OUTSIDE_MAX, their difference 10768, are
+# the script's; every fixture straddles its budget by one byte.
 fill() {  # <name> <total bytes>: pad the fixture AGENTS.md to exactly that size
     local have; have=$(wc -c < "$TMP/$1/AGENTS.md" | tr -d ' ')
     # Short lines: one long line makes the pointer scan crawl.
@@ -244,11 +244,13 @@ padblock() {
     printf '' > "$TMP/$1/AGENTS.md"
     python3 -c 'import sys; n=int(sys.argv[1])-len(b"<!-- skeleton:begin -->\n<!-- skeleton:end -->\n"); sys.stdout.write("<!-- skeleton:begin -->\n"+("x"*79+"\n")*(n//80)+"x"*(n%80-1 if n%80 else 0)+("\n" if n%80 else "")+"<!-- skeleton:end -->\n")' "$2" > "$TMP/$1/AGENTS.md"
 }
-tree outsideok "$SCRIPT" 'short' 'readme'; fill outsideok 8000
-check "text outside the markers of exactly OUTSIDE_MAX passes" passes outsideok
-tree outsideover "$SCRIPT" 'short' 'readme'; fill outsideover 8001
+tree outsideok "$SCRIPT" 'short' 'readme'; fill outsideok 10768
+check "text outside the markers of exactly OUTSIDE_MAX (ROOT_MAX - BLOCK_MAX) passes" passes outsideok
+tree outsideold "$SCRIPT" 'short' 'readme'; fill outsideold 8228
+check "…and so does 8228 bytes, over the old budget of 8000" passes outsideold
+tree outsideover "$SCRIPT" 'short' 'readme'; fill outsideover 10769
 check "…one byte over fails, naming OUTSIDE_MAX, the bytes and the budget" \
-    fails outsideover "8001 bytes outside the skeleton markers, over the OUTSIDE_MAX budget of 8000"
+    fails outsideover "10769 bytes outside the skeleton markers, over the OUTSIDE_MAX budget of 10768"
 check "…and names the remedy" fails outsideover "Move reference detail from § Project"
 padblock blockok 22000
 check "a composed block of exactly BLOCK_MAX passes" passes blockok
@@ -256,13 +258,14 @@ padblock blockover 22001
 check "…one byte over fails, naming BLOCK_MAX, the bytes and the budget" \
     fails blockover "the skeleton block is 22001 bytes, over the BLOCK_MAX budget of 22000"
 check "…and names the remedy" fails blockover "Move reference detail into the docs/ page or skill"
-# ROOT_MAX cannot be reached under the two budgets above (22000 + 8000 < 32768),
-# so a mutant with those two raised exercises it.
+# ROOT_MAX cannot be reached under the two budgets above (22000 + 10768 = 32768,
+# the block at its budget leaving exactly the outside budget), so a mutant with
+# those two raised exercises it.
 LOOSE="$TMP/docs-check.loose"   # every budget raised: for fixtures about something else
-sed -e 's/^BLOCK_MAX=22000/BLOCK_MAX=999999/' -e 's/^OUTSIDE_MAX=8000/OUTSIDE_MAX=999999/' \
+sed -e 's/^BLOCK_MAX=22000/BLOCK_MAX=999999/' -e 's/^OUTSIDE_MAX=.*/OUTSIDE_MAX=999999/' \
     -e 's/^ROOT_MAX=32768/ROOT_MAX=999999/' "$SCRIPT" > "$LOOSE"
 RMUT="$TMP/docs-check.rootonly"
-sed -e 's/^BLOCK_MAX=22000/BLOCK_MAX=99999/' -e 's/^OUTSIDE_MAX=8000/OUTSIDE_MAX=99999/' "$SCRIPT" > "$RMUT"
+sed -e 's/^BLOCK_MAX=22000/BLOCK_MAX=99999/' -e 's/^OUTSIDE_MAX=.*/OUTSIDE_MAX=99999/' "$SCRIPT" > "$RMUT"
 check "the root-only mutant differs from the script (both constants were found)" \
     bash -c "! cmp -s '$SCRIPT' '$RMUT'; [ \$(diff '$SCRIPT' '$RMUT' | grep -c '^>') -eq 2 ]"
 tree rootok "$RMUT" 'short' 'readme'; fill rootok 32768
@@ -272,7 +275,7 @@ check "…one byte over fails, naming ROOT_MAX, the bytes and the budget" \
     fails rootover "the root AGENTS.md is 32769 bytes as a project holds it, over the ROOT_MAX budget of 32768"
 tree passline "$SCRIPT" 'short' 'readme'
 check "the passing line reports all three budgets" \
-    bash -c "bash '$TMP/passline/.claude/bin/docs-check' | grep -q 'block 0/22000, outside .*/8000, root .*/32768 bytes'"
+    bash -c "bash '$TMP/passline/.claude/bin/docs-check' | grep -q 'block 0/22000, outside .*/10768, root .*/32768 bytes'"
 
 echo "docs-check AGENTS.md budgets, derogated (docs_check in .skeleton/project.json):"
 SKEL="$(cd "$HERE/../.." && pwd)/.skeleton"
@@ -319,25 +322,25 @@ check "…while project_doc_max_bytes equal to root_max passes (must remain allo
 tree dcint64 "$SCRIPT" 'short' 'readme'; derog dcint64 "$(dcj 1048576 1048576)"; codexmax dcint64 9223372036854775807
 check "…and so does the largest root_max under the largest TOML integer, without an arithmetic error" \
     bash -c "out=\$(bash '$TMP/dcint64/.claude/bin/docs-check' 2>&1) && grep -q 'root .*/1048576 bytes' <<<\"\$out\" && ! grep -q 'expression expected' <<<\"\$out\""
-tree dcbad "$SCRIPT" 'short' 'readme'; derog dcbad "$(dcj 1000 8000)"
+tree dcbad "$SCRIPT" 'short' 'readme'; derog dcbad "$(dcj 1000 10768)"
 check "an invalid derogation fails, naming the refusal" \
     fails dcbad "the docs_check derogation in .skeleton/project.json cannot be read, so the default ceilings hold"
 check "…with the JSON path the reader refused" fails dcbad "docs_check.root_max: 1000 is outside 32768..1048576"
-tree dcbadover "$SCRIPT" 'short' 'readme'; derog dcbadover "$(printf '{"root_max": 65536, "outside_max": 40000}')"; codexmax dcbadover 65536; fill dcbadover 8001
-check "…and the defaults hold under it: 8001 bytes outside still fail at 8000" \
-    fails dcbadover "8001 bytes outside the skeleton markers, over the OUTSIDE_MAX budget of 8000"
+tree dcbadover "$SCRIPT" 'short' 'readme'; derog dcbadover "$(printf '{"root_max": 65536, "outside_max": 40000}')"; codexmax dcbadover 65536; fill dcbadover 10769
+check "…and the defaults hold under it: 10769 bytes outside still fail at 10768" \
+    fails dcbadover "10769 bytes outside the skeleton markers, over the OUTSIDE_MAX budget of 10768"
 tree dcbroken "$SCRIPT" 'short' 'readme'; derog dcbroken ''; printf '{"version": 3,\n' > "$TMP/dcbroken/.skeleton/project.json"
 check "a project.json that does not parse fails docs-check" fails dcbroken "invalid JSON"
 tree dcnoreader "$SCRIPT" 'short' 'readme'; derog dcnoreader "$(dcj 65536 40000)"; rm "$TMP/dcnoreader/.skeleton/render_docs.py"
 check "a project.json with no reader beside it fails rather than skip the derogation" \
     fails dcnoreader "the docs_check derogation in .skeleton/project.json cannot be read"
-tree dcnone "$SCRIPT" 'short' 'readme'; derog dcnone ''; fill dcnone 8001
-tree dcnofile "$SCRIPT" 'short' 'readme'; fill dcnofile 8001
+tree dcnone "$SCRIPT" 'short' 'readme'; derog dcnone ''; fill dcnone 10769
+tree dcnofile "$SCRIPT" 'short' 'readme'; fill dcnofile 10769
 check "no derogation: a project.json without docs_check prints what no project.json does, byte for byte" \
-    bash -c "a=\$(bash '$TMP/dcnone/.claude/bin/docs-check' 2>&1); b=\$(bash '$TMP/dcnofile/.claude/bin/docs-check' 2>&1); [ \"\$a\" = \"\$b\" ] && grep -qF 'over the OUTSIDE_MAX budget of 8000' <<<\"\$a\" && ! grep -q derogat <<<\"\$a\""
+    bash -c "a=\$(bash '$TMP/dcnone/.claude/bin/docs-check' 2>&1); b=\$(bash '$TMP/dcnofile/.claude/bin/docs-check' 2>&1); [ \"\$a\" = \"\$b\" ] && grep -qF 'over the OUTSIDE_MAX budget of 10768' <<<\"\$a\" && ! grep -q derogat <<<\"\$a\""
 tree dcnonepass "$SCRIPT" 'short' 'readme'; derog dcnonepass ''
 check "…and its passing line says nothing of a derogation" \
-    bash -c "bash '$TMP/dcnonepass/.claude/bin/docs-check' | grep -q 'block 0/22000, outside .*/8000, root .*/32768 bytes\$'"
+    bash -c "bash '$TMP/dcnonepass/.claude/bin/docs-check' | grep -q 'block 0/22000, outside .*/10768, root .*/32768 bytes\$'"
 
 echo "docs-check wider scan:"
 tree rulesdangling "$SCRIPT" "$HEADINGS" 'plain'
@@ -854,7 +857,7 @@ check "…and so is README's dangling pointer, owned or not" fails pskelown "poi
 echo " the derogation's expiry, today injected by DOCS_CHECK_TODAY:"
 dce() {  # <name> <today> <extra keys>: a derogation at the defaults, signed 2026-10-26, plus them
     tree "$1" "$SCRIPT" 'short' 'readme'
-    derog "$1" "$(printf '{"root_max": 32768, "outside_max": 8000, "reason": "r", "accepted_by": "Joyd", "accepted_on": "2026-10-26"%s}' "$3")"
+    derog "$1" "$(printf '{"root_max": 32768, "outside_max": 10768, "reason": "r", "accepted_by": "Joyd", "accepted_on": "2026-10-26"%s}' "$3")"
     DOCS_CHECK_TESTING=1 DOCS_CHECK_TODAY=$2 bash "$TMP/$1/.claude/bin/docs-check" > "$TMP/$1.out" 2>&1; echo $? > "$TMP/$1.rc"
 }
 dce dcexp 2026-11-02 ', "expires_on": "2026-11-01", "remediation_owner": "Joyd"'
