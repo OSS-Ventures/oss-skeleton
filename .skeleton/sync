@@ -598,8 +598,9 @@ if [ "${1:-}" = "--check" ]; then
     # An off module's active file still here: a client loads it as if the
     # module were on. Its dormant files ship on and are never drift.
     if [ "$FEATURES_OK" -eq 1 ] && [ -f .skeleton/manifest ]; then
-        # Owned, as the sync expands it: seeded wins, and a generated file is
-        # merged or rendered, never withheld.
+        # Owned, as the sync expands it: seeded wins, a skeleton-only path is never shipped (so a copy the
+        # project edited and the sync kept is no module file), and a generated file is merged or rendered,
+        # never withheld.
         expand_here() {  # <kind>
             while read -r kind pat; do
                 [ "$kind" = "$1" ] || continue
@@ -607,7 +608,7 @@ if [ "${1:-}" = "--check" ]; then
             done < .skeleton/manifest
         }
         owned_here=$(expand_here owned | awk 'NR == FNR { skip[$0] = 1; next } !skip[$0] && !seen[$0]++' \
-            <(expand_here seeded; printf '%s\n' ${RENDERED[@]+"${RENDERED[@]}"} $SETTINGS $CODEX $GITIGNORE) -)
+            <(expand_here seeded; expand_here skeleton-only; printf '%s\n' ${RENDERED[@]+"${RENDERED[@]}"} $SETTINGS $CODEX $GITIGNORE) -)
         if [ -n "$owned_here" ]; then
             if held=$(printf '%s\n' "$owned_here" | features .skeleton/features withheld 2>&1); then
                 catalogue=.skeleton/catalogue.json

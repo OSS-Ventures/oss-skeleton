@@ -532,4 +532,16 @@ printf 'our own\n' > "$TMP/proj/tools/codex/cimine.md" && commit_all "$TMP/proj"
 check "…while a project's own file under that pattern still refuses the off (must remain refused)" \
     '[ $rc -ne 0 ] && grep -q "tools/codex/cimine.md (the project.s own file, under the module.s path) (module codex)" "$TMP/out" && [ -f "$TMP/proj/tools/codex/cimine.md" ]'
 
+# A project that edited a skeleton-only suite of a module and turns the module off: the sync keeps the
+# edited file, and --check, which reads the same manifest, must not call it an active file of the off module.
+template_copy
+printf 'our edit\n' >> "$TMP/proj/tools/codex/ci.test.sh" && commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" --retire module-codex "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "an edited skeleton-only suite under an off module's pattern is kept by the sync" \
+    '[ $rc -eq 0 ] && grep -q "our edit" "$TMP/proj/tools/codex/ci.test.sh" && [ ! -e "$TMP/proj/tools/codex/ci.sh" ]'
+commit_all "$TMP/proj"
+CHECK; rc=$?
+check "…and --check agrees: the kept file is no active file of the off module" \
+    '[ $rc -eq 0 ] && ! grep -q "active file of module" "$TMP/out"'
+
 sync_test_done
