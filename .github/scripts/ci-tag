@@ -448,6 +448,9 @@ chain_pos() {
 cmd_forward() {
   local dpos spos
   [[ $# -eq 2 ]] || { why "$USAGE"; return 1; }
+  # A partial clone must not fetch a missing commit from its promisor remote: the answer is the local checkout's (git 2.44+;
+  # an older git ignores the variable).
+  export GIT_NO_LAZY_FETCH=1
   [[ $1 =~ $SHA1_RE ]] || { why "the commit to deploy is not a full 40-character id: cannot tell"; return 2; }
   if [[ $2 == none ]]; then
     echo "  note: nothing is in service" >&2

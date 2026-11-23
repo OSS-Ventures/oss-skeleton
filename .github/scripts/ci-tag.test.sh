@@ -1037,6 +1037,25 @@ forward_cases() {
   FWDENV=("TMPDIR=$tmp/rw"); fwd "writable TMPDIR, newer" 0 "$c3" "$c2"; fwd "writable TMPDIR, older" 1 "$c2" "$c3"
   FWDENV=(); chmod 700 "$tmp/ro"
 
+  # ---- a partial clone: a commit it lacks is never fetched from the promisor remote ----
+  rm -rf "$tmp/porigin.git" "$tmp/gpartial" "$tmp/trace"
+  git clone -q --bare "$origin" "$tmp/porigin.git" 2> /dev/null
+  git -C "$tmp/porigin.git" config uploadpack.allowFilter true
+  git -C "$tmp/porigin.git" config uploadpack.allowAnySHA1InWant true
+  git -C "$tmp/porigin.git" update-ref refs/heads/main "$c2"
+  git clone -q --no-checkout --filter=blob:none "file://$tmp/porigin.git" "$tmp/gpartial" 2> /dev/null
+  git -C "$tmp/porigin.git" update-ref refs/heads/main "$c3"
+  CIDIR=$tmp/gpartial; FWDENV=("GIT_TRACE_PACKET=$tmp/trace")
+  fwd "partial clone, history it has" 0 "$c2" "$c1"
+  [[ ! -s $tmp/trace ]] || fail "forward partial twin: the promisor remote was contacted"
+  # a ref to a commit the clone lacks (written by hand: update-ref would fetch it)
+  mkdir -p "$tmp/gpartial/.git/refs/remotes/origin"
+  echo "$c3" > "$tmp/gpartial/.git/refs/remotes/origin/main"
+  rm -f "$tmp/gpartial/.git/packed-refs"
+  fwd "partial clone, a missing commit is not fetched" 2 "$c3" "$c2"
+  [[ ! -s $tmp/trace ]] || fail "forward partial clone: the promisor remote was contacted: $(head -c 300 "$tmp/trace")"
+  CIDIR=""; FWDENV=()
+
   # ---- arguments ----
   fwd "no argument" 1
   fwd "one argument" 1 "$c3"
