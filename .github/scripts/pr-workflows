@@ -34,17 +34,58 @@ left out; it would not run either. Workflow content is only read, never executed
 
 Exit 0: the list, possibly empty. Exit 2: it cannot decide (PyYAML missing, unreadable directory,
 an unknown base branch, a branch pattern outside the grammar above).
+PyYAML is looked for in the user site too (appended last to sys.path), because `-I` drops it, unless that
+site is relative or inside the checkout or the working directory.
 PR_WORKFLOWS_NO_YAML=1 simulates a missing PyYAML (the test seam of pr-workflows.test.sh).
 """
 import os
 import re
+import site
 import subprocess
 import sys
 
-try:
-    import yaml
-except ImportError:
-    yaml = None
+
+def inside(path, directory):
+    """Whether the real path `path` is `directory` or lies under it."""
+    return os.path.commonpath([path, directory]) == directory
+
+
+def trusted_user_site():
+    """The user site, or None when it is relative or inside the checkout or the working directory: the
+    location follows PYTHONUSERBASE, which `-I` does not read but a bare call does, and a checkout is
+    not a place to take executable modules from."""
+    user_site = site.getusersitepackages()
+    if not os.path.isabs(user_site) or not os.path.isdir(user_site):
+        return None
+    real = os.path.realpath(user_site)
+    repo_root = os.path.realpath(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+    if inside(real, repo_root) or inside(real, os.path.realpath(os.getcwd())):
+        return None
+    return user_site
+
+
+def import_yaml():
+    """PyYAML, or None. `-I` drops the user site, where a pip install --user puts it, so the user site is
+    tried last: appended, never inserted, never read from PYTHONPATH, and only where trusted_user_site
+    allows. `-I` is also what keeps the script's own directory and the working directory off sys.path,
+    so a yaml.py beside the script or in the checkout is never imported: every documented call uses it."""
+    try:
+        import yaml
+        return yaml
+    except ImportError:
+        pass
+    user_site = trusted_user_site()
+    if user_site is None or user_site in sys.path:
+        return None
+    sys.path.append(user_site)
+    try:
+        import yaml
+        return yaml
+    except ImportError:
+        return None
+
+
+yaml = import_yaml()
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")

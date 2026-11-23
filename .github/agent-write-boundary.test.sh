@@ -205,7 +205,8 @@ ok "…while a template that grants src/a.py is still caught (must remain refuse
 
 echo "agent-write-boundary: module API"
 api() {  # <python over `b`>
-    (cd "$TMP" && python3 -I -c '
+    # -E, not -I: -I drops the user site, where PyYAML may be the only copy; -E still ignores PYTHONPATH.
+    (cd "$TMP" && python3 -E -c '
 import sys
 from importlib.machinery import SourceFileLoader
 sys.dont_write_bytecode = True

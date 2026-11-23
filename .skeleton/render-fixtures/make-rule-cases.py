@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
-# Regenerates invalid/, allowed/ and rules.tsv beside it: one blocking config
-# per schema refusal and the nearest config that must keep rendering.
-# Run: python3 .skeleton/render-fixtures/make-rule-cases.py .skeleton/render-fixtures
+# Generates invalid/, allowed/ and rules.tsv under the directory it is given: one blocking config
+# per schema refusal and the nearest config that must keep rendering. Nothing it writes is committed:
+# the suites that read it generate into their own temporary directory. It creates invalid/ and allowed/
+# itself and refuses a directory that already holds either, or a rules.tsv.
+# Run: python3 .skeleton/render-fixtures/make-rule-cases.py <output-dir>
 import copy
 import json
 import os
 import sys
+HERE = os.path.dirname(os.path.abspath(__file__))
+if len(sys.argv) != 2:
+    sys.exit("usage: make-rule-cases.py <output-dir>")
 root = sys.argv[1]
+for name in ("invalid", "allowed", "rules.tsv"):
+    if os.path.lexists(os.path.join(root, name)):
+        sys.exit("make-rule-cases.py: %s already holds %s: refusing to overwrite" % (root, name))
 SHA = "49933ea5288caeca8642d1e84afbd3f7d6820020"
 # Each fragment is the JSON path and the rule's text, as the refusal prints them,
 # so a fixture refused at the wrong place or for the wrong reason fails.
@@ -591,8 +599,8 @@ dc_add("date-shape", "docs_check.accepted_on: '26/10/2026' " + DC_DATE, dc(accep
 dc_add("date-not-string", "docs_check.accepted_on: must be a string", dc(accepted_on=20261026), dc(accepted_on="2026-10-26"))
 
 # --- features: every refusal beside the nearest config that must keep validating ----
-# The slugs, their order, revs and requires come from the real catalogue: regenerate after it changes.
-CATALOGUE = json.load(open(os.path.join(root, "..", "catalogue.json"), encoding="utf-8"))["modules"]
+# The slugs, their order, revs and requires come from the real catalogue, read beside this file.
+CATALOGUE = json.load(open(os.path.join(HERE, "..", "catalogue.json"), encoding="utf-8"))["modules"]
 def ft(**changes):
     block = {slug: {"on": True, "rev": m["rev"]} for slug, m in CATALOGUE.items()}
     for slug, entry in changes.items():
@@ -999,9 +1007,11 @@ rt_add("skip-on-demand-flake-without-skip-prs",
        rt_flake(skip_on_demand_flake_check=True))
 
 idir, adir = os.path.join(root, "invalid"), os.path.join(root, "allowed")
+os.makedirs(idir)
+os.makedirs(adir)
 def dump(obj):
     return obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False, indent=2) + "\n"
-with open(os.path.join(root, "rules.tsv"), "w", encoding="utf-8") as table:
+with open(os.path.join(root, "rules.tsv"), "x", encoding="utf-8") as table:
     table.write("# rule<TAB>JSON path and rule the refusal must name — invalid/<rule>.json is refused, allowed/<rule>.json renders\n")
     for rule, frag, bad, good in cases:
         open(os.path.join(idir, rule + ".json"), "w", encoding="utf-8", newline="").write(dump(bad))
