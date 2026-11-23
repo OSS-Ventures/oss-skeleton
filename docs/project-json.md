@@ -39,7 +39,8 @@ instead of leaving that to the project:
   and in a report line naming each removed key (a v2 file's line says only
   the version changed). The file is re-serialised with
   two-space indent, so a hand-formatted one shows a whole-file diff. The file is
-  seeded, so it is never in the lock.
+  seeded (from `.skeleton/seeded/project.json`, the file a new project receives, not
+  this skeleton's own), so it is never in the lock.
 - **A v3 file comes back byte for byte** and prints nothing, so the migration
   runs on every sync as a no-op once the project is on v3; a v3 file that does
   not validate is refused.
@@ -562,9 +563,9 @@ it skips, and a pull request cannot change a repository variable:
   everything, so only `gate decision` bills);
 - any other value: **off**. Nothing is computed, and the nightly idles.
 
-The skeleton's own `project.json` turns `skip_tested_tree` on, and that file is
-the seed of every template copy, so a new project is in shadow until its owner sets
-the variable. Set it by hand, in the repository's Settings, after two or three
+The seed, `.skeleton/seeded/project.json`, turns `skip_tested_tree` on, and every new
+project starts from it (a first import, or a template copy's first sync), so a new
+project is in shadow until its owner sets the variable. Set it by hand, in the repository's Settings, after two or three
 days of shadow in which no "would skip" sat on a push whose full run was red.
 
 **One CI run per landed tree, kept on purpose; what each source skips on the
@@ -808,9 +809,10 @@ Actions. The job (`gate`, or every `gate-shard` leg) stays in `gate.yml` under
 a required check reads as passing and which bills nothing. It is refused beside
 `shards`, a non-empty `gate.skip_paths` and a non-empty `gate.cache`, each of
 which shapes a job this switch never runs, and `make doctor` no longer says a
-toolchain is missing for a job that never runs. Never turn it on in a seed: this
-skeleton's own `project.json` is copied into every project, and on, a new project's
-`make all` would stay off even after it fills its placeholders.
+toolchain is missing for a job that never runs. Never turn it on in the seed: it is
+copied into every project, and on, a new project's `make all` would stay off even
+after it fills its placeholders. The skeleton's own `project.json` is its own
+configuration and is not a project's seed (`docs/sync.md` § Who owns each file).
 
 **`skip_flake_check_job`** omits the `flake check` job whole, with no `if: false`
 left behind: it is never a required check, and a kept skipped job would be noise.

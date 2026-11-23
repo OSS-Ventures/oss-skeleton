@@ -128,6 +128,42 @@ check "the template-copy profile starts as the checkout's tracked files, committ
 check "…passing --retire for each module its answers turn off, and only those" \
     '[ "$(cat "$TMP/p-tc/sync-args")" = "--features-from $TMP/a.json --retire module-agents-eval --retire module-codex $TMP/p-tc" ]'
 check "…while any other profile starts empty (must remain allowed)" '[ ! -e "$TMP/p-maestro/.skeleton/catalogue.json" ]'
+# The seed check: a skeleton that ships a seed and holds a tags-only file of its own. Its stub sync
+# replaces the copy's file with the seed and renders a gate.yml, unless the answers say it forgot.
+SK2=$TMP/skel2
+cp -R "$SK" "$SK2" && rm -rf "$SK2/.git"
+mkdir -p "$SK2/.skeleton/seeded"
+printf '{"version": 3, "toolchain": {"profiles": {"base": []}}}\n' > "$SK2/.skeleton/seeded/project.json"
+printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"skip_pull_requests": true}}\n' > "$SK2/.skeleton/project.json"
+python3 - "$SK2/.skeleton/sync" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+add = r"""
+if [ -e "$target/.skeleton/seeded/project.json" ]; then
+    mkdir -p "$target/.github/workflows"
+    if grep -q '"forgets-seed": true' "$answers"; then
+        printf 'on:\n  push:\njobs:\n  tag verdict:\n' > "$target/.github/workflows/gate.yml"
+    else
+        cp "$target/.skeleton/seeded/project.json" "$target/.skeleton/project.json"
+        printf 'on:\n  pull_request:\n  push:\njobs:\n  gate:\n' > "$target/.github/workflows/gate.yml"
+    fi
+fi
+exit 0
+"""
+open(p, "w").write(s[: s.rindex("exit 0")] + add.lstrip("\n"))
+PY
+git_q "$SK2" init -q && git_q "$SK2" add -A && git_q "$SK2" commit -qm skel2
+git_q "$SK2" remote add origin https://github.com/OSS-Ventures/oss-skeleton.git
+CP2="$SK2/.github/scripts/catalogue-profiles"
+out=$(python3 -I "$CP2" --one template-copy "$TMP/a.json" "$TMP/p-tc2" 2>&1); rc=$?
+check "the template-copy profile checks, after its sync, that the copy holds the seed and a gate.yml that is not tags-only" \
+    '[ "$rc" = 0 ] && grep -q "^--- template-copy: seed check (exit 0)" <<<"$out" && ! grep -q "release_tags" "$TMP/p-tc2/.skeleton/project.json"'
+printf '{"agents-eval": false, "codex": false, "maestro": true, "pipeline": true, "forgets-seed": true}\n' > "$TMP/f.json"
+out=$(python3 -I "$CP2" --one template-copy "$TMP/f.json" "$TMP/p-tc3" 2>&1); rc=$?
+check "…and fails the profile, naming the check, when the sync left the skeleton's own file and a tags-only gate.yml" \
+    '[ "$rc" = 1 ] && grep -q "profile template-copy failed: seed check" <<<"$out" && grep -q "holds a release_tags block" <<<"$out" && grep -q "no pull_request trigger" <<<"$out" && grep -q "tag verdict" <<<"$out"'
+check "…while a skeleton shipping no seed runs no such check (must remain allowed)" '! grep -q "seed check" <<<"$(python3 -I "$CP" --one template-copy "$TMP/a.json" "$TMP/p-tc4" 2>&1)"'
 printf '{"pipeline": true, "release-tags": true, "agents-eval": false}\n' > "$TMP/t.json"
 out=$(python3 -I "$CP" --one tags-only "$TMP/t.json" "$TMP/p-to" 2>&1); rc=$?
 check "the tags-only profile sets skip_pull_requests, renders, and commits it before the harness runs" \
