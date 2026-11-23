@@ -433,17 +433,8 @@ SYNC --adopt-rendered "$TMP/proj"; rc=$?
 check "…while --adopt-rendered with a project-owned config still works (must remain allowed)" \
     '[ $rc -eq 0 ] && [ "$(cat "$TMP/proj/.skeleton/project.json")" = "$FILLED_JSON" ]'
 
-# The preview says whether the seed is used apart from whether the file is written: a project's own file the
-# sync still rewrites (here a schema migration) is written, and the seed is not used, as the real sync does.
-V2_OWN='{"version": 2, "toolchain": {"profiles": {"base": [{"name": "Install", "run": ["make deps"]}]}}}'
-make_tags_skeleton; make_template_copy
-printf '%s\n' "$V2_OWN" > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
-SYNC --preview "$TMP/proj"; rc=$?
-check "the preview of a project-owned file the sync migrates says it would write it, not keep it, and that the seed is not used" \
-    '[ $rc -eq 0 ] && grep -q "would write: .skeleton/project.json (migrated to schema v3)" "$TMP/out" && ! grep -q "would keep: .skeleton/project.json" "$TMP/out" && grep -q "note: .skeleton/project.json is the project.s own.*the seed is not used" "$TMP/out"'
-SYNC "$TMP/proj"; rc=$?
-check "…as the real sync does: migrated, the project's own steps kept, the seed not used" \
-    '[ $rc -eq 0 ] && grep -q "make deps" "$TMP/proj/.skeleton/project.json" && grep -q "\"version\": 3" "$TMP/proj/.skeleton/project.json" && grep -q "kept .skeleton/project.json as the project.s own (the seed was not used" "$TMP/out"'
+# The preview says whether the seed is used apart from whether the file is written: a project's own file is
+# kept, and the seed not used (the pair that has the sync rewrite it, with module answers, is in sync-migrate.test.sh).
 make_tags_skeleton; make_template_copy
 SYNC --preview "$TMP/proj"; rc=$?
 check "…while a replaced file's preview says nothing of a project's own (must remain allowed)" '! grep -q "note: .skeleton/project.json" "$TMP/out"'

@@ -211,10 +211,6 @@ agent lane (`implementer`, `opencode`, `referee`) and of its final gate
 in the make all job, `skip_paths` extends it with SKIP_CONDITION (gate_step_if),
 and a shard's profile with the legs that install it (shard_condition).
 
-A schema v1 or v2 file is refused, naming its migration: `.skeleton/sync`
-rewrites it as part of a sync, and `render migrate --config P` writes the v3
-file to stdout (see Migrating below).
-
 The profiles the gate job renders (NO_CACHE_PROFILES, `base` and `gate`, and
 every shard's profile) turn on no cache — no `uses` of `actions/cache` or a
 sub-action of it, in any letter case, and no `with` key in CACHE_WITH_KEYS
@@ -255,18 +251,13 @@ no U+2028/U+2029 line separator, no byte-order mark, no lone surrogate, no
 character outside YAML's printable set (YAML_PRINTABLE — U+FFFE and U+FFFF
 among them), and no `oss-skeleton:insert`.
 
-Migrating
----------
-`render migrate --config P` reads a v1 or v2 file and writes its v3 form to
-stdout (json.dumps, indent 2, one trailing newline), one `removed <json path>`
-line per dropped key on stderr, exit 0. It is an envelope migration: from v1
-the top-level `command_permissions` and the profiles `implementer`, `opencode`
-and `referee` are dropped whatever they hold, `version` becomes 3, and the
-remainder must then validate as v3 — so a malformed `base` or `gate`, an
-unknown key, a cache in `base` or `gate`, `runs_on`, `shards`, `gate`, `preview`, `action_pins`, `features` or `release_tags` in a file that
-predates them, NaN, a duplicate key or any other version exits 2 naming the
-JSON path and the rule, with nothing on stdout. A v3 file that validates comes
-back byte for byte with an empty stderr; one that does not exits 2.
+Earlier schemas
+---------------
+A `version` 1 or 2 file is refused by `_check_version`, wherever it is read, with the
+one hand edit that fixes it (the message names it); nothing is rewritten for the
+project. `render migrate --config P` is the sync's v3 validator: a v3 file that
+validates comes back on stdout byte for byte with an empty stderr; one that does
+not exits 2 naming the JSON path and the rule.
 
 Slots — the frozen seam the templates are written against
 ---------------------------------------------------------
@@ -445,16 +436,13 @@ import types
 import unicodedata
 
 SCHEMA_VERSION = 3
-RETIRED_SCHEMA_VERSION = 1
-PREVIOUS_SCHEMA_VERSION = 2
 BASE_PROFILE = "base"
 ROLES = ("gate",)
 # The profiles each role renders, in order.
 ROLE_PROFILES = types.MappingProxyType({"gate": (BASE_PROFILE, "gate")})
 PROFILES = (BASE_PROFILE, "gate")
 LANE_PROFILES = ("implementer", "opencode", "referee")
-LANE_PROFILE_MESSAGE = "the retired lane's profile; `.skeleton/sync` migrates v1 away — delete it"
-LANE_TOP_LEVEL = ("command_permissions",)
+LANE_PROFILE_MESSAGE = "the retired lane's profile; delete it"
 RETIRED_PROFILES = types.MappingProxyType(dict.fromkeys(LANE_PROFILES, LANE_PROFILE_MESSAGE) | {
     "final": "the gate job renders `base` then `gate`, so there is no `final` profile to drift from it; delete it",
     "fallback": "a fallback gate runs on fresh runners, each set up by `base` then `gate`, so there is "
@@ -732,12 +720,13 @@ def _check_one_packages_token(profiles, path):
 
 def _check_version(data, path):
     version = data.get("version")
-    if type(version) is int and version == RETIRED_SCHEMA_VERSION:
-        _fail(path, "version", "`version` %d is the retired lane's schema: run the skeleton's `.skeleton/sync`, "
-                               "or `.skeleton/render migrate --config P`" % RETIRED_SCHEMA_VERSION)
-    if type(version) is int and version == PREVIOUS_SCHEMA_VERSION:
-        _fail(path, "version", "`version` %d is the previous schema: run the skeleton's `.skeleton/sync`, "
-                               "or `.skeleton/render migrate --config P`" % PREVIOUS_SCHEMA_VERSION)
+    if type(version) is int and version == 2:
+        _fail(path, "version", "`version` 2 predates schema %d: set `version` to %d; nothing else changes"
+                               % (SCHEMA_VERSION, SCHEMA_VERSION))
+    if type(version) is int and version == 1:
+        _fail(path, "version", "`version` 1 is the retired lane's schema: delete the top-level "
+                               "`command_permissions`, and the profiles `implementer`, `opencode` and `referee` "
+                               "from `toolchain.profiles`, then set `version` to %d" % SCHEMA_VERSION)
     if type(version) is not int or version != SCHEMA_VERSION:
         _fail(path, "version", "`version` must be the integer %d" % SCHEMA_VERSION)
 
@@ -861,8 +850,6 @@ FEATURES = _load_sibling("render_features")
 TAGS = _load_sibling("render_tags")
 # Reads `_steps_lines` and the profiles at call time: it loads before they are defined.
 ON_DEMAND = _load_sibling("render_on_demand")
-# The top-level keys a v1 or v2 file predates: refused there, so a migration never invents them.
-V3_TOP_KEYS = GATE.V3_TOP_KEYS + ("preview", PINS.BLOCK, DOCS.BLOCK, DELIVERY.BLOCK, FEATURES.BLOCK, TAGS.BLOCK)
 
 
 def role_steps(config, role):
@@ -1060,50 +1047,14 @@ def render_all(template_dir, config):
     return tuple(rendered)
 
 
-# --- migration ----------------------------------------------------------------
-
-def _dropped_paths(data):
-    """The JSON paths of the retired lane's keys present in a v1 object, in file order."""
-    paths = [key for key in data if key in LANE_TOP_LEVEL]
-    toolchain = data.get("toolchain")
-    profiles = toolchain.get("profiles") if isinstance(toolchain, dict) else None
-    if isinstance(profiles, dict):
-        paths.extend("toolchain.profiles." + key for key in profiles if key in LANE_PROFILES)
-    return paths
-
-
-def _file_version(data):
-    version = data.get("version") if isinstance(data, dict) else None
-    return version if type(version) is int else None
-
+# --- validation for the sync ----------------------------------------------------
 
 def migrate_config(path, module_answers=True):
-    """(stdout bytes, removed JSON paths) for project.json at `path`.
-
-    A v1 file loses LANE_TOP_LEVEL and LANE_PROFILES whatever they hold; a v1
-    or v2 file becomes version 3 and must then validate, and one that holds a
-    key only v3 has (V3_TOP_KEYS) is refused; a v3 file must validate and is
-    returned byte for byte. Anything else raises RenderError naming the JSON path."""
+    """The bytes of project.json at `path`, once it validates as v3 (an earlier schema, or anything else, raises RenderError naming the JSON path)."""
     raw, data = read_config(path)
-    version = _file_version(data)
-    if version not in (RETIRED_SCHEMA_VERSION, PREVIOUS_SCHEMA_VERSION):
-        # `module_answers` False: the sync is about to apply replacement answers, and `features apply` judges them.
-        validate_config(data, path, module_answers=module_answers)
-        return raw, []
-    for key in V3_TOP_KEYS:
-        if key in data:
-            _fail(path, "(top level)", "unknown key `%s`: a version %d file predates it — set `version` to %d "
-                                       "to use it" % (key, version, SCHEMA_VERSION))
-    lane = version == RETIRED_SCHEMA_VERSION
-    removed = _dropped_paths(data) if lane else []
-    migrated = {key: value for key, value in data.items() if not (lane and key in LANE_TOP_LEVEL)}
-    migrated["version"] = SCHEMA_VERSION
-    toolchain = migrated.get("toolchain")
-    if lane and isinstance(toolchain, dict) and isinstance(toolchain.get("profiles"), dict):
-        profiles = {k: v for k, v in toolchain["profiles"].items() if k not in LANE_PROFILES}
-        migrated["toolchain"] = dict(toolchain, profiles=profiles)
-    validate_config(migrated, path)
-    return (json.dumps(migrated, indent=2, ensure_ascii=False) + "\n").encode("utf-8"), removed
+    # `module_answers` False: the sync is about to apply replacement answers, and `features apply` judges them.
+    validate_config(data, path, module_answers=module_answers)
+    return raw
 
 
 # --- output -----------------------------------------------------------------------
@@ -1169,7 +1120,7 @@ def parse_args(argv):
         parser.add_argument("--config", required=True)
         return "validate", parser.parse_args(argv[1:])
     if argv and argv[0] == "migrate":
-        parser = argparse.ArgumentParser(prog="render migrate", description="Write project.json as schema v3 to stdout.")
+        parser = argparse.ArgumentParser(prog="render migrate", description="Validate project.json as schema v3 and write it to stdout.")
         parser.add_argument("--config", required=True)
         parser.add_argument("--defer-module-answers", action="store_true",
                             help="leave a module answer beside the block it owns to `features apply` (the sync, with --features-from)")
@@ -1185,10 +1136,7 @@ def parse_args(argv):
 def run(argv):
     mode, args = parse_args(argv)
     if mode == "migrate":
-        data, removed = migrate_config(args.config, module_answers=not args.defer_module_answers)
-        for key in removed:
-            print("removed %s" % key, file=sys.stderr)
-        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.write(migrate_config(args.config, module_answers=not args.defer_module_answers))
         return EXIT_OK
     config = load_config(args.config)
     if mode == "validate":

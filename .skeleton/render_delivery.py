@@ -28,7 +28,6 @@ shared helpers through `bind`.
 import argparse
 import importlib.machinery
 import importlib.util
-import json
 import os
 import sys
 
@@ -37,8 +36,9 @@ _fail = _require_object = _refuse_unknown = None
 
 def bind(host):
     """Take the renderer's shared helpers; called once, before `validate_delivery`."""
-    global _fail, _require_object, _refuse_unknown
+    global _fail, _require_object, _refuse_unknown, _check_version
     _fail = host["_fail"]
+    _check_version = host["_check_version"]
     _require_object = host["_require_object"]
     _refuse_unknown = host["_refuse_unknown"]
 
@@ -48,7 +48,6 @@ DEFAULTS = {"min_implement_minutes": 45, "max_implement_minutes": 90,
             "max_production_lines": 1000, "max_risk_production_lines": 400}
 MINUTES_LIMIT = 120
 LINES_MIN, LINES_MAX = 50, 2000
-REQUIRED_VERSION = 3
 EXIT_OK, EXIT_ERROR = 0, 2
 
 
@@ -105,10 +104,7 @@ def limits(render, path):
     _require_object(data, path, "(top level)")
     if BLOCK not in data:
         return dict(DEFAULTS)
-    version = data.get("version")
-    if type(version) is not int or version != REQUIRED_VERSION:
-        _fail(path, BLOCK, "`%s` needs `version` %d, and this file is version %s: run the skeleton's "
-                           "`.skeleton/sync` first" % (BLOCK, REQUIRED_VERSION, json.dumps(version)))
+    _check_version(data, path)
     return validate_delivery(data[BLOCK], path)
 
 

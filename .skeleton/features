@@ -41,7 +41,6 @@ import sys
 import tempfile
 
 EXIT_OK, EXIT_FAIL = 0, 1
-REQUIRED_VERSION = 3
 DEFAULT_CONFIG = os.path.join(".skeleton", "project.json")
 STATUS_TOKENS = {"nouveau": "new", "sens changé": "changed"}
 
@@ -106,12 +105,13 @@ def read_block(path):
     data = read_config(path)
     if data is None or F.BLOCK not in data:
         return None
-    version = data.get("version")
-    if type(version) is not int or version != REQUIRED_VERSION:
-        raise Refusal([F.Problem(F.BLOCK, "`features` needs `version` 3, and this file is version %s: run the "
-                                 "skeleton's `.skeleton/sync` first" % json.dumps(version),
-                                 "« features » exige la `version` 3, et ce fichier est en version %s : lancez "
-                                 "d'abord `.skeleton/sync` du squelette" % json.dumps(version))])
+    try:
+        RENDER._check_version(data, path)
+    except RENDER.RenderError as err:
+        # One owner of the version rule: the renderer's message is the hand edit.
+        raise Refusal([F.Problem(F.BLOCK, str(err),
+                                 "« features » exige la `version` 3 ; corrigez-la à la main, le message en anglais dit comment "
+                                 "(docs/project-json.md § Earlier schemas, refused)")])
     return data[F.BLOCK]
 
 
