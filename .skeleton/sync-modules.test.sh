@@ -141,6 +141,7 @@ make_mod_base() {
     printf 'echo dormant\n' > "$s/tools/codex/dormant.sh"
     printf 'review agent\n' > "$s/tools/review.md"
     printf '{"version": 3, "toolchain": {"profiles": {"base": []}}}\n' > "$s/.skeleton/project.json"
+    mkdir -p "$s/.skeleton/seeded" && cp "$s/.skeleton/project.json" "$s/.skeleton/seeded/project.json"
     printf '{"skeleton": "settings", "required": 1}\n' > "$s/.claude/settings.json"
     printf '{"permissions": {}}\n' > "$s/.skeleton/required-settings.json"
     write_module_settings_stub "$s/.skeleton"

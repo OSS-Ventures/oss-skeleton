@@ -108,6 +108,7 @@ make_gen_skeleton() {
     write_helper_stubs "$s/.skeleton"
     printf 'name: a\nenv:\n  # oss-skeleton:insert toolchain-gate\n' > "$s/.skeleton/templates/wf/a.yml"
     printf '%s\n' "$PH_JSON" > "$s/.skeleton/project.json"
+    mkdir -p "$s/.skeleton/seeded" && printf '%s\n' "$PH_JSON" > "$s/.skeleton/seeded/project.json"
     printf '{"skeleton": "settings"}\n' > "$s/.claude/settings.json"
     printf '{"permissions": {"ask": ["Bash(terraform apply:*)"]}}\n' > "$s/.skeleton/required-settings.json"
     printf '# skeleton:begin\n# skeleton rules\n# skeleton:end\n' > "$s/.codex/rules/default.rules"

@@ -349,16 +349,21 @@ def prefill(slug, catalogue, block, project):
 
     Weak presence counts only for a project with a lock: a template copy holds every
     module's files, so with no lock the files prove nothing and the default stands.
+    So does a json-key signal, which reads .skeleton/project.json: a template copy holds
+    the skeleton's own file, not an answer of the project's.
     """
+    locked = has_lock(project)
     module = catalogue["modules"][slug]
     entry = (block or {}).get(slug)
     if isinstance(entry, dict) and type(entry.get("on")) is bool:
         return {"answer": entry["on"], "today": "oui" if entry["on"] else "non",
                 "signal": "réponse enregistrée", "source": "stored"}
     for signal in module["prefill"].get("strong", []):
+        if signal["kind"] == "json-key" and not locked:
+            continue
         if PROBES[signal["kind"]](signal, project):
             return {"answer": True, "today": "oui", "signal": signal["signal_fr"], "source": "strong"}
-    for signal in module["prefill"].get("weak", []) if has_lock(project) else []:
+    for signal in module["prefill"].get("weak", []) if locked else []:
         if PROBES[signal["kind"]](signal, project):
             return {"answer": True, "today": "oui", "signal": "déjà installé : " + signal["signal_fr"], "source": "weak"}
     return {"answer": module["default"], "today": "inconnu", "signal": "à confirmer", "source": "default"}

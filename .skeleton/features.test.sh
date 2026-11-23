@@ -779,6 +779,28 @@ assert m[\"previews\"][\"prefill\"][\"answer\"] is False and m[\"agents-eval\"][
         'python3 -I -c "
 import json,sys; m={x[\"slug\"]: x for x in json.load(open(sys.argv[1]))[\"modules\"]}
 assert all(m[s][\"prefill\"] == {\"answer\": False, \"today\": \"non\", \"signal\": \"réponse enregistrée\", \"source\": \"stored\"} and m[s][\"status\"] == \"inchangé\" for s in (\"oss-audit\", \"artifact-port\"))" "$TMP/out"'
+    # A json-key signal reads .skeleton/project.json, which a never-synced template copy holds from the
+    # skeleton itself: with no lock it proves nothing, as weak presence proves nothing there.
+    mkdir -p "$TMP/jsoncopy/.skeleton"
+    printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"skip_pull_requests": true}, "preview": {}}\n' > "$TMP/jsoncopy/.skeleton/project.json"
+    real questions --project "$TMP/jsoncopy" --format json
+    check "pre-fill: with no lock, a release_tags or preview block in project.json is no signal (the default stands)" \
+        'python3 -I -c "
+import json,sys; m={x[\"slug\"]: x for x in json.load(open(sys.argv[1]))[\"modules\"]}
+assert all(m[s][\"prefill\"] == {\"answer\": False, \"today\": \"inconnu\", \"signal\": \"à confirmer\", \"source\": \"default\"} for s in (\"release-tags\", \"previews\"))" "$TMP/out"'
+    printf 'source %040d\n' 0 > "$TMP/jsoncopy/.skeleton/lock"
+    real questions --project "$TMP/jsoncopy" --format json
+    check "…and with a lock the same blocks are the strong signal, yes (must remain allowed)" \
+        'python3 -I -c "
+import json,sys; m={x[\"slug\"]: x for x in json.load(open(sys.argv[1]))[\"modules\"]}
+assert all(m[s][\"prefill\"][\"answer\"] is True and m[s][\"prefill\"][\"source\"] == \"strong\" for s in (\"release-tags\", \"previews\"))" "$TMP/out"'
+    rm -f "$TMP/jsoncopy/.skeleton/lock"
+    printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"skip_pull_requests": true}, "features": {"release-tags": {"on": true, "rev": 1}}}\n' > "$TMP/jsoncopy/.skeleton/project.json"
+    real questions --project "$TMP/jsoncopy" --format json
+    check "…and with no lock a stored answer is still stored (must remain allowed)" \
+        'python3 -I -c "
+import json,sys; m={x[\"slug\"]: x for x in json.load(open(sys.argv[1]))[\"modules\"]}
+assert m[\"release-tags\"][\"prefill\"] == {\"answer\": True, \"today\": \"oui\", \"signal\": \"réponse enregistrée\", \"source\": \"stored\"}" "$TMP/out"'
     real questions --project "$TMP/empty" --format text
     check "the card shows the example line, after what the module installs" \
         '[ "$(grep -c "^Par exemple : " "$TMP/out")" -eq 17 ] && grep -A1 "^Ce que ça installe : " "$TMP/out" | grep -q "^Par exemple : "'

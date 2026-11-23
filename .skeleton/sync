@@ -116,6 +116,9 @@ BEGIN='<!-- skeleton:begin'
 END='<!-- skeleton:end'
 LOCK=.skeleton/lock
 PROJECT_JSON=.skeleton/project.json
+# What a project's project.json starts from: never the skeleton's own file of the
+# same name, which configures the skeleton itself.
+PROJECT_JSON_SEED=.skeleton/seeded/project.json
 TEMPLATES=.skeleton/templates
 UPSTREAM=.skeleton/upstream
 REQUIRED_SETTINGS=.skeleton/required-settings.json
@@ -850,8 +853,24 @@ SHALLOW=$(git -C "$SRC" rev-parse --is-shallow-repository 2>/dev/null || echo fa
 # back unchanged, so the common sync names it nowhere. Every later read of the config goes through
 # $CONFIG, which is the migrated copy while one is pending.
 CONFIG=$DST/$PROJECT_JSON
-present "$PROJECT_JSON" || CONFIG=$TREE/$PROJECT_JSON
-GEN_PROJECT_JSON="" MIGRATE_REPORT="" MIGRATED_FROM="" MIGRATED=""
+GEN_PROJECT_JSON="" MIGRATE_REPORT="" MIGRATED_FROM="" MIGRATED="" SEED_REPLACED="" SEED_SHALLOW_KEPT=""
+if ! present "$PROJECT_JSON"; then
+    [ -f "$TREE/$PROJECT_JSON_SEED" ] || ! is_seeded "$PROJECT_JSON" \
+        || die "the skeleton seeds $PROJECT_JSON but ships no $PROJECT_JSON_SEED to seed it from"
+    CONFIG=$TREE/$PROJECT_JSON_SEED
+elif [ -n "$FIRST_SYNC" ] && [ -f "$DST/$PROJECT_JSON" ] && ! through_symlink "$PROJECT_JSON" \
+    && [ -f "$TREE/$PROJECT_JSON_SEED" ] && ! cmp -s "$TREE/$PROJECT_JSON_SEED" "$DST/$PROJECT_JSON"; then
+    # A never-synced template copy: no lock, and a regular file holding bytes this skeleton shipped at
+    # the path (its own file, an older one) is the skeleton's, not the project's: the seed replaces it,
+    # through the same generated-file path as the migration below.
+    if skeleton_bytes "$PROJECT_JSON"; then
+        cp "$TREE/$PROJECT_JSON_SEED" "$GEN/project.seed.json"
+        GEN_PROJECT_JSON=$GEN/project.seed.json SEED_REPLACED=1
+        CONFIG=$GEN_PROJECT_JSON
+    elif [ "$SHALLOW" = true ]; then
+        SEED_SHALLOW_KEPT=1
+    fi
+fi
 if [ ${#RENDERED[@]} -gt 0 ] && present "$PROJECT_JSON"; then
     through_symlink "$PROJECT_JSON" && die "$PROJECT_JSON: a symlink sits on its path in the target — the config is read from the repository only; replace the link first"
     [ -x "$TREE/.skeleton/render" ] || die "the skeleton has no executable .skeleton/render to migrate $PROJECT_JSON with"
@@ -1436,7 +1455,8 @@ if [ "$PREVIEW" -eq 1 ]; then
     [ -z "$GEN_SETTINGS" ] || echo "  would write: $SETTINGS (merged)"
     [ -z "$GEN_CODEX" ] || echo "  would write: $CODEX (merged)"
     [ -z "$GEN_GITIGNORE" ] || echo "  would write: $GITIGNORE (merged)"
-    [ -z "$GEN_PROJECT_JSON" ] || echo "  would write: $PROJECT_JSON${FEATURES_APPLIED:+ (the module answers recorded)}${MIGRATED:+ (migrated to schema v3)}"
+    [ -z "$GEN_PROJECT_JSON" ] || echo "  would write: $PROJECT_JSON${SEED_REPLACED:+ (replaced by the seed $PROJECT_JSON_SEED: this never-synced template copy held a file the skeleton shipped)}${FEATURES_APPLIED:+ (the module answers recorded)}${MIGRATED:+ (migrated to schema v3)}"
+    [ -z "$SEED_SHALLOW_KEPT" ] || echo "  would keep: $PROJECT_JSON (the skeleton checkout is shallow, so the history scan was incomplete and this may still be a skeleton copy: clone the skeleton fully and sync again)"
     for f in ${SEEDED[@]+"${SEEDED[@]}"}; do present "$f" || echo "  would write: $f (seeded, absent here)"; done
     if [ ! -f "$DST/AGENTS.md" ] || ! has_markers "$DST/AGENTS.md" || ! block "$DST/AGENTS.md" | cmp -s - "$BLOCK_FILE"; then
         echo "  would write: AGENTS.md (the skeleton block)"
@@ -1553,9 +1573,10 @@ done
 [ -z "$GEN_PROJECT_JSON" ] || stage "$PROJECT_JSON" "$GEN_PROJECT_JSON"
 review=()
 for f in ${SEEDED[@]+"${SEEDED[@]}"}; do
+    from=$TREE/$f; [ "$f" != "$PROJECT_JSON" ] || from=$TREE/$PROJECT_JSON_SEED
     if ! present "$f"; then
-        stage "$f" "$TREE/$f"
-    elif [ -L "$DST/$f" ] || ! cmp -s "$TREE/$f" "$DST/$f"; then
+        stage "$f" "$from"
+    elif [ -L "$DST/$f" ] || ! cmp -s "$from" "$DST/$f"; then
         review+=("$f")
     fi
 done
@@ -1886,6 +1907,8 @@ if [ ${#review[@]} -gt 0 ]; then
         fi
     done
 fi
+[ -z "$SEED_REPLACED" ] || echo "sync: $PROJECT_JSON: a never-synced template copy held a file the skeleton shipped, replaced by the seed $PROJECT_JSON_SEED"
+[ -z "$SEED_SHALLOW_KEPT" ] || echo "sync: kept $PROJECT_JSON: the skeleton checkout is shallow, so the history scan was incomplete and this may still be a skeleton copy: clone the skeleton fully and sync again"
 [ -z "$FEATURES_APPLIED" ] || echo "sync: $PROJECT_JSON: the module answers in $FEATURES_FROM were recorded in its features key; modules on: $FEATURES_ON"
 while IFS=$'\t' read -r slug n; do
     [ -n "$n" ] && echo "sync: module $slug is off: $n of its files still ship, unused — scripts and docs nothing loads; only its active files are withheld (docs/sync.md § Modules)"
