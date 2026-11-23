@@ -1243,7 +1243,8 @@ done < "$GEN/skonly-unlocked"
 # A removed path is one the lock walk below deletes (a skeleton-only path the lock records and the file
 # still holds the stamped bytes) or the preflight above sorted GO; the files scanned are the tracked
 # regular ones (never a symlink, a FIFO or a device: reading `/dev/zero` through a link never ends) that
-# are neither removed nor the skeleton's own, AGENTS.md apart (its block is the skeleton's). Nothing is
+# are neither removed nor the skeleton's own; AGENTS.md is scanned outside its skeleton block only (the
+# block is the skeleton's, § Project and any tail are the project's), line numbers kept. Nothing is
 # refused or edited: the human reads the list. Sets CITED (`<file>TAB<line>:<path>` lines) or CITE_FAILED.
 CITED="" CITE_FAILED=""
 cited_lines() {
@@ -1275,14 +1276,27 @@ cited_lines() {
     while IFS= read -r path; do
         [ -f "$DST/$path" ] && [ ! -L "$DST/$path" ] && printf '%s\n' "$path" >> "$GEN/candidates"
     done < "$GEN/candidates0"
-    [ -s "$GEN/candidates" ] || return 0
-    # grep exits 1 for no match and 2 or more for a failure; the wrapper turns only the latter into xargs' own failure.
-    if (cd "$DST" && tr '\n' '\0' < "$GEN/candidates" \
-            | xargs -0 sh -c 'grep -IonH --null -F -f "$0" -- "$@"; rc=$?; [ "$rc" -le 1 ] || exit 255' "$GEN/removed") > "$GEN/cited.raw" 2>/dev/null; then
-        CITED=$(tr '\0' '\t' < "$GEN/cited.raw" | sort -u)
-    else
-        CITE_FAILED=1
+    local agents_scan=""
+    if [ -f "$DST/AGENTS.md" ] && [ ! -L "$DST/AGENTS.md" ]; then
+        # The skeleton block's lines blanked, not cut, so a line number stays the file's own.
+        awk -v b="$BEGIN" -v e="$END" 'index($0, b) == 1 { on = 1 } { if (on) print ""; else print } index($0, e) == 1 { on = 0 }' \
+            "$DST/AGENTS.md" > "$GEN/agents-outside"
+        agents_scan=1
     fi
+    [ -s "$GEN/candidates" ] || [ -n "$agents_scan" ] || return 0
+    # grep exits 1 for no match and 2 or more for a failure; the wrapper turns only the latter into xargs' own failure.
+    : > "$GEN/cited.raw"
+    if [ -s "$GEN/candidates" ] && ! (cd "$DST" && tr '\n' '\0' < "$GEN/candidates" \
+            | xargs -0 sh -c 'grep -IonH --null -F -f "$0" -- "$@"; rc=$?; [ "$rc" -le 1 ] || exit 255' "$GEN/removed") > "$GEN/cited.raw" 2>/dev/null; then
+        CITE_FAILED=1
+        return 0
+    fi
+    if [ -n "$agents_scan" ]; then
+        rc=0; grep -In -o -F -f "$GEN/removed" "$GEN/agents-outside" > "$GEN/agents.cited" 2>/dev/null || rc=$?
+        if [ "$rc" -gt 1 ]; then CITE_FAILED=1; return 0; fi
+        awk '{ printf "AGENTS.md\t%s\n", $0 }' "$GEN/agents.cited" >> "$GEN/cited.raw"
+    fi
+    CITED=$(tr '\0' '\t' < "$GEN/cited.raw" | sort -u)
 }
 cited_lines
 print_cited() {

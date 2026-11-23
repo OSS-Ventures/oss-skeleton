@@ -141,6 +141,15 @@ SYNC "$TMP/proj"; rc=$?
 check "…and the real run lists the same and keeps the edited file (must remain allowed)" \
     '[ $rc -eq 0 ] && grep -qxF "  we:ird.mk:1: tools/t2.test.sh" "$TMP/out" && ! grep -q "we:ird.mk:2" "$TMP/out" && grep -qx edited "$TMP/proj/tools/t3.test.sh"'
 
+# AGENTS.md is scanned outside its skeleton block only, line numbers kept: § Project and a tail are the
+# project's, the block is not.
+reclassified 3
+printf '# AGENTS.md\n\n## Project\n\nRun tools/t2.test.sh before pushing.\n\n<!-- skeleton:begin -->\n## Rules\n\nsee tools/t2.test.sh\n<!-- skeleton:end -->\n\ntail: tools/t1.test.sh\n' > "$TMP/proj/AGENTS.md"
+commit_all "$TMP/proj"
+SYNC --preview "$TMP/proj"; rc=$?
+check "AGENTS.md: a § Project line and a tail citing removed suites are named with their own line numbers, the skeleton block's citation is not" \
+    '[ $rc -eq 0 ] && grep -qxF "  AGENTS.md:5: tools/t2.test.sh" "$TMP/out" && grep -qxF "  AGENTS.md:13: tools/t1.test.sh" "$TMP/out" && ! grep -q "AGENTS.md:10:" "$TMP/out"'
+
 # A template copy has no lock: the skeleton's own files in it, owned and about to be overwritten, are not the
 # project's references; its own files still are.
 make_skeleton
