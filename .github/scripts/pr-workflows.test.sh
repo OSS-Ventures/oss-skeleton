@@ -184,22 +184,43 @@ out=$(PR_WORKFLOWS_NO_YAML=1 python3 -I "$dir/.github/scripts/pr-workflows" main
 grep -qx 'pr-workflows: PyYAML missing' "$dir/err" && ok "stderr says PyYAML missing" || bad "stderr: $(cat "$dir/err")"
 
 echo "pr-workflows: PyYAML in the user site only"
-# `-I` drops the user site; the helper looks there last. HOME places the user site, so a fake one is
-# built under a fake HOME; `-S` hides the real site-packages, leaving only that fake user site.
-YAML_DIR=$(python3 -c 'import os, yaml; print(os.path.dirname(yaml.__file__))' 2>/dev/null)
-user_home=$(mktemp -d "$TMP/home.XXXXXX")
-user_site=$(HOME="$user_home" PYTHONUSERBASE= python3 -c 'import site; print(site.getusersitepackages())')
+# `-I` drops the user site; the helper looks there last, and only outside the checkout and the working
+# directory. PYTHONUSERBASE places the user site, so every run here sets one of its own, explicitly: the
+# caller's exported value never reaches these cases. `-S` hides the real site-packages. The probes run from
+# `/`, never the checkout, so a checkout-local yaml.py cannot stand in for PyYAML.
+YAML_DIR=$(cd / && python3 -c'import os, yaml; print(os.path.dirname(yaml.__file__))' 2>/dev/null)
+site_of() { (cd / && PYTHONUSERBASE="$1" python3 -I -c 'import site; print(site.getusersitepackages())'); }
+yaml_runs() {  # <user base> <working dir> <script dir>: the helper under -I -S, one fixture workflow g.yml
+    (cd "$2" && PYTHONUSERBASE="$1" MARK="$2/planted" python3 -I -S "$3/pr-workflows" main 2>"$2/err")
+}
 dir=$(mktemp -d "$TMP/case.XXXXXX"); fixture "$dir"
+neutral=$(mktemp -d "$TMP/neutral.XXXXXX")
 printf 'on: [pull_request]\njobs: {}\n' > "$dir/.github/workflows/g.yml"
-out=$(HOME="$user_home" python3 -I -S "$dir/.github/scripts/pr-workflows" main 2>"$dir/err"); rc=$?
-{ [ "$rc" -eq 2 ] && grep -qx 'pr-workflows: PyYAML missing' "$dir/err"; } && ok "no PyYAML anywhere stays exit 2 (must remain refused)" || bad "rc=$rc err=$(cat "$dir/err")"
-if [ -n "$YAML_DIR" ] && mkdir -p "$user_site" && cp -R "$YAML_DIR" "$user_site/yaml"; then
-    out=$(HOME="$user_home" python3 -I -S "$dir/.github/scripts/pr-workflows" main 2>"$dir/err"); rc=$?
-    { [ "$rc" -eq 0 ] && [ "$out" = "g.yml" ]; } && ok "PyYAML found in the user site is used" || bad "rc=$rc out=$out err=$(cat "$dir/err")"
+empty_base=$TMP/empty-base
+out=$(yaml_runs "$empty_base" "$neutral" "$dir/.github/scripts"); rc=$?
+{ [ "$rc" -eq 2 ] && grep -qx 'pr-workflows: PyYAML missing' "$neutral/err"; } && ok "no PyYAML anywhere stays exit 2 (must remain refused)" || bad "rc=$rc err=$(cat "$neutral/err")"
+if [ -n "$YAML_DIR" ]; then
+    user_base=$TMP/user-base; user_site=$(site_of "$user_base")
+    mkdir -p "$user_site" && cp -R "$YAML_DIR" "$user_site/yaml"
+    out=$(yaml_runs "$user_base" "$neutral" "$dir/.github/scripts"); rc=$?
+    { [ "$rc" -eq 0 ] && [ "$out" = "g.yml" ]; } && ok "PyYAML found in a user site outside the checkout is used (must remain allowed)" || bad "rc=$rc out=$out err=$(cat "$neutral/err")"
     printf 'import os\nopen(os.environ["MARK"], "w").close()\n' > "$dir/.github/scripts/yaml.py"
     cp "$dir/.github/scripts/yaml.py" "$dir/yaml.py"
-    out=$(cd "$dir" && MARK="$dir/planted" HOME="$user_home" python3 -I -S "$dir/.github/scripts/pr-workflows" main 2>"$dir/err"); rc=$?
-    { [ "$rc" -eq 0 ] && [ "$out" = "g.yml" ] && [ ! -e "$dir/planted" ]; } && ok "a yaml.py beside the script and in the working directory never runs" || bad "rc=$rc out=$out planted=$([ -e "$dir/planted" ] && echo yes)"
+    out=$(yaml_runs "$user_base" "$dir" "$dir/.github/scripts"); rc=$?
+    { [ "$rc" -eq 0 ] && [ "$out" = "g.yml" ] && [ ! -e "$dir/planted" ]; } && ok "-I keeps a yaml.py beside the script and in the working directory off the import path" || bad "rc=$rc out=$out planted=$([ -e "$dir/planted" ] && echo yes)"
+    rm "$dir/.github/scripts/yaml.py" "$dir/yaml.py"
+    # A PYTHONUSERBASE inside the checkout: the fallback must not take modules from there.
+    in_base=$dir/in-base; in_site=$(site_of "$in_base"); mkdir -p "$in_site"
+    printf 'import os\nopen(os.environ["MARK"], "w").close()\n' > "$in_site/yaml.py"
+    out=$(yaml_runs "$in_base" "$neutral" "$dir/.github/scripts"); rc=$?
+    { [ "$rc" -eq 2 ] && [ ! -e "$neutral/planted" ]; } && ok "a user site inside the checkout is never imported from: exit 2 (must remain refused)" || bad "rc=$rc planted=$([ -e "$neutral/planted" ] && echo yes)"
+    # …nor one inside the working directory, nor a relative one.
+    cwd_dir=$(mktemp -d "$TMP/cwd.XXXXXX"); cwd_base=$cwd_dir/cwd-base; cwd_site=$(site_of "$cwd_base"); mkdir -p "$cwd_site"
+    cp -R "$YAML_DIR" "$cwd_site/yaml"
+    out=$(yaml_runs "$cwd_base" "$cwd_dir" "$dir/.github/scripts"); rc=$?
+    [ "$rc" -eq 2 ] && ok "a user site inside the working directory is refused: exit 2 (must remain refused)" || bad "rc=$rc out=$out"
+    out=$(yaml_runs "cwd-base" "$cwd_dir" "$dir/.github/scripts"); rc=$?
+    [ "$rc" -eq 2 ] && ok "a relative user base is refused: exit 2 (must remain refused)" || bad "rc=$rc out=$out"
 else
     bad "no PyYAML to copy into the fake user site"
 fi

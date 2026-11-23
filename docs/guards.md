@@ -748,10 +748,13 @@ not trust: `gate.yml` runs `python3 -m pip` from `runner.temp` (a `pip.py` at a
 pull request's root would otherwise run there), the workflow suite runs from
 `/`, and `make doctor` probes PyYAML from `/`.
 
-`.github/scripts/pr-workflows` runs as `python3 -I`, which drops the user site where `pip install --user`
-puts PyYAML, so it looks there last: the directory is appended to the end of `sys.path`, only when it exists,
-never read from `PYTHONPATH`, and the script's own directory leaves the path first, so a planted `yaml.py`
-never runs. The `make doctor` probe sees the same user site.
+`.github/scripts/pr-workflows` runs as `python3 -I`, in every documented call. `-I` keeps the script's own
+directory and the working directory off `sys.path`, so a `yaml.py` beside the script or in the checkout is
+never imported, and it also drops the user site where `pip install --user` puts PyYAML. The script therefore
+looks there last: the directory is appended to the end of `sys.path`, only when it exists, never read from
+`PYTHONPATH`. `PYTHONUSERBASE`, like `PYTHONPATH`, is the environment's, so the fallback honours it only
+outside the checkout: a relative user site, or one inside the checkout or the working directory, is refused
+and the script exits 2 "PyYAML missing". The `make doctor` probe sees the same user site.
 
 ## The floor: what the Bash guards refuse because they cannot read it
 
