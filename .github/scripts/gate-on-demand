@@ -28,8 +28,8 @@
 #                            code. The script never sends a failed state: it would override a valid local success
 #                            on the same SHA. A red or moved run posts nothing; re-dispatch after a move.
 #
-# MAKE_ALL_RESULT is the gate job's, which runs the flake check (make flake-check, skipped when make flake-ready refuses)
-# before make all: a red flake check withholds the status like a red make all.
+# MAKE_ALL_RESULT is the gate job's, which runs the flake check (make flake-check, skipped when make flake-ready refuses; not run at all
+# under release_tags.skip_on_demand_flake_check) before make all: a red flake check withholds the status like a red make all.
 #
 # Inputs, from the environment only. resolve: GATE_ON_DEMAND_PR, DEFAULT_BRANCH, GH_TOKEN, GITHUB_REPOSITORY,
 # GITHUB_REF, GITHUB_SHA, GITHUB_OUTPUT. post: RESOLVE_RESULT, HARNESS_RESULT, MAKE_ALL_RESULT, TESTED_SHA, PR_NUMBER,
