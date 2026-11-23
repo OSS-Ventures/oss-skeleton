@@ -116,6 +116,9 @@ BEGIN='<!-- skeleton:begin'
 END='<!-- skeleton:end'
 LOCK=.skeleton/lock
 PROJECT_JSON=.skeleton/project.json
+# What a project's project.json starts from: never the skeleton's own file of the
+# same name, which configures the skeleton itself.
+PROJECT_JSON_SEED=.skeleton/seeded/project.json
 TEMPLATES=.skeleton/templates
 UPSTREAM=.skeleton/upstream
 REQUIRED_SETTINGS=.skeleton/required-settings.json
@@ -801,6 +804,50 @@ for f in $CODEX; do UPSTREAM_COPIES+=("$UPSTREAM/$f"); done
 
 
 # --- preflight: refuse before writing anything ------------------------------
+# What the lock and the skeleton's history say about the target, read before
+# the config is chosen (the never-synced template copy's file is judged by them).
+# The lock is read below, before refuse_writes looks at any path: a link or a
+# special file there is refused first, never read.
+through_symlink "$LOCK" && die "$LOCK: a symlink sits on its path in the target — the sync would write outside the repository; replace the link first"
+{ ! present "$LOCK" || [ -f "$DST/$LOCK" ]; } \
+    || die "$LOCK: something other than a file sits at this path — move it, then sync again"
+OLD_LOCK=$(lock_entries "$DST/$LOCK")
+# No lock yet: a first sync, which ends by naming the steps a sync cannot take. A lock is what
+# `make doctor` and .skeleton/features call one: a regular file with a `source <40 hex>` line, so
+# an empty or source-less file is no lock here either.
+FIRST_SYNC=1
+LC_ALL=C grep -qxE 'source [0-9a-f]{40}' "$DST/$LOCK" 2>/dev/null && FIRST_SYNC=""
+# The skeleton commit the project last synced from: the lock is the project's
+# text, so only a full hex sha is believed.
+OLD_SOURCE=$( { grep -m1 '^source ' "$DST/$LOCK" 2>/dev/null || true; } | cut -d' ' -f2)
+case "$OLD_SOURCE" in *[!0-9a-f]*) OLD_SOURCE="" ;; esac
+[ ${#OLD_SOURCE} -eq 40 ] || OLD_SOURCE=""
+
+# The target's file is bytes a skeleton shipped: the commit being synced, or
+# any commit before it that touched the path, or the one the lock names — a
+# seeded copy nobody edited, a template copy's file from the commit it was
+# made at, lock or none.
+# The skeleton path is the target's unless given: a Codex upstream copy sits
+# at .skeleton/upstream/<path> here and at <path> in the skeleton.
+skeleton_bytes() {  # <target path> [<skeleton path>]
+    local have skel=${2:-$1}
+    [ -f "$TREE/$skel" ] && cmp -s "$TREE/$skel" "$DST/$1" && return 0
+    have=$(git -C "$SRC" hash-object --no-filters -- "$DST/$1") || return 1
+    history_holds "$skel" "$have"
+}
+history_holds() {  # <path> <blob id> — that commit list's blob of <path> is it
+    local c blob
+    while read -r c; do
+        blob=$(git -C "$SRC" rev-parse -q --verify "$c:$1" 2>/dev/null) || continue
+        [ "$blob" = "$2" ] && return 0
+    done < <(git -C "$SRC" log --full-history --format=%H "$SOURCE_SHA" -- "$1"
+             [ -z "$OLD_SOURCE" ] || echo "$OLD_SOURCE")
+    return 1
+}
+
+# A shallow skeleton checkout holds part of the history, so a history match can miss.
+SHALLOW=$(git -C "$SRC" rev-parse --is-shallow-repository 2>/dev/null || echo false)
+
 # What this run will actually write: every owned path, the seeded ones that are
 # absent (a present one is only compared, so a project's symlink there is its
 # own business), AGENTS.md and the lock. The merged files join once generating
@@ -814,8 +861,28 @@ for f in $CODEX; do UPSTREAM_COPIES+=("$UPSTREAM/$f"); done
 # back unchanged, so the common sync names it nowhere. Every later read of the config goes through
 # $CONFIG, which is the migrated copy while one is pending.
 CONFIG=$DST/$PROJECT_JSON
-present "$PROJECT_JSON" || CONFIG=$TREE/$PROJECT_JSON
-GEN_PROJECT_JSON="" MIGRATE_REPORT="" MIGRATED_FROM="" MIGRATED=""
+GEN_PROJECT_JSON="" MIGRATE_REPORT="" MIGRATED_FROM="" MIGRATED="" SEED_REPLACED="" SEED_OWN_KEPT=""
+if ! present "$PROJECT_JSON"; then
+    [ -f "$TREE/$PROJECT_JSON_SEED" ] || ! is_seeded "$PROJECT_JSON" \
+        || die "the skeleton seeds $PROJECT_JSON but ships no $PROJECT_JSON_SEED to seed it from"
+    CONFIG=$TREE/$PROJECT_JSON_SEED
+elif [ -n "$FIRST_SYNC" ] && [ -f "$DST/$PROJECT_JSON" ] && ! through_symlink "$PROJECT_JSON" \
+    && [ -f "$TREE/$PROJECT_JSON_SEED" ] && ! cmp -s "$TREE/$PROJECT_JSON_SEED" "$DST/$PROJECT_JSON"; then
+    # A never-synced template copy: no lock, and a regular file holding bytes this skeleton shipped at
+    # the path (its own file, an older one) is the skeleton's, not the project's: the seed replaces it,
+    # through the same generated-file path as the migration below.
+    if skeleton_bytes "$PROJECT_JSON"; then
+        cp "$TREE/$PROJECT_JSON_SEED" "$GEN/project.seed.json"
+        GEN_PROJECT_JSON=$GEN/project.seed.json SEED_REPLACED=1
+        CONFIG=$GEN_PROJECT_JSON
+    elif [ "$SHALLOW" = true ]; then
+        # The history cannot say whether this is an older skeleton file; a sync that went on would write
+        # the lock, and the retry would no longer be a first sync, so the replacement would never run.
+        die "$PROJECT_JSON differs from the seed and matches no version this skeleton checkout holds, and the checkout is shallow, so the history scan was incomplete: it may be a never-synced template copy's file of an older skeleton commit. Clone the skeleton fully (git fetch --unshallow) and sync again. Nothing was written."
+    else
+        SEED_OWN_KEPT=1
+    fi
+fi
 if [ ${#RENDERED[@]} -gt 0 ] && present "$PROJECT_JSON"; then
     through_symlink "$PROJECT_JSON" && die "$PROJECT_JSON: a symlink sits on its path in the target — the config is read from the repository only; replace the link first"
     [ -x "$TREE/.skeleton/render" ] || die "the skeleton has no executable .skeleton/render to migrate $PROJECT_JSON with"
@@ -875,7 +942,7 @@ $(cat "$GEN/fpending")"
     # `<slug>\t<new|changed>` a line: shown as `slug (new), …`.
     pending=$(printf '%s\n' "$pending" | awk -F'\t' 'NF { printf "%s%s (%s)", (n++ ? ", " : ""), $1, ($2 == "" ? "new" : $2) }')
     if [ -n "$pending" ]; then
-        questions=$(features "$FEATURES_CLI" questions --project "$DST" --config "$CONFIG" --format text 2>&1) \
+        questions=$(features "$FEATURES_CLI" questions --project "$DST" --config "$CONFIG" --skeleton-root "$SRC" --format text 2>&1) \
             || die "modules await an answer ($pending), and their questions could not be printed — nothing was written:
 $questions"
         shape=$(catalogue_slugs "$CATALOGUE" | awk 'BEGIN { printf "{" } { printf "%s\"%s\": true|false", (NR > 1 ? ", " : ""), $0 } END { printf "}" }')
@@ -996,15 +1063,6 @@ while read -r was path; do
 done <<< "$(lock_entries "$DST/$LOCK")"
 
 # --- preflight: generate everything, still writing nothing -------------------
-OLD_LOCK=$(lock_entries "$DST/$LOCK")
-# No lock yet: a first sync, which ends by naming the steps a sync cannot take.
-FIRST_SYNC=""; [ -f "$DST/$LOCK" ] || FIRST_SYNC=1
-# The skeleton commit the project last synced from: the lock is the project's
-# text, so only a full hex sha is believed.
-OLD_SOURCE=$( { grep -m1 '^source ' "$DST/$LOCK" 2>/dev/null || true; } | cut -d' ' -f2)
-case "$OLD_SOURCE" in *[!0-9a-f]*) OLD_SOURCE="" ;; esac
-[ ${#OLD_SOURCE} -eq 40 ] || OLD_SOURCE=""
-
 lock_stamp_of() {  # <path> → its stamp in the previous lock, or nothing
     local st p
     while read -r st p; do
@@ -1025,28 +1083,6 @@ loader.exec_module(mod)
 config = mod.load_config(sys.argv[2])
 sys.exit(0 if any(steps for _, steps in mod.gate_leg_steps(config)) else 1)
 PY
-}
-
-# The target's file is bytes a skeleton shipped: the commit being synced, or
-# any commit before it that touched the path, or the one the lock names — a
-# seeded copy nobody edited, a template copy's file from the commit it was
-# made at, lock or none.
-# The skeleton path is the target's unless given: a Codex upstream copy sits
-# at .skeleton/upstream/<path> here and at <path> in the skeleton.
-skeleton_bytes() {  # <target path> [<skeleton path>]
-    local have skel=${2:-$1}
-    [ -f "$TREE/$skel" ] && cmp -s "$TREE/$skel" "$DST/$1" && return 0
-    have=$(git -C "$SRC" hash-object --no-filters -- "$DST/$1") || return 1
-    history_holds "$skel" "$have"
-}
-history_holds() {  # <path> <blob id> — that commit list's blob of <path> is it
-    local c blob
-    while read -r c; do
-        blob=$(git -C "$SRC" rev-parse -q --verify "$c:$1" 2>/dev/null) || continue
-        [ "$blob" = "$2" ] && return 0
-    done < <(git -C "$SRC" log --full-history --format=%H "$SOURCE_SHA" -- "$1"
-             [ -z "$OLD_SOURCE" ] || echo "$OLD_SOURCE")
-    return 1
 }
 
 # Turning a module off retires its active files the project still holds
@@ -1122,6 +1158,9 @@ fi
 if [ "$ADOPT" -eq 1 ] && ! present "$PROJECT_JSON"; then
     die "--adopt-rendered overwrites with what $PROJECT_JSON renders, so it needs the project's own (schema v3, empty profiles allowed) — create it first; nothing was written"
 fi
+if [ "$ADOPT" -eq 1 ] && [ -n "$SEED_REPLACED" ]; then
+    die "--adopt-rendered overwrites with what $PROJECT_JSON renders, but this template copy's file is the skeleton's own and the sync is replacing it with the seed, which is no config of the project's. Write the project's own $PROJECT_JSON first (its toolchain steps, schema v3; an edited file is kept as the project's own), verify a render against the workflow, then sync again; nothing was written"
+fi
 
 if [ ${#RENDERED[@]} -gt 0 ]; then
     collect_templates "$TREE" "$GEN/tpl"
@@ -1139,7 +1178,6 @@ fi
 # holds bytes of a skeleton commit — or the human passed --adopt-rendered,
 # which needs a project.json of the project's own to be `present` (above), a
 # seeded placeholder included. No guessing what the project meant.
-SHALLOW=$(git -C "$SRC" rev-parse --is-shallow-repository 2>/dev/null || echo false)
 ADOPTED=()
 for p in ${RENDERED[@]+"${RENDERED[@]}"}; do
     present "$p" || continue
@@ -1432,7 +1470,8 @@ if [ "$PREVIEW" -eq 1 ]; then
     [ -z "$GEN_SETTINGS" ] || echo "  would write: $SETTINGS (merged)"
     [ -z "$GEN_CODEX" ] || echo "  would write: $CODEX (merged)"
     [ -z "$GEN_GITIGNORE" ] || echo "  would write: $GITIGNORE (merged)"
-    [ -z "$GEN_PROJECT_JSON" ] || echo "  would write: $PROJECT_JSON${FEATURES_APPLIED:+ (the module answers recorded)}${MIGRATED:+ (migrated to schema v3)}"
+    [ -z "$GEN_PROJECT_JSON" ] || echo "  would write: $PROJECT_JSON${SEED_REPLACED:+ (replaced by the seed $PROJECT_JSON_SEED: this never-synced template copy held a file the skeleton shipped)}${FEATURES_APPLIED:+ (the module answers recorded)}${MIGRATED:+ (migrated to schema v3)}"
+    [ -z "$SEED_OWN_KEPT" ] || echo "  note: $PROJECT_JSON is the project's own (it matches no version the skeleton shipped), so the seed is not used; a never-synced copy checked out with CRLF line ends looks the same: check it"
     for f in ${SEEDED[@]+"${SEEDED[@]}"}; do present "$f" || echo "  would write: $f (seeded, absent here)"; done
     if [ ! -f "$DST/AGENTS.md" ] || ! has_markers "$DST/AGENTS.md" || ! block "$DST/AGENTS.md" | cmp -s - "$BLOCK_FILE"; then
         echo "  would write: AGENTS.md (the skeleton block)"
@@ -1549,9 +1588,10 @@ done
 [ -z "$GEN_PROJECT_JSON" ] || stage "$PROJECT_JSON" "$GEN_PROJECT_JSON"
 review=()
 for f in ${SEEDED[@]+"${SEEDED[@]}"}; do
+    from=$TREE/$f; [ "$f" != "$PROJECT_JSON" ] || from=$TREE/$PROJECT_JSON_SEED
     if ! present "$f"; then
-        stage "$f" "$TREE/$f"
-    elif [ -L "$DST/$f" ] || ! cmp -s "$TREE/$f" "$DST/$f"; then
+        stage "$f" "$from"
+    elif [ -L "$DST/$f" ] || ! cmp -s "$from" "$DST/$f"; then
         review+=("$f")
     fi
 done
@@ -1882,6 +1922,8 @@ if [ ${#review[@]} -gt 0 ]; then
         fi
     done
 fi
+[ -z "$SEED_REPLACED" ] || echo "sync: $PROJECT_JSON: a never-synced template copy held a file the skeleton shipped, replaced by the seed $PROJECT_JSON_SEED"
+[ -z "$SEED_OWN_KEPT" ] || echo "sync: kept $PROJECT_JSON as the project's own (the seed was not used; a rewrite above is the module answers or the schema migration): it matches no version the skeleton shipped, and a never-synced copy checked out with CRLF line ends looks the same — check it"
 [ -z "$FEATURES_APPLIED" ] || echo "sync: $PROJECT_JSON: the module answers in $FEATURES_FROM were recorded in its features key; modules on: $FEATURES_ON"
 while IFS=$'\t' read -r slug n; do
     [ -n "$n" ] && echo "sync: module $slug is off: $n of its files still ship, unused — scripts and docs nothing loads; only its active files are withheld (docs/sync.md § Modules)"

@@ -15,6 +15,10 @@ then the defaults again as `template-copy`: a project that starts as this
 checkout's tracked files, as a template copy does, rather than empty, and
 `tags-only`: the defaults plus release-tags, whose project then sets
 `release_tags.skip_pull_requests` and renders, so the mode's harness is measured.
+After its sync, `template-copy` also checks the seed: the copy holds this checkout's own
+.skeleton/project.json, which the first sync replaces, so the project must hold the seed
+(.skeleton/seeded/project.json, bar the `features` key), no `release_tags` block, and
+a gate.yml with a pull request trigger and no `tag verdict` job.
 
 Each profile is a fresh git project the real .skeleton/sync fills from this
 checkout with `--features-from <answers>`, then that project's own
@@ -43,6 +47,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 CATALOGUE = os.path.join(ROOT, ".skeleton", "catalogue.json")
 SYNC = os.path.join(ROOT, ".skeleton", "sync")
+SEED = os.path.join(ROOT, ".skeleton", "seeded", "project.json")
 CORE = "core"
 # What an outer make hands down, and what the project's Makefile reads, kept
 # out of each profile's make: it must run as a developer's would.
@@ -151,6 +156,33 @@ def enable_tags_only(project):
     return 0, f"{path}: release_tags.skip_pull_requests set"
 
 
+def check_seed(project):
+    """After a template copy's first sync: the project holds the seed, not the skeleton's own file; (exit code, output).
+
+    The checks are the three ways a copy that kept the skeleton's own file would differ: a release_tags block,
+    anything but the seed (the answers key `features` aside), and a gate.yml in the tags-only shape."""
+    path = os.path.join(project, ".skeleton", "project.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            config = json.load(f)
+        with open(SEED, encoding="utf-8") as f:
+            seed = json.load(f)
+        with open(os.path.join(project, ".github", "workflows", "gate.yml"), encoding="utf-8") as f:
+            gate = f.read()
+    except (OSError, ValueError) as e:
+        return 1, f"cannot read what the seed check compares: {e}"
+    problems = []
+    if "release_tags" in config:
+        problems.append(f"{path} holds a release_tags block: the copy kept the skeleton's own file")
+    if {k: v for k, v in config.items() if k != "features"} != seed:
+        problems.append(f"{path} minus its features key is not {os.path.relpath(SEED, ROOT)}")
+    if not re.search(r"^\s*pull_request:", gate, re.M):
+        problems.append("gate.yml has no pull_request trigger")
+    if "tag verdict" in gate:
+        problems.append("gate.yml has a `tag verdict` job")
+    return (1, "\n".join(problems)) if problems else (0, "the project.json is the seed, and gate.yml is not tags-only")
+
+
 def review_lines(agents, off):
     """Lines of the composed AGENTS.md naming an off module, stubs left out."""
     if not off or not os.path.isfile(agents):
@@ -179,6 +211,7 @@ def one(name, answers_path, project):
     retire = [a for s, on in sorted(chosen.items()) if not on for a in ("--retire", f"module-{s}")] if name == TEMPLATE else []
     steps += [
         ("sync", [SYNC, "--features-from", answers_path, *retire, project]),
+        *([("seed check", check_seed)] if name == TEMPLATE and os.path.isfile(SEED) else []),
         ("commit the sync", ["sh", "-c", "git " + " ".join(GIT_QUIET) + " add -A && git "
                              + " ".join(GIT_QUIET) + " commit -qm sync"]),
     ]
