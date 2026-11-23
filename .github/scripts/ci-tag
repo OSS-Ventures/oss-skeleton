@@ -34,6 +34,14 @@
 #                        declaration on origin/main, origin/main moved since the checkout fetched it: a retry clears
 #                        it); a deploy must fail, not skip.
 #
+#   ci-tag forward <sha> <serving|none>
+#                        exit 0 when <sha> is the commit in service or lies nearer main's tip than it on origin/main's
+#                        first-parent chain (what `newest` orders by), or when <serving> is the literal `none` (nothing is
+#                        in service, a note on stderr). Exit 1: <sha> is strictly older than <serving> (a deploy would go
+#                        backwards), or a usage error. Exit 2: cannot tell (either id is not a full 40-character id, no
+#                        refs/remotes/origin/main, a shallow history, a commit absent from the clone or off the chain). Pure
+#                        local git: no call, no token, nothing on stdout. A deploy fails on 1 and on 2.
+#
 # Inputs, from the environment only: GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_REF, GITHUB_REF_NAME,
 # GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_RUN_ID, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY; for verdict alone
 # TAG_HARNESS, TAG_MAKE_ALL, TAG_PINS; for green alone GITHUB_REPOSITORY (else the origin URL), GITHUB_RUN_ID (a run
@@ -44,7 +52,7 @@
 # module turned off), a kind origin/main's declaration does not accept, or a usage error; exit 2, nothing on stdout: a
 # nearer tag or the means of listing the tags could not be read (a failed call, an invalid or unreadable declaration
 # on origin/main, origin/main moved since the checkout fetched it: a retry clears it); a deploy must fail, not skip.
-# `green` never exits 2. Each cause goes to stderr as
+# `forward` has exit 2 too, for a different cause (see its paragraph). `green` never exits 2. Each cause goes to stderr as
 # `::error::<cause>`, or as `  note: <cause>` while QUIET is non-empty. A pushed name appears in a message only
 # after it is classified. Any doubt is a no. Needs bash, git, jq and python3, plus make for verdict.
 set -uo pipefail
@@ -67,7 +75,7 @@ READER=$ROOT/.skeleton/render_tags.py
 HEX40='^([0-9a-f]{40}|[0-9a-f]{64})$'
 SAFE_RE='^[A-Za-z0-9 ._/()-]{1,64}$'
 MAIN_REF=refs/remotes/origin/main
-USAGE="usage: ci-tag kind <name> | verify | verdict | green <kind> <sha> | newest <kind> (newest: exit 1: no green tag among the nearest 20 (nothing to deploy), no release_tags block on origin/main (the module turned off), a kind origin/main's declaration does not accept, or a usage error; exit 2, nothing on stdout: a nearer tag or the means of listing the tags could not be read (a failed call, an invalid or unreadable declaration on origin/main, origin/main moved since the checkout fetched it: a retry clears it); a deploy must fail, not skip)"
+USAGE="usage: ci-tag kind <name> | verify | verdict | green <kind> <sha> | forward <sha> <serving|none> | newest <kind> (newest: exit 1: no green tag among the nearest 20 (nothing to deploy), no release_tags block on origin/main (the module turned off), a kind origin/main's declaration does not accept, or a usage error; exit 2, nothing on stdout: a nearer tag or the means of listing the tags could not be read (a failed call, an invalid or unreadable declaration on origin/main, origin/main moved since the checkout fetched it: a retry clears it); a deploy must fail, not skip)"
 MAX_CANDIDATES=20
 TAG_NOT_GREEN=1
 TAG_UNREADABLE=2
@@ -427,6 +435,30 @@ cmd_newest() {
   return 1
 }
 
+# chain_pos <sha>: its line in CHAIN (1 is main's tip); exit 1 when it is not on the chain.
+chain_pos() {
+  local p
+  p=$(grep -nFx -- "$1" <<< "$CHAIN" | sed -n '1s/:.*//p')
+  [[ -n $p ]] && echo "$p"
+}
+
+# cmd_forward <sha> <serving|none>: 0 when <sha> is not older than <serving> on main's first-parent chain, 1 when it is,
+# 2 when that cannot be told. Never git's ancestry: that walks merged side commits and a shallow clone answers "no".
+cmd_forward() {
+  local dpos spos
+  [[ $# -eq 2 ]] || { why "$USAGE"; return 1; }
+  [[ $1 =~ $SHA1_RE ]] || { why "the commit to deploy is not a full 40-character id: cannot tell"; return 2; }
+  if [[ $2 == none ]]; then
+    echo "  note: nothing is in service" >&2
+    return 0
+  fi
+  [[ $2 =~ $SHA1_RE ]] || { why "the commit in service is unknown: not a full 40-character id"; return 2; }
+  main_chain || return 2
+  dpos=$(chain_pos "$1") || { why "the commit to deploy is not on the first-parent chain of refs/remotes/origin/main: cannot tell"; return 2; }
+  spos=$(chain_pos "$2") || { why "the commit in service is unknown: not on the first-parent chain of refs/remotes/origin/main (fetch main, or main was rewritten)"; return 2; }
+  (( dpos <= spos )) || { why "$1 is older than $2, the commit in service: deploying it would go backwards"; return 1; }
+}
+
 main() {
   local sub=${1:-}
   [[ $# -eq 0 ]] || shift
@@ -436,6 +468,7 @@ main() {
     verdict) cmd_verdict "$@" ;;
     green) cmd_green "$@" ;;
     newest) cmd_newest "$@" ;;
+    forward) cmd_forward "$@" ;;
     *) why "$USAGE"; return 1 ;;
   esac
 }

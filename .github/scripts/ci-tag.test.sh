@@ -968,14 +968,84 @@ newest_cases() {
   reset
 }
 
+# fwd <name> <exit> <sha> <serving> [more args]: `forward` in the work tree (or $CIDIR), no token: the exact exit, an
+# empty stdout and no gh call. The cause stays in $tmp/gerr.
+fwd() {
+  local n=$1 want=$2 rc
+  shift 2
+  : > "$tmp/ghlog"
+  cienv "${BASE[@]}" -- forward "$@" > "$tmp/gout" 2> "$tmp/gerr"; rc=$?
+  [[ $rc -eq $want ]] || fail "forward $n: expected exit $want (got $rc): $(cat "$tmp/gerr")"
+  [[ ! -s $tmp/gout ]] || fail "forward $n: stdout not empty: $(cat "$tmp/gout")"
+  nocalls "forward $n"
+}
+fwdwhy() { [[ $(cat "$tmp/gerr") == *"$2"* ]] || fail "forward $1: stderr lacks '$2': $(cat "$tmp/gerr")"; }
+fwdnot() { [[ $(cat "$tmp/gerr") != *"$2"* ]] || fail "forward $1: stderr has '$2': $(cat "$tmp/gerr")"; }
+
+forward_cases() {
+  local a v1_1_tag none40
+  none40=$(printf 'a%.0s' $(seq 1 40))
+  v1_1_tag=$(g rev-parse v1.1.0)
+
+  # ---- older is refused, equal and newer pass ----
+  fwd "c2 over c3" 1 "$c2" "$c3"; fwdwhy "c2 over c3" "older"
+  fwd "c3 over c2" 0 "$c3" "$c2"
+  fwd "c1 over c3 (two behind)" 1 "$c1" "$c3"
+  fwd "c3 over c3 (equal)" 0 "$c3" "$c3"
+  fwd "c2 over m1 (behind a merge)" 1 "$c2" "$m1"
+  fwd "m1 over c2" 0 "$m1" "$c2"
+  fwd "c3 over m1" 0 "$c3" "$m1"
+
+  # ---- off the first-parent chain: cannot tell, never older ----
+  fwd "in service f1, a merged feature commit" 2 "$c3" "$f1"; fwdnot "f1 in service" "older"
+  fwd "in service s1, a side branch" 2 "$c3" "$s1"; fwdnot "s1 in service" "older"
+  fwd "c3 over c1" 0 "$c3" "$c1"
+  fwd "to deploy s1" 2 "$s1" "$c1"
+  fwd "to deploy f1" 2 "$f1" "$c1"
+  fwd "c1 over c1" 0 "$c1" "$c1"
+  fwd "in service absent" 2 "$c3" "$none40"; fwdwhy "absent" "unknown"; fwdnot "absent" "older"
+
+  # ---- malformed ids and none ----
+  for a in "" "${c2:0:7}" "$(printf %s "$c2" | tr a-f A-F)" v1.0.0 None NONE; do
+    fwd "in service '$a'" 2 "$c3" "$a"
+  done
+  fwd "nothing in service" 0 "$c3" none
+  [[ $(cat "$tmp/gerr") != *"::error::"* ]] || fail "forward none: an error annotation: $(cat "$tmp/gerr")"
+  fwd "to deploy empty" 2 "" "$c2"
+  fwd "to deploy a tag name" 2 v1.0.0 "$c2"
+  fwd "an annotated tag's object id in service" 2 "$c3" "$v1_1_tag"
+  fwd "its peeled commit in service" 0 "$c3" "$c2"
+
+  # ---- the history it reads ----
+  rm -rf "$tmp/gnomain" "$tmp/gshallow"
+  git clone -q "$origin" "$tmp/gnomain" 2> /dev/null && git -C "$tmp/gnomain" update-ref -d refs/remotes/origin/main
+  git clone -q --depth 1 "file://$origin" "$tmp/gshallow" 2> /dev/null
+  CIDIR=$tmp/gshallow; fwd "shallow clone" 2 "$c3" "$c2"
+  CIDIR=$tmp/gnomain; fwd "no origin/main" 2 "$c3" "$c2"; fwdwhy "no origin/main" fetch
+  CIDIR=""
+  fwd "full clone, origin/main" 0 "$c3" "$c2"
+  g update-ref refs/remotes/origin/main "$c2"
+  fwd "in service newer than the fetch" 2 "$c2" "$c3"
+  fwd "same ref, c2 over c1" 0 "$c2" "$c1"
+  g update-ref refs/remotes/origin/main "$c3"
+
+  # ---- arguments ----
+  fwd "no argument" 1
+  fwd "one argument" 1 "$c3"
+  fwd "three arguments" 1 "$c3" "$c2" "$c1"
+  fwd "two arguments" 0 "$c3" "$c2"
+}
+
 CI_TAG_BASH=${CI_TAG_BASH} cases
 green_cases
 newest_cases
+forward_cases
 portability
 if [[ $CI_TAG_BASH == bash ]] && [[ -x /bin/bash ]] && [[ $(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"') == 3 ]]; then
   CI_TAG_BASH=/bin/bash cases
   CI_TAG_BASH=/bin/bash green_cases
   CI_TAG_BASH=/bin/bash newest_cases
+  CI_TAG_BASH=/bin/bash forward_cases
 else
   echo "note: /bin/bash is not bash 3.x here: the 3.2 pass is static (portability grep only)"
 fi
