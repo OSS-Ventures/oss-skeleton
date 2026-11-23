@@ -39,7 +39,8 @@ instead of leaving that to the project:
   and in a report line naming each removed key (a v2 file's line says only
   the version changed). The file is re-serialised with
   two-space indent, so a hand-formatted one shows a whole-file diff. The file is
-  seeded, so it is never in the lock.
+  seeded (from `.skeleton/seeded/project.json`, the file a new project receives, not
+  this skeleton's own), so it is never in the lock.
 - **A v3 file comes back byte for byte** and prints nothing, so the migration
   runs on every sync as a no-op once the project is on v3; a v3 file that does
   not validate is refused.
@@ -97,13 +98,14 @@ described in its own rows below the profiles.
 | `action_pins` | object | no | nothing: read by `verify-action-pins.sh` | `accepted_unverifiable`, a list (empty allowed) of `{org, accepted_by, accepted_on, reason}`: `org` a GitHub owner name, unique ignoring case; `accepted_by` and `reason` non-blank; `accepted_on` a real `YYYY-MM-DD`; any other key refused. `.skeleton/render_pins.py` is the one validator and reader; § Getting a `uses` SHA says what an entry accepts |
 | `docs_check` | object | no | nothing: read by `docs-check` and `make doctor` | a signed derogation from two `AGENTS.md` budgets: `root_max` and `outside_max`, integers from `docs-check`'s defaults (32768 and 8000) up to 1048576, `outside_max` at most `root_max`; `reason` (at most 300 characters) and `accepted_by` (at most 100) non-blank, with no format character (bidi controls, zero-width characters); `accepted_on` a real `YYYY-MM-DD`. All five or no block; optional `expires_on` (a real date from `accepted_on` to at most 180 days after it; an expired one is refused like any invalid block, the defaults holding) and `remediation_owner` (non-blank, at most 100, same rule as `accepted_by`); any other key refused. `.skeleton/render_docs.py` is the one validator and reader; § Raising the `AGENTS.md` ceilings says what it accepts |
 | `delivery` | object | no | nothing: read by `/specify` and `spec-check` through `render_delivery.py --limits` | the size limits of a delivery unit, every key optional: `min_implement_minutes` (default 45), `max_implement_minutes` (90), integers with `0 <= min < max <= 120`; `max_production_lines` (1000) and `max_risk_production_lines` (400), integers from 50 to 2000, the risk one at most the other. A boolean, string or float is refused, and any other key. § Sizing a delivery unit |
-| `release_tags` | object | no | `gate.yml`'s `push` trigger (`tags:` from `kinds`, `branches: [main]` unless `skip_default_branch_push`), a last job `tag verdict`, a cache save a tag's run never meets, and with `skip_pull_requests` no `pull_request` trigger and no flake check job | exactly the six keys below, any other refused; `skip_pull_requests` needs `skip_default_branch_push` and is refused beside eight gate keys; refused beside `gate.skip_make_all_job` and `gate.skip_tested_tree`; validated whatever the `release-tags` answer; `.skeleton/render_tags.py` is the one validator and reader: `docs/release-tags.md` § The `release_tags` block |
+| `release_tags` | object | no | `gate.yml`'s `push` trigger (`tags:` from `kinds`, `branches: [main]` unless `skip_default_branch_push`), a last job `tag verdict`, a cache save a tag's run never meets, and with `skip_pull_requests` no `pull_request` trigger and no flake check job | exactly the seven keys below, any other refused; `skip_pull_requests` needs `skip_default_branch_push` and is refused beside eight gate keys; refused beside `gate.skip_make_all_job` and `gate.skip_tested_tree`; validated whatever the `release-tags` answer; `.skeleton/render_tags.py` is the one validator and reader: `docs/release-tags.md` § The `release_tags` block |
 | `release_tags.workflow` | string | yes | nothing: read by `ci-tag` | the workflow whose `required_jobs` make the verdict with gate.yml's `tag verdict`: `.github/workflows/<name>.yml` or `.yaml`, directly in that directory, opening with a letter or digit, at most 64 characters before the extension |
 | `release_tags.kinds` | list of strings | yes | the `tags:` filters, in the order staging, preprod, production | at least one, each a kind of `KINDS`, none twice |
 | `release_tags.required_jobs` | list of strings | yes | nothing: read by `ci-tag` | 1 to 64 unique job names as the jobs API reports them, each 1 to 100 characters, no space at either end, no `${{`, no control character; must hold `tag verdict` when `workflow` is `.github/workflows/gate.yml` |
 | `release_tags.skip_default_branch_push` | boolean | no, default `false` | `branches: [main]` left out of the `push` trigger | a push of `main` runs nothing in `gate.yml`, which then saves no `gate.cache` |
 | `release_tags.skip_pull_requests` | boolean | no, default `false` | with `true`, `gate.yml` holds `on.push.tags` alone: no `pull_request` trigger, no `flake check` job, no `concurrency`, `decide` or `tested tree`, and its harness and gate checkouts take no `fetch-depth`, so a project command that reads history on a tag sees a depth-1 checkout; the `push` comment says a tag's run is its only run; with `false` or absent, today's bytes | `true` needs `skip_default_branch_push: true`; refused beside `gate.skip_when_attested`, `skip_when_checked_by`, `route_harness`, `skip_paths`, `skip_flake_check_job`, `cancel_superseded_pr_runs`, `skip_draft_gate` and `cache`, each named with its reason. A project sets the key only by the adoption steps of `docs/release-tags.md`: the sync that renders it removes every pull request run of `gate.yml`, while a repository that still requires `make all`, `make harness` and `action pins` would leave every pull request pending, since nothing posts those checks any more |
 | `release_tags.on_demand_packages_token` | boolean | no, default `false` | with `true`, in `gate-on-demand.yml` alone: `packages: read` on the `gate` job (each `gate-shard` leg), `env: GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}` on the one `packages_token` step, and no private-packages refusal in the readiness step; `gate-on-demand resolve` then refuses a fork's head; with `false` or absent, every job of the workflow renders as before | `true` needs `skip_pull_requests: true` and a toolchain step with `packages_token`. The project's written acceptance that the whole on-demand gate job can obtain the token: `docs/release-tags.md` § Private packages in the on-demand run |
+| `release_tags.skip_on_demand_flake_check` | boolean | no, default `false` | with `true`, in `gate-on-demand.yml` alone: no step runs `make flake-check`, one step on the flake check's condition prints that it was not run; the checkout is unchanged; `local-gate` still runs the flake check; with `false` or absent, the workflow renders byte-for-byte as before | `true` needs `skip_pull_requests: true`. The project's written acceptance that a pull request gated on demand gets the status with no flake check, for a project where no leg can run its whole `test-changed`: `docs/release-tags.md` § No flake check in the on-demand run |
 
 A step is a run step or a uses step, never both, and `RUN_STEP_KEYS` and
 `USES_STEP_KEYS` are the only keys either accepts. `FORBIDDEN_STEP_KEYS` (`env`,
@@ -561,9 +563,9 @@ it skips, and a pull request cannot change a repository variable:
   everything, so only `gate decision` bills);
 - any other value: **off**. Nothing is computed, and the nightly idles.
 
-The skeleton's own `project.json` turns `skip_tested_tree` on, and that file is
-the seed of every template copy, so a new project is in shadow until its owner sets
-the variable. Set it by hand, in the repository's Settings, after two or three
+The seed, `.skeleton/seeded/project.json`, turns `skip_tested_tree` on, and every new
+project starts from it (a first import, or a template copy's first sync), so a new
+project is in shadow until its owner sets the variable. Set it by hand, in the repository's Settings, after two or three
 days of shadow in which no "would skip" sat on a push whose full run was red.
 
 **One CI run per landed tree, kept on purpose; what each source skips on the
@@ -807,9 +809,10 @@ Actions. The job (`gate`, or every `gate-shard` leg) stays in `gate.yml` under
 a required check reads as passing and which bills nothing. It is refused beside
 `shards`, a non-empty `gate.skip_paths` and a non-empty `gate.cache`, each of
 which shapes a job this switch never runs, and `make doctor` no longer says a
-toolchain is missing for a job that never runs. Never turn it on in a seed: this
-skeleton's own `project.json` is copied into every project, and on, a new project's
-`make all` would stay off even after it fills its placeholders.
+toolchain is missing for a job that never runs. Never turn it on in the seed: it is
+copied into every project, and on, a new project's `make all` would stay off even
+after it fills its placeholders. The skeleton's own `project.json` is its own
+configuration and is not a project's seed (`docs/sync.md` § Who owns each file).
 
 **`skip_flake_check_job`** omits the `flake check` job whole, with no `if: false`
 left behind: it is never a required check, and a kept skipped job would be noise.
