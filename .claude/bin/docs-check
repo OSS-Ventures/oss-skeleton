@@ -208,6 +208,48 @@ HAS_MODULES=$(awk -v re="$MODULE_RE" '/^<!-- skeleton:begin/ { inb = 1; next } /
 # A composed tree's selection is asked only when a filtered check needs it.
 FILTERED=; [ -f .skeleton/features ] && [ -z "$HAS_MODULES" ] && FILTERED=1
 
+# A synced tree (one with a lock) never received the skeleton's own suites and
+# fixtures: a documented self-test, a ledger mirror or an enforcement file the
+# manifest marks skeleton-only is absent by design there, and every other
+# missing path still fails. Patterns match as render_features.matches does: a
+# trailing `/` is a prefix, anything else a glob over the whole path.
+SKONLY_PATTERNS=()
+if [ -f .skeleton/lock ] && [ -f .skeleton/manifest ]; then
+    while read -r kind pat; do
+        [ "$kind" = skeleton-only ] && SKONLY_PATTERNS+=("$pat")
+    done < .skeleton/manifest
+fi
+skeleton_only_path() {  # <path>: a skeleton-only line of the manifest matches it AND a skeleton-owned file cites it
+    local p=$1 pat
+    [ -s "${KNOWN_UPSTREAM:-/nonexistent}" ] && grep -qxF -- "$p" "$KNOWN_UPSTREAM" || return 1
+    for pat in ${SKONLY_PATTERNS[@]+"${SKONLY_PATTERNS[@]}"}; do
+        case $pat in
+            */) case $p in "$pat"*) return 0 ;; esac ;;
+            *) case $p in $pat) return 0 ;; esac ;;
+        esac
+    done
+    return 1
+}
+
+# The skeleton-only paths this tree may lack by design are the ones the skeleton itself cites: a
+# self-test named in a skeleton-owned file (POINTER_FILES, narrowed above to them in a synced tree) or a
+# mirror or enforcement file of the skeleton's own ledger. A project's own reference to a deleted or
+# misspelled suite is not among them and still fails. Empty, so nothing is exempt, outside a synced tree.
+KNOWN_UPSTREAM=$WORK/known-upstream; : > "$KNOWN_UPSTREAM"
+if [ -n "${SKONLY_PATTERNS[*]-}" ]; then
+    # What the sync wrote, read off the lock (committed or not yet): the skeleton's own files among the scanned ones.
+    CITING=()
+    if LOCK_OWNED=$'\n'$(bash .github/scripts/owned-files 2>/dev/null)$'\n'; then
+        for f in "${FILES[@]}"; do
+            case "$LOCK_OWNED" in *$'\n'"$f"$'\n'*) CITING+=("$f") ;; esac
+        done
+        [ ! -s "$AGENTS_BLOCK" ] || CITING+=("$AGENTS_BLOCK")
+    fi
+    { [ ${#CITING[@]} -eq 0 ] || grep -ohE 'bash (\.claude|\.githooks)/[A-Za-z0-9._/-]+' "${CITING[@]}" 2>/dev/null | sed 's/^bash //'
+      [ ! -f .skeleton/rules.tsv ] || awk -F'\t' 'NR > 1 { n = split($6 "," $7, parts, ","); for (i = 1; i <= n; i++) { sub(/ § .*/, "", parts[i]); gsub(/^ +| +$/, "", parts[i]); if (parts[i] != "" && parts[i] != "-") print parts[i] } }' .skeleton/rules.tsv
+    } | sort -u > "$KNOWN_UPSTREAM"
+fi
+
 # `§ ` plus a letter, and what follows, newlines collapsed first: these docs wrap
 # at ~80 columns, so a pointer is regularly split across a line break and a
 # line-based match reports the first half as dangling. Per file, so a pointer at
@@ -320,6 +362,7 @@ fi
 while IFS= read -r p; do
     [ -n "$p" ] || continue
     if [ ! -f "$p" ]; then
+        skeleton_only_path "$p" && continue
         [ -n "$FILTERED" ] && [ -n "$(printf '%s\n' "$p" | python3 -I .skeleton/features withheld 2>/dev/null)" ] && continue
         echo "  FAIL documented script does not exist: $p"
         FAIL=$((FAIL + 1))
@@ -435,6 +478,7 @@ else
         while IFS= read -r m; do
             mf=${m%% § *}; mh=""; [ "$mf" != "$m" ] && mh=${m#* § }
             in_list "$mf" "$WITHHELD" && continue
+            [ -f "$mf" ] || ! skeleton_only_path "$mf" || continue
             if [ ! -f "$mf" ]; then
                 echo "  FAIL rule $id: mirror $mf does not exist"; FAIL=$((FAIL + 1))
             elif [ -n "$mh" ] && ! heading_in "$mf" "$mh"; then
@@ -445,6 +489,7 @@ else
             IFS=, read -ra ES <<< "$enforcement"
             for e in "${ES[@]}"; do
                 in_list "$e" "$WITHHELD" && continue
+                [ -f "$e" ] || ! skeleton_only_path "$e" || continue
                 if [ ! -f "$e" ]; then
                     echo "  FAIL rule $id: enforcement $e does not exist"; FAIL=$((FAIL + 1))
                 fi

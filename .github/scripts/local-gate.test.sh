@@ -583,6 +583,21 @@ check "mode, harness-linux check fails: 2, no-docker" '[ "$rc" = 2 ] && grep -q 
 LG_FIXTURE=pass lg "$TMP/md" run
 check "mode, no-docker: run exits 2 too and make all never ran" '[ "$rc" = 2 ] && grep -q "^cannot tell: $TOKEN no-docker: " <<<"$out"'
 
+# The real harness-linux, off Linux (HARNESS_LINUX_UNAME=Darwin), with a fake docker first on PATH: Docker when it
+# is available, this machine's project check when it is not and the project has no suite of its own, else no-docker.
+modefix mn || exit 1
+cp "$ROOT/.github/scripts/harness-linux" "$ROOT/.github/scripts/harness-linux.Dockerfile" "$TMP/mn/.github/scripts/"; save "$TMP/mn" realhl
+printf '#!/bin/sh\nexit 1\n' > "$TMP/bin/docker"; chmod +x "$TMP/bin/docker"
+LGSET=HARNESS_LINUX_UNAME=Darwin lg "$TMP/mn" check
+check "mode, off Linux, no Docker, an empty suite list: check 0, run: fresh, not no-docker" '[ "$rc" = 0 ] && grep -q "^run: $TOKEN fresh: " <<<"$out" && ! grep -q "no-docker" <<<"$out"'
+makefile "$TMP/mn" 'PARALLEL = ok harness-linux'$'\n''HARNESS_SUITES += "true"'; save "$TMP/mn" suite
+LGSET=HARNESS_LINUX_UNAME=Darwin lg "$TMP/mn" check
+check "mode, off Linux, no Docker, a suite appended: 2, no-docker (must remain refused)" '[ "$rc" = 2 ] && grep -q "^cannot tell: $TOKEN no-docker: " <<<"$out"'
+printf '#!/bin/sh\nexit 0\n' > "$TMP/bin/docker"
+LGSET=HARNESS_LINUX_UNAME=Darwin lg "$TMP/mn" check
+check "mode, off Linux, Docker up, a suite appended: 0, run: fresh (must remain allowed)" '[ "$rc" = 0 ] && grep -q "^run: $TOKEN fresh: " <<<"$out"'
+rm -f "$TMP/bin/docker"
+
 # A record outranks Docker: the tree is already gated, so a stopped daemon changes nothing for land (post the record).
 MDCD=$(common_dir "$TMP/md"); mkdir -p "$MDCD/skeleton-gate-attest"
 printf 'tree=x\n' > "$MDCD/skeleton-gate-attest/$(tree_of "$TMP/md")"

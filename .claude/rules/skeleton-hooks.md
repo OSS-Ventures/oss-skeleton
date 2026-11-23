@@ -33,7 +33,7 @@ checks only.
 branch guard and `pre-commit.local`, refuses a staged Terraform variable file
 holding a credential-shaped value, naming the file and line, never the value
 (`docs/guards.md` § A credential-shaped value in a variable file).
-Self-test: `bash .githooks/protected-branches.test.sh`.
+Self-test, in oss-skeleton only (a project does not receive it): `bash .githooks/protected-branches.test.sh`.
 
 Its server-side counterpart, which holds whatever the client, is `docs/guards.md`
 § Branch protection.
@@ -82,4 +82,4 @@ sync replaces, and the project's own below the end marker. **Keep the project's
 half in step with its own `permissions.allow`** — a permission granted on one
 side and not the other is a mystery stall for whichever agent lacks it. `.codex/` carries **no hooks**: a project-level
 `.codex/hooks.json` is silently inert.
-**The skeleton grants Codex no `rg` and no `git fetch` allow** (`--pre` and `--upload-pack` run a program, a `prefix_rule` cannot be exact, and nothing stands behind a Codex allow): `.skeleton/codex-block.test.sh` pins the shipped rules by evaluating the commands. A project's own rules below the end marker are its own, and `allowlist-reach --check` does not judge them for `rg` or `git fetch` (it does judge tf-apply reach). The Codex mirror also omits `Bash(terraform init -backend=false)`, a `prefix_rule` cannot be exact. An **unmarked** rules file keeps its old grants: the conversion keeps a retired skeleton line as the project's own, so delete it by hand.
+**The skeleton grants Codex no `rg` and no `git fetch` allow** (`--pre` and `--upload-pack` run a program, a `prefix_rule` cannot be exact, and nothing stands behind a Codex allow): in oss-skeleton, `.skeleton/codex-block.test.sh` pins the shipped rules by evaluating the commands. A project's own rules below the end marker are its own, and `allowlist-reach --check` does not judge them for `rg` or `git fetch` (it does judge tf-apply reach). The Codex mirror also omits `Bash(terraform init -backend=false)`, a `prefix_rule` cannot be exact. An **unmarked** rules file keeps its old grants: the conversion keeps a retired skeleton line as the project's own, so delete it by hand.
