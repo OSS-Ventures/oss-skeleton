@@ -689,7 +689,10 @@ cover, so running it in a project proved nothing a project check does not. A
 project that was synced before this change loses them at its first sync after it:
 each unchanged one is deleted, one edited here is kept and named, no `--retire` is
 asked, and the sync prints one line counting the removals (review that diff before
-merging it). A template copy still holds `.skeleton/harness-suites.mk` until its
+merging it). The preview and the real run also name, as `file:line: path`, every tracked file of the
+project's own (a Makefile target, a workflow, a script, a doc) that still cites a path the sync removes,
+in one block: nothing is refused or edited, and a reference left standing makes the check it belongs to
+go red. A template copy still holds `.skeleton/harness-suites.mk` until its
 first sync, so it runs every suite until then.
 
 **A project's own suites are the supported hook.** `make harness` launches

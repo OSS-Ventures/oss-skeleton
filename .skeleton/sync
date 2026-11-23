@@ -1237,6 +1237,28 @@ while IFS= read -r path; do
     if skeleton_bytes "$path"; then SKONLY_GO+=("$path"); else SKONLY_KEEP+=("$path"); fi
 done < "$GEN/skonly-unlocked"
 
+# CITATIONS, named never fixed: the project's own tracked files (a Makefile target running a test the
+# skeleton no longer ships, a workflow, a script, a doc) that still mention a path this sync removes.
+# A removed path is a skeleton-only one the lock records or the preflight above sorted GO; the files
+# scanned are the tracked ones that are neither removed nor the skeleton's own (the lock), AGENTS.md
+# apart (its block is the skeleton's). Nothing is refused or edited: the human reads the list.
+cited_lines() {
+    awk '{ p = $0; sub(/^[^ ]+ /, "", p); print p }' "$GEN/oldlock" > "$GEN/lockpaths"
+    { awk 'NR==FNR { l[$0]; next } ($0 in l)' "$GEN/lockpaths" "$GEN/skonly"
+      printf '%s\n' ${SKONLY_GO[@]+"${SKONLY_GO[@]}"}; } | awk 'NF && !seen[$0]++' > "$GEN/removed"
+    [ -s "$GEN/removed" ] || return 0
+    git -C "$DST" -c core.quotePath=false ls-files | minus_file "$GEN/removed" | minus_file "$GEN/lockpaths" \
+        | awk -v lock="$LOCK" '$0 != "AGENTS.md" && $0 != lock' > "$GEN/candidates"
+    [ -s "$GEN/candidates" ] || return 0
+    (cd "$DST" && tr '\n' '\0' < "$GEN/candidates" | xargs -0 grep -IonHF -f "$GEN/removed" -- 2>/dev/null) | sort -u || true
+}
+CITED=$(cited_lines)
+print_cited() {
+    [ -n "$CITED" ] || return 0
+    echo "sync: this project's own files cite paths this sync removes (named only, nothing is edited: update or delete each reference, or the check it belongs to goes red):"
+    printf '%s\n' "$CITED" | awk '{ rest = $0; sub(/^[^:]*:[^:]*:/, "", rest); split($0, h, ":"); print "  " h[1] ":" h[2] ": " rest }'
+}
+
 # Settings: rewritten only when the check says an entry is missing, since a
 # merge normalises the formatting of a file that needed nothing.
 GEN_SETTINGS="" SETTINGS_REPORT="" LIFTED_REPORT=""
@@ -1549,6 +1571,7 @@ if [ "$PREVIEW" -eq 1 ]; then
             echo "  would keep: $path (skeleton-only path, the project's own file: it matches no version the skeleton shipped)"
         fi
     done
+    print_cited
     if [ -n "$SETTINGS_REPORT" ]; then
         printf '%s\n' "$SETTINGS_REPORT" | sed 's/^/  would remove from settings: /'
     fi
@@ -1749,6 +1772,7 @@ for p in ${MODULE_DELETE[@]+"${MODULE_DELETE[@]}"}; do rm "$DST/$p"; done
 # removes a great many at once.
 SKONLY_TOTAL=$((SKONLY_REMOVED_N + ${#SKONLY_GO[@]}))
 [ "$SKONLY_TOTAL" -eq 0 ] || echo "sync: removed $SKONLY_TOTAL skeleton-only file(s) the skeleton no longer ships to projects (its decision history, test suites and fixtures; the suites run upstream only: docs/sync.md § A harness suite reads no file the project owns)"
+print_cited
 [ "$SKONLY_REMOVED" -eq 0 ] || echo "sync: check this project's own files for references to the removed paths (an old README linking the removed decisions file, say)"
 # A retired rendered path the lock never recorded (a template copy): the banner
 # alone says it is machine output.

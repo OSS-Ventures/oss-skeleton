@@ -86,6 +86,24 @@ check "one summary line counts the removed files" 'grep -qx "sync: removed 5 ske
 check "the project's seeded file is byte-identical" 'cmp -s "$TMP/proj/Makefile" "$TMP/mk.before"'
 check "and the lock no longer records the family, the edited file included" '! grep -q "t[0-9]*.test.sh" "$TMP/proj/.skeleton/lock"'
 
+# The project's own files that still cite a path this sync removes are named, file and line, in the
+# preview and the real run, one block; a file citing a path that stays is not, and nothing is refused or edited.
+reclassified 3
+printf 'all: guard-tests\n\nguard-tests:\n\tbash tools/t2.test.sh\n' > "$TMP/proj/project.mk"
+printf 'run tools/hook.sh and docs\n' > "$TMP/proj/notes.txt"
+commit_all "$TMP/proj"; cp "$TMP/proj/project.mk" "$TMP/mk.before"
+SYNC --preview "$TMP/proj"; rc=$?
+check "the preview names a project file citing a removed test, with its line" \
+    '[ $rc -eq 0 ] && grep -q "^sync: this project.s own files cite paths this sync removes" "$TMP/out" && grep -qxF "  project.mk:4: tools/t2.test.sh" "$TMP/out"'
+check "…and names no file citing a path that stays (must remain allowed)" '! grep -q "notes.txt" "$TMP/out" && [ "$(grep -c "this project.s own files cite paths" "$TMP/out")" = 1 ] && untouched'
+SYNC "$TMP/proj"; rc=$?
+check "the real run names it too, exits 0 and leaves the file as it was" \
+    '[ $rc -eq 0 ] && grep -qxF "  project.mk:4: tools/t2.test.sh" "$TMP/out" && cmp -s "$TMP/proj/project.mk" "$TMP/mk.before" && [ ! -e "$TMP/proj/tools/t2.test.sh" ]'
+reclassified 3
+printf 'run tools/hook.sh only\n' > "$TMP/proj/project.mk"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a project citing nothing it loses gets no such block (must remain allowed)" '[ $rc -eq 0 ] && ! grep -q "cite paths this sync removes" "$TMP/out"'
+
 # A template copy holds many skeleton-only files: past the listing limit the sync prints the one summary
 # and no per-file line; a few are still named (the cases above), summary after them.
 make_skeleton
