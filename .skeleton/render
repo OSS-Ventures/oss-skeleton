@@ -778,7 +778,7 @@ def validate_config(data, path, module_answers=True):
     if FEATURES.BLOCK in data:
         FEATURES.validate_features(data[FEATURES.BLOCK], path)
         if module_answers:
-            _refuse_tags_beside_module_off(data, path)
+            refuse_tags_beside_module_off(data, path)
     packages_token = any(step.get("packages_token") for steps in profiles.values() for step in steps)
     release_tags = (TAGS.validate_release_tags(data[TAGS.BLOCK], path, switches, packages_token)
                     if TAGS.BLOCK in data else None)
@@ -794,7 +794,7 @@ def validate_config(data, path, module_answers=True):
 TAGS_MODULE = "release-tags"
 
 
-def _refuse_tags_beside_module_off(data, path):
+def refuse_tags_beside_module_off(data, path):
     """A `release_tags` block renders a call to `.github/scripts/ci-tag`, which the module's `off` answer withholds."""
     answer = data[FEATURES.BLOCK].get(TAGS_MODULE)
     if TAGS.BLOCK not in data or not isinstance(answer, dict) or answer.get("on") is not False:
