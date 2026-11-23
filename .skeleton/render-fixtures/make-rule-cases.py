@@ -988,6 +988,16 @@ rt_add("on-demand-token-without-step",
        dict(rt(skip_default_branch_push=True, skip_pull_requests=True, on_demand_packages_token=True)),
        rt_packages(on_demand_packages_token=True))
 
+# release_tags.skip_on_demand_flake_check: the key needs the tags-only mode, where the on-demand run is the only one.
+def rt_flake(**kw):
+    return rt(**dict(dict(skip_default_branch_push=True, skip_pull_requests=True), **kw))
+rt_add("skip-on-demand-flake-not-bool", "release_tags.skip_on_demand_flake_check: must be `true` or `false`",
+       rt_flake(skip_on_demand_flake_check="true"), rt_flake(skip_on_demand_flake_check=True))
+rt_add("skip-on-demand-flake-without-skip-prs",
+       "release_tags.skip_on_demand_flake_check: needs `skip_pull_requests`: only the on-demand gate run is left out",
+       rt_flake(skip_pull_requests=False, skip_on_demand_flake_check=True),
+       rt_flake(skip_on_demand_flake_check=True))
+
 idir, adir = os.path.join(root, "invalid"), os.path.join(root, "allowed")
 def dump(obj):
     return obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False, indent=2) + "\n"

@@ -330,6 +330,7 @@ cp "$ROOT"/.skeleton/render "$ROOT"/.skeleton/render_*.py "$s/.skeleton/"; write
 printf '{"permissions": {"ask": ["Bash(terraform apply:*)"]}}\n' > "$s/.skeleton/required-settings.json"
 printf 'name: a\nenv:\n  # oss-skeleton:insert toolchain-gate\n' > "$s/.skeleton/templates/wf/a.yml"
 printf '%s\n' "$PH_JSON" > "$s/.skeleton/project.json"
+mkdir -p "$s/.skeleton/seeded" && cp "$s/.skeleton/project.json" "$s/.skeleton/seeded/project.json"
 printf 'seeded .skeleton/project.json\nrendered wf/a.yml\n' >> "$s/.skeleton/manifest"
 "$s/.skeleton/render" --template-dir "$s/.skeleton/templates" --config "$s/.skeleton/project.json" --output-dir "$s"
 commit_all "$s"
@@ -345,6 +346,170 @@ check "rendered outputs without a seeded project.json are refused" '[ $rc -ne 0 
 make_gen_skeleton; printf 'rendered wf/none.yml\n' >> "$TMP/skel/.skeleton/manifest"; commit_all "$TMP/skel"
 SYNC "$TMP/proj"; rc=$?
 check "a rendered output with no template is refused" '[ $rc -ne 0 ] && grep -q "wf/none.yml" "$TMP/out"'
+
+
+# --- the seed: a first import and a never-synced template copy ---------------
+# The skeleton's own project.json is its own config, never a project's: a new
+# project is seeded from .skeleton/seeded/project.json. This skeleton's own file
+# declares a tags-only release_tags block, committed over a version equal to the
+# seed, as the skeleton's own file will.
+TAGS_JSON='{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"workflow": ".github/workflows/gate.yml", "kinds": ["staging"], "required_jobs": ["tag verdict"], "skip_default_branch_push": true, "skip_pull_requests": true}}'
+make_tags_skeleton() {
+    make_gen_skeleton
+    printf '%s\n' "$TAGS_JSON" > "$TMP/skel/.skeleton/project.json"; commit_all "$TMP/skel"
+}
+# A template copy: the skeleton's commit, exported, made a repository, no lock.
+make_template_copy() {
+    rm -rf "$TMP/proj"; mkdir -p "$TMP/proj"
+    git -C "$TMP/skel" archive HEAD | tar -xf - -C "$TMP/proj"
+    git_q "$TMP/proj" init -q; commit_all "$TMP/proj"
+}
+seed_has_no_tags() { ! grep -q release_tags "$TMP/proj/.skeleton/project.json"; }
+
+make_tags_skeleton; make_project
+SYNC "$TMP/proj"; rc=$?
+check "a first import is seeded from .skeleton/seeded/project.json, never from the skeleton's own file" \
+    '[ $rc -eq 0 ] && cmp -s "$TMP/skel/.skeleton/seeded/project.json" "$TMP/proj/.skeleton/project.json" && seed_has_no_tags'
+
+make_tags_skeleton; make_template_copy
+SYNC --preview "$TMP/proj"; rc=$?
+check "the preview of a never-synced template copy names the replacement of its project.json" \
+    '[ $rc -eq 0 ] && grep -q "would write: .skeleton/project.json.*replaced by the seed" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+SYNC "$TMP/proj"; rc=$?
+check "a never-synced template copy holding the skeleton's own file gets the seed instead" \
+    '[ $rc -eq 0 ] && cmp -s "$TMP/skel/.skeleton/seeded/project.json" "$TMP/proj/.skeleton/project.json" && seed_has_no_tags'
+check "…and the sync says so in one line" '[ "$(grep -c "project.json.*replaced by the seed" "$TMP/out")" -eq 1 ]'
+
+# A copy made at an older skeleton commit holds a version the skeleton shipped, not its current one.
+make_tags_skeleton
+printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"workflow": ".github/workflows/gate.yml", "kinds": ["production"], "required_jobs": ["tag verdict"], "skip_default_branch_push": true, "skip_pull_requests": true}}\n' > "$TMP/skel/.skeleton/project.json"
+commit_all "$TMP/skel"
+git -C "$TMP/skel" archive HEAD~1 | tar -xf - -C "$TMP/skel-old" 2>/dev/null || { rm -rf "$TMP/skel-old"; mkdir -p "$TMP/skel-old"; git -C "$TMP/skel" archive HEAD~1 | tar -xf - -C "$TMP/skel-old"; }
+rm -rf "$TMP/proj"; mkdir -p "$TMP/proj"; cp -R "$TMP/skel-old/." "$TMP/proj/"; git_q "$TMP/proj" init -q; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a copy made at an older commit, holding a version the skeleton shipped, gets the seed too" \
+    '[ $rc -eq 0 ] && cmp -s "$TMP/skel/.skeleton/seeded/project.json" "$TMP/proj/.skeleton/project.json"'
+
+# --- must remain allowed ----------------------------------------------------
+make_tags_skeleton; make_template_copy
+printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a template copy whose project.json was edited keeps it, and nothing is said of a replacement" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/proj/.skeleton/project.json")" = "$FILLED_JSON" ] && ! grep -q "replaced by the seed" "$TMP/out"'
+check "…but says it was kept as the project's own, and that a CRLF checkout looks the same" \
+    'grep -q "kept .skeleton/project.json as the project.s own.*CRLF" "$TMP/out"'
+
+make_tags_skeleton; make_template_copy
+printf '%s\n' "$PH_JSON" > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a template copy whose project.json already equals the seed gets no replacement line" \
+    '[ $rc -eq 0 ] && cmp -s "$TMP/skel/.skeleton/seeded/project.json" "$TMP/proj/.skeleton/project.json" && ! grep -q "replaced by the seed" "$TMP/out"'
+check "…and no kept line either" '! grep -q "kept .skeleton/project.json" "$TMP/out"'
+
+make_tags_skeleton; make_project
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+printf '%s\n' "$TAGS_JSON" > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+SYNC --preview "$TMP/proj"; rc=$?
+check "a locked project whose project.json equals a version the skeleton shipped: the preview names no replacement" \
+    '[ $rc -eq 0 ] && ! grep -q "project.json" "$TMP/out"'
+SYNC "$TMP/proj"; rc=$?
+check "…and a sync leaves that file byte for byte, saying nothing of it" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/proj/.skeleton/project.json")" = "$TAGS_JSON" ] && ! grep -q "project.json" "$TMP/out"'
+
+make_tags_skeleton; make_template_copy
+mv "$TMP/proj/.skeleton/project.json" "$TMP/real-project.json"; ln -s "$TMP/real-project.json" "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a symlinked project.json in a template copy is refused as before, never replaced" \
+    '[ $rc -ne 0 ] && grep -q "symlink" "$TMP/out" && [ -L "$TMP/proj/.skeleton/project.json" ] && grep -q release_tags "$TMP/real-project.json"'
+
+# --adopt-rendered adopts the project's own config. A template copy's file the seed replaces is not one.
+make_tags_skeleton; make_template_copy
+SYNC --adopt-rendered "$TMP/proj"; rc=$?
+check "--adopt-rendered on a template copy whose project.json the seed replaces is refused, naming the config to supply first" \
+    '[ $rc -ne 0 ] && grep -q "adopt-rendered" "$TMP/out" && grep -q "seed" "$TMP/out" && grep -q "Nothing was written\|nothing was written" "$TMP/out" && [ ! -e "$TMP/proj/.skeleton/lock" ] && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+make_tags_skeleton; make_template_copy
+printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+SYNC --adopt-rendered "$TMP/proj"; rc=$?
+check "…while --adopt-rendered with a project-owned config still works (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/proj/.skeleton/project.json")" = "$FILLED_JSON" ]'
+
+# The preview says whether the seed is used apart from whether the file is written: a project's own file the
+# sync still rewrites (here a schema migration) is written, and the seed is not used, as the real sync does.
+V2_OWN='{"version": 2, "toolchain": {"profiles": {"base": [{"name": "Install", "run": ["make deps"]}]}}}'
+make_tags_skeleton; make_template_copy
+printf '%s\n' "$V2_OWN" > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+SYNC --preview "$TMP/proj"; rc=$?
+check "the preview of a project-owned file the sync migrates says it would write it, not keep it, and that the seed is not used" \
+    '[ $rc -eq 0 ] && grep -q "would write: .skeleton/project.json (migrated to schema v3)" "$TMP/out" && ! grep -q "would keep: .skeleton/project.json" "$TMP/out" && grep -q "note: .skeleton/project.json is the project.s own.*the seed is not used" "$TMP/out"'
+SYNC "$TMP/proj"; rc=$?
+check "…as the real sync does: migrated, the project's own steps kept, the seed not used" \
+    '[ $rc -eq 0 ] && grep -q "make deps" "$TMP/proj/.skeleton/project.json" && grep -q "\"version\": 3" "$TMP/proj/.skeleton/project.json" && grep -q "kept .skeleton/project.json as the project.s own (the seed was not used" "$TMP/out"'
+make_tags_skeleton; make_template_copy
+SYNC --preview "$TMP/proj"; rc=$?
+check "…while a replaced file's preview says nothing of a project's own (must remain allowed)" '! grep -q "note: .skeleton/project.json" "$TMP/out"'
+
+# A shallow skeleton checkout cannot tell an older skeleton file from an edit. A sync that went on would write
+# the lock, and the retry would no longer be a first sync: it refuses before anything is written.
+make_tags_skeleton
+printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"workflow": ".github/workflows/gate.yml", "kinds": ["production"], "required_jobs": ["tag verdict"], "skip_default_branch_push": true, "skip_pull_requests": true}}\n' > "$TMP/skel/.skeleton/project.json"
+commit_all "$TMP/skel"
+rm -rf "$TMP/proj"; mkdir -p "$TMP/proj"
+git -C "$TMP/skel" archive HEAD~1 | tar -xf - -C "$TMP/proj"; git_q "$TMP/proj" init -q; commit_all "$TMP/proj"
+rm -rf "$TMP/skel-shallow"; git clone -q --depth 1 "file://$TMP/skel" "$TMP/skel-shallow" >/dev/null 2>&1
+"$TMP/skel-shallow/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "a shallow skeleton checkout that cannot match a template copy's file refuses, naming the full clone" \
+    '[ $rc -ne 0 ] && grep -q "shallow" "$TMP/out" && grep -q "unshallow" "$TMP/out" && grep -q "Nothing was written" "$TMP/out"'
+check "…before the lock or anything else is written: the tree is untouched" \
+    '[ ! -e "$TMP/proj/.skeleton/lock" ] && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+"$TMP/skel-shallow/.skeleton/sync" --preview "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "…and so does its preview" '[ $rc -ne 0 ] && grep -q "unshallow" "$TMP/out"'
+printf '%s\n' "$PH_JSON" > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+"$TMP/skel-shallow/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "a shallow checkout does not refuse a file equal to the seed (must remain allowed)" '[ $rc -eq 0 ] && [ -e "$TMP/proj/.skeleton/lock" ]'
+printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+"$TMP/skel-shallow/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "…nor a locked project's own file (must remain allowed)" '[ $rc -eq 0 ] && [ "$(cat "$TMP/proj/.skeleton/project.json")" = "$FILLED_JSON" ]'
+
+# The lock is read before refuse_writes looks at it: a link or a special file there is refused, never read.
+# A time limit keeps a regression from hanging the suite on a named pipe.
+SYNC_T() { python3 -I -c 'import subprocess, sys
+try:
+    r = subprocess.run(sys.argv[1:], stdout=open(sys.argv[-1] + ".out", "w"), stderr=subprocess.STDOUT, timeout=20)
+    sys.exit(r.returncode)
+except subprocess.TimeoutExpired:
+    sys.exit(124)' "$TMP/skel/.skeleton/sync" "$1" ; local rc=$?; cp "$1.out" "$TMP/out" 2>/dev/null; return $rc; }
+make_tags_skeleton; make_template_copy
+printf 'source %040d\n# outside\n' 0 > "$TMP/outside-lock"; ln -s "$TMP/outside-lock" "$TMP/proj/.skeleton/lock"; commit_all "$TMP/proj"
+SYNC_T "$TMP/proj"; rc=$?
+check "a symlinked lock is refused as a symlink, the tree untouched" \
+    '[ $rc -ne 0 ] && [ $rc -ne 124 ] && grep -q "lock: a symlink sits on its path" "$TMP/out" && [ -L "$TMP/proj/.skeleton/lock" ] && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+make_tags_skeleton; make_template_copy
+mkfifo "$TMP/proj/.skeleton/lock"
+SYNC_T "$TMP/proj"; rc=$?
+check "a named pipe as the lock is refused without being read" '[ $rc -ne 0 ] && [ $rc -ne 124 ] && grep -q "lock: something other than a file" "$TMP/out"'
+rm -f "$TMP/proj/.skeleton/lock"; mkfifo "$TMP/fifo-target"; ln -s "$TMP/fifo-target" "$TMP/proj/.skeleton/lock"
+commit_all "$TMP/proj"
+SYNC_T "$TMP/proj"; rc=$?
+check "a symlink to a named pipe is refused without being read" '[ $rc -ne 0 ] && [ $rc -ne 124 ] && grep -q "lock: a symlink sits" "$TMP/out"'
+make_tags_skeleton; make_project
+SYNC_T "$TMP/proj"; rc=$?
+check "a first import with no lock at all still goes through (must remain allowed)" '[ $rc -eq 0 ] && [ -f "$TMP/proj/.skeleton/lock" ]'
+
+# One rule for "has a lock", the sync's and make doctor's and .skeleton/features': a regular file with a source line.
+# An empty or source-less file is no lock, so a template copy holding one is still a first sync.
+for shape in empty sourceless; do
+    make_tags_skeleton; make_template_copy
+    case "$shape" in empty) : > "$TMP/proj/.skeleton/lock" ;; sourceless) printf '# header only\n' > "$TMP/proj/.skeleton/lock" ;; esac
+    commit_all "$TMP/proj"
+    SYNC "$TMP/proj"; rc=$?
+    check "a $shape lock is no lock: the template copy's file is replaced by the seed" \
+        '[ $rc -eq 0 ] && cmp -s "$TMP/skel/.skeleton/seeded/project.json" "$TMP/proj/.skeleton/project.json" && grep -q "^source " "$TMP/proj/.skeleton/lock"'
+done
+
+# The shipped seed is a valid config of the skeleton's own renderer, and none of the keys a project answers for itself.
+check "the shipped seed validates with the renderer" '"$ROOT/.skeleton/render" validate --config "$ROOT/.skeleton/seeded/project.json" >/dev/null 2>&1'
+check "…and holds no release_tags, features or preview key" \
+    'python3 -I -c "import json, sys; c = json.load(open(sys.argv[1])); sys.exit(any(k in c for k in (\"release_tags\", \"features\", \"preview\")))" "$ROOT/.skeleton/seeded/project.json"'
 
 
 sync_test_done

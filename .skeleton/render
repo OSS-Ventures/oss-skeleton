@@ -346,7 +346,7 @@ ROLE_IF["gate"] alone (never the skip_paths decision), a shard's profile still o
 `on-demand-aggregate` is, under shards, the job that keeps the name `make all` and fails unless every leg
 succeeded; nothing otherwise. `on-demand-packages-skip` is the `flake-packages-skip` line when a step carries
 `packages_token` and the token is not accepted (the readiness step fails where gate.yml's flake check skips), and
-nothing when it is. The workflow reuses `runs-on`, `harness-timeout` and `gate-timeout`.
+nothing when it is. With `release_tags.skip_on_demand_flake_check`, `on-demand-gate-run` renders one notice step in the flake step's place. The workflow reuses `runs-on`, `harness-timeout` and `gate-timeout`.
 `decide-job`: first in `jobs`, the `decide` job — its `if` (the events its
 halves read, no draft under `skip_draft_gate`), read-only `permissions` each
 only with the switch that needs it, the outputs SKIP_HARNESS_OUTPUT,

@@ -1,12 +1,7 @@
-"""The five slots of gate-on-demand.yml, the workflow that gates one pull request when started by hand.
+"""The slots of gate-on-demand.yml, the workflow that gates one pull request when started by hand.
 
-`.skeleton/render` loads this module from its own directory and hands over its globals through `bind`; the
-slots are registered in its `_build_slots` and documented in its header. This module keeps the host's mapping
-and reads the helpers it shares at call time, because `_steps_lines` is defined after the siblings load.
-
-The candidate jobs run a pull request's own code: no slot renders a cache, and a token only when the project
-accepted `release_tags.on_demand_packages_token`: the run's own, through `_step_fields`, on the one `packages_token`
-step, with `packages: read` on the gate job. Without it, a project needing the token fails its readiness step.
+`.skeleton/render` loads this module, hands over its globals through `bind` (read at call time: `_steps_lines` loads after the siblings) and documents the slots in its header.
+The candidate jobs run a pull request's own code: no slot renders a cache, and a token only with `release_tags.on_demand_packages_token`: the run's own, through `_step_fields`, on the one `packages_token` step, with `packages: read` on the gate job. Without it, a project needing it fails its readiness step.
 """
 
 _HOST = None
@@ -55,8 +50,10 @@ def toolchain_lines(config):
     return _HOST["gate_toolchain_lines"](config, _HOST["ROLE_IF"]["gate"], token=_granted(config))
 
 
-def _flake_lines(condition):
-    """`make flake-check` against HEAD's merge-base with the default branch, skipped with a notice when flake-ready refuses."""
+def _flake_lines(config, condition):
+    """`make flake-check` on HEAD's merge-base with the default branch, skipped with a notice when flake-ready refuses; with the opt-out, one step saying none ran."""
+    if _HOST["TAGS"].skip_on_demand_flake_check(config):
+        return ("- if: " + condition, "  name: Flake check not run", "  run: 'echo \"flake check not run on demand: release_tags.skip_on_demand_flake_check (.skeleton/project.json); the local gate runs it\"'",)
     return ("- if: " + condition, "  name: Flake check", "  env:", "    DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}", "  run: |",
             '    if why=$(make -s flake-ready 2>&1); then',
             '      make flake-check SKELETON_FLAKE_BASE="$(git merge-base HEAD "origin/$DEFAULT_BRANCH")"',
@@ -64,16 +61,15 @@ def _flake_lines(condition):
 
 
 def gate_run_lines(config):
-    """The flake check (on the first leg alone under shards), then `make all`, or a leg's own targets, handed
-    through `env`, after a step that fails the leg unless the candidate's `PARALLEL` is the union of every leg's
-    targets: the dispatched file is the default branch's, so a pull request that adds a target would otherwise be
-    posted green without it running."""
+    """The flake check (the first leg's alone under shards), then `make all`, or a leg's own targets, handed through `env`,
+    after a step that fails the leg unless the candidate's `PARALLEL` is the union of every leg's targets: the dispatched
+    file is the default branch's, so a pull request that adds a target would otherwise be posted green without it running."""
     condition = _HOST["ROLE_IF"]["gate"]
     if not config["shards"]:
-        return _flake_lines(condition) + ("- if: " + condition, "  run: make all")
+        return _flake_lines(config, condition) + ("- if: " + condition, "  run: make all")
     first = "matrix.shard == '%s'" % config["shards"][0][0]
     union = " ".join(dict.fromkeys(target for _, targets in config["shards"] for target in targets))
-    return _flake_lines("%s && %s" % (condition, first)) + (
+    return _flake_lines(config, "%s && %s" % (condition, first)) + (
         "- if: " + condition, "  name: Do the default branch's shards cover this pull request?",
         "  env:", "    SHARD_TARGETS: " + _HOST["yaml_quote"](union), "  run: |",
         '    SKELETON_GATE_OUT="$RUNNER_TEMP/targets" make -s --no-print-directory gate-targets',
