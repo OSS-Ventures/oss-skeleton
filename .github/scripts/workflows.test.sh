@@ -1268,6 +1268,7 @@ P_ORDER_SHARD = "`make -s gate-ready` does not precede `make gate-shard`"
 P_RUNS_ON = "the jobs do not all run on one GitHub-hosted runner label"
 
 HARNESS_RUN = "      - run: make harness\n"
+PINS_RUN = "      - run: bash .github/scripts/verify-action-pins.sh --require-resolution\n"
 GATE_TAIL = "      - if: steps.targets.outputs.filled == 'true'\n        run: make all\n"
 CHECKOUT_PIN = "actions/checkout@" + SHA + " # v7.0.1"
 SETUP_GO = "      - uses: actions/setup-go@%s # v5.0.0\n" % SHA
@@ -1297,8 +1298,7 @@ MUTANTS = {
     "a job repeating contents: read": ("  harness:\n", "  harness:\n    permissions:\n      contents: read\n", P_PERMISSIONS),
     "an extra job": (GATE_TAIL, GATE_TAIL + "  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n", P_JOBS),
     "the token on another step": (HARNESS_RUN, HARNESS_RUN + TOKEN_ENV, P_HOLDER),
-    "the token on the verifier and the suite step": ("      - run: bash .github/scripts/verify-action-pins.test.sh\n",
-                                                     "      - run: bash .github/scripts/verify-action-pins.test.sh\n" + TOKEN_ENV, P_HOLDER),
+    "the token on a step before the verifier": (PINS_RUN, "      - run: echo hi\n" + TOKEN_ENV + PINS_RUN, P_HOLDER),
     "${{ github.token }} on a non-verifier step": foreign_env("${{ github.token }}") + (P_HOLDER,),
     "${{ github['token'] }} on a non-verifier step": foreign_env("${{ github['token'] }}") + (P_HOLDER,),
     '${{ github["token"] }} on a non-verifier step': foreign_env('${{ github["token"] }}') + (P_HOLDER,),
@@ -2322,8 +2322,8 @@ HARDEN_MUTANTS = (
     ("a shell on the make harness step", "      - run: make harness\n", "      - run: make harness\n" + SHELL_NOOP, P_STEP_KEYS),
     ("a name on the make harness step", "      - run: make harness\n", "      - run: make harness\n        name: harness\n", P_STEP_KEYS),
     ("a shell on the make all step", "RUN", "RUN" + SHELL_NOOP, P_STEP_KEYS),
-    ("a shell on the action pins verifier", "      - run: bash .github/scripts/verify-action-pins.test.sh\n",
-     "      - run: bash .github/scripts/verify-action-pins.test.sh\n" + SHELL_NOOP, P_STEP_KEYS),
+    ("a shell on the action pins verifier", PINS_RUN,
+     PINS_RUN + SHELL_NOOP, P_STEP_KEYS),
 )
 for shape, label in (("unsharded", "tested"), ("sharded", "tested")):
     for name, old, new, want in HARDEN_MUTANTS:
@@ -2499,8 +2499,8 @@ SKIP_MUTANTS = (
     ("a toolchain step without the decision", SKIP_IF_LINE, SKIP_IF_LINE.replace(" && steps.skip.outputs.skip != 'true'", ""), P_SKIP_IF),
     ("the decision on the harness step", "      - run: make harness\n",
      "      - run: make harness\n        if: steps.skip.outputs.skip != 'true'\n", P_SKIP_OUTSIDE),
-    ("the decision on the action pin suite", "      - run: bash .github/scripts/verify-action-pins.test.sh\n",
-     "      - if: steps.skip.outputs.skip != 'true'\n        run: bash .github/scripts/verify-action-pins.test.sh\n", P_SKIP_OUTSIDE),
+    ("the decision on the action pins verifier", PINS_RUN,
+     "      - if: steps.skip.outputs.skip != 'true'\n        run: bash .github/scripts/verify-action-pins.sh --require-resolution\n", P_SKIP_OUTSIDE),
     ("the decision on the flake check", "      - if: steps.targets.outputs.filled == 'true'\n        run: " + FLAKE_RUN,
      "      - if: steps.skip.outputs.skip != 'true'\n        run: " + FLAKE_RUN, P_SKIP_OUTSIDE),
 )
@@ -2743,7 +2743,7 @@ CACHE_MUTANTS = (
     ("a restore without its tag comment", lambda t: t.replace("actions/cache/restore@" + CACHE_SHA + " # " + CACHE_TAG, "actions/cache/restore@" + CACHE_SHA, 1), P_CACHE_PIN),
     ("a cache step in the harness job", cache_in(HARNESS_RUN), P_CACHE_ELSEWHERE),
     ("a cache step in the flake job", lambda t: t.replace(FLAKE_TAIL, cache_block(t, RESTORE_GO) + FLAKE_TAIL, 1), P_CACHE_ELSEWHERE),
-    ("a cache step in the action pins job", cache_in("      - run: bash .github/scripts/verify-action-pins.test.sh\n"), P_CACHE_ELSEWHERE),
+    ("a cache step in the action pins job", cache_in(PINS_RUN), P_CACHE_ELSEWHERE),
     ("permissions widened to actions: write", lambda t: t.replace("permissions:\n  contents: read\n", "permissions:\n  contents: read\n  actions: write\n", 1), P_PERMISSIONS),
 )
 for shape, (cfg, case_pins) in CACHE_CASES.items():

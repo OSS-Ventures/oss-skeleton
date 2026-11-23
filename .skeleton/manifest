@@ -17,7 +17,9 @@
 #   keeps its own), the preview example root, the agents-eval baselines (they
 #   measure the skeleton's own AGENTS.md), the artifact-port extractor's
 #   browser workflow (advisory, run in the skeleton only) and the skeleton's own
-#   gate (`.skeleton/self.mk`, read by skeleton.mk only where is-skeleton says so).
+#   gate (`.skeleton/self.mk`, read by skeleton.mk only where is-skeleton says so),
+#   and the skeleton's own test suites with their fixtures and tooling, which run
+#   upstream only (docs/sync.md § A harness suite reads no file the project owns).
 # AGENTS.md is handled apart: only its marked block is the skeleton's.
 
 owned .skeleton/
@@ -98,3 +100,16 @@ skeleton-only .skeleton/eval/baselines/
 skeleton-only .github/workflows/artifact-port.yml
 skeleton-only .skeleton/downstream-names
 skeleton-only .skeleton/self.mk
+# The skeleton's own suites, fixtures and the tooling only they use. A project
+# runs `.skeleton/sync --check` and its own checks instead, and may append its
+# own suites to HARNESS_SUITES (docs/sync.md § --check in the harness).
+skeleton-only *.test.sh
+skeleton-only .skeleton/render-fixtures/
+skeleton-only .skeleton/maestro/fixtures/
+skeleton-only .claude/skills/artifact-port/extract/fixtures/
+skeleton-only .skeleton/sync-cases
+skeleton-only .skeleton/sync.test.lib.sh
+skeleton-only .skeleton/sync-parts.sh
+skeleton-only .github/scripts/preview-harness.py
+skeleton-only .github/scripts/catalogue-profiles
+skeleton-only .skeleton/harness-suites.mk

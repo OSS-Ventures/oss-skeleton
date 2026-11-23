@@ -830,7 +830,9 @@ if [ "$rc" = 0 ] && grep -q "clone is set up" <<<"$out"; then
         chmod +x "$TMP/docker-$state/docker"
     done
     cp -R "$TMP/hooked" "$TMP/hooked-docker"
-    printf 'include skeleton.mk\nPARALLEL = a harness-linux\n%s' "$TARGETS" > "$TMP/hooked-docker/Makefile"
+    # A project with no suite of its own runs harness-linux natively, so the line is owed only
+    # where a suite was appended: this fixture appends one.
+    printf 'include skeleton.mk\nPARALLEL = a harness-linux\nHARNESS_SUITES += "true"\n%s' "$TARGETS" > "$TMP/hooked-docker/Makefile"
     PATH="$TMP/docker-down:$PATH" HARNESS_LINUX_UNAME=Darwin inner "$TMP/hooked-docker" doctor
     check "off Linux with Docker down, doctor prints the · Docker line and still passes" \
         '[ "$rc" = 0 ] && grep -qxF "$DOCKER_LINE" <<<"$out" && grep -q "clone is set up" <<<"$out"'
@@ -840,6 +842,11 @@ if [ "$rc" = 0 ] && grep -q "clone is set up" <<<"$out"; then
     PATH="$TMP/docker-up:$PATH" HARNESS_LINUX_UNAME=Darwin inner "$TMP/hooked-docker" doctor
     check "off Linux with Docker up, no · Docker line (must remain allowed)" \
         '[ "$rc" = 0 ] && ! grep -q "Docker not available" <<<"$out"'
+    printf 'include skeleton.mk\nPARALLEL = a harness-linux\n%s' "$TARGETS" > "$TMP/hooked-docker/Makefile"
+    PATH="$TMP/docker-down:$PATH" HARNESS_LINUX_UNAME=Darwin inner "$TMP/hooked-docker" doctor
+    check "off Linux with Docker down and an empty HARNESS_SUITES, no · Docker line: harness-linux runs here (must remain allowed)" \
+        '[ "$rc" = 0 ] && ! grep -q "Docker not available" <<<"$out"'
+    printf 'include skeleton.mk\nPARALLEL = a harness-linux\nHARNESS_SUITES += "true"\n%s' "$TARGETS" > "$TMP/hooked-docker/Makefile"
     PATH="$TMP/docker-down:$PATH" HARNESS_LINUX_UNAME=Linux inner "$TMP/hooked-docker" doctor
     check "on Linux, Docker down or not, no · Docker line" \
         '[ "$rc" = 0 ] && ! grep -q "Docker not available" <<<"$out"'
@@ -904,9 +911,12 @@ check "a hook runs even when doctor's own checks fail, and does not change that 
     '[ "$rc" != 0 ] && grep -q "· hook ran" <<<"$out"'
 
 # make harness: the suite list, and what the recipe launches.
-SUITES_BLOCK=$(awk '/^HARNESS_SUITES =/ { on = 1 } on { print } on && !/\\$/ { exit }' "$ROOT/skeleton.mk")
-check "HARNESS_SUITES holds no #: make carries a comment across a continuation, dropping every entry after it" \
-    '[ -n "$SUITES_BLOCK" ] && ! grep -q "#" <<<"$SUITES_BLOCK"'
+# The project check is skeleton.mk's, the skeleton's own suites are its suites file's (skeleton only).
+SUITES_FILE="$ROOT/.skeleton/harness-suites.mk"
+PROJECT_BLOCK=$(awk '/^PROJECT_CHECK =/ { on = 1 } on { print } on && !/\\$/ { exit }' "$ROOT/skeleton.mk")
+SUITES_BLOCK=$(awk '/^HARNESS_SUITES \+=/ { on = 1 } on { print } on && !/\\$/ { exit }' "$SUITES_FILE")
+check "PROJECT_CHECK and HARNESS_SUITES hold no #: make carries a comment across a continuation, dropping every entry after it" \
+    '[ -n "$PROJECT_BLOCK" ] && [ -n "$SUITES_BLOCK" ] && ! grep -q "#" <<<"$PROJECT_BLOCK" && ! grep -q "#" <<<"$SUITES_BLOCK"'
 # The tree itself, globbed as the files lie, never asked of git: a tree git cannot read
 # (no .git, a dubious owner) would list nothing and pass. Off the skeleton, only the
 # suites the lock names: a project's own suite beside them is legitimate, and
@@ -968,10 +978,10 @@ check "…while a lockless tree with another origin still skips (must remain)" \
 mkdir -p "$TMP/launch"
 printf '#!/bin/sh\nfor a in "$@"; do printf "%%s\\n" "$a"; done\n' > "$TMP/launch/count"
 chmod +x "$TMP/launch/count"
-listed=$(grep -c '^	"' <<<"$SUITES_BLOCK")
+listed=$(( $(grep -c '^	"' <<<"$SUITES_BLOCK") + $(grep -c '^	"' <<<"$PROJECT_BLOCK") ))
 # In a tree with no .skeleton/features, so this tree's own module selection,
 # which withholds suites, is not what is counted.
-mkdir -p "$TMP/listing" && cp "$ROOT/skeleton.mk" "$TMP/listing/" && printf 'include skeleton.mk\nPARALLEL = a\n' > "$TMP/listing/Makefile"
+mkdir -p "$TMP/listing/.skeleton" && cp "$ROOT/skeleton.mk" "$TMP/listing/" && cp "$SUITES_FILE" "$TMP/listing/.skeleton/" && printf 'include skeleton.mk\nPARALLEL = a\n' > "$TMP/listing/Makefile"
 inner "$TMP/listing" -s harness HARNESS_RUN="$TMP/launch/count"
 check "make harness launches exactly the $listed suites HARNESS_SUITES lists, and nothing else" \
     '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$listed" ] && ! grep -q "REGRESSIONS" <<<"$out"'
@@ -979,9 +989,9 @@ check "make harness launches exactly the $listed suites HARNESS_SUITES lists, an
 # absent slow entry is ignored, and HARNESS_JOBS reaches the launcher as RUN_PARALLEL_JOBS.
 # entries_of <block>: the quoted entries of a make variable block, one per line, quotes off.
 entries_of() { grep '^	"' <<<"$1" | sed 's/^	"//; s/"[[:space:]]*\\*$//; s/"$//'; }
-SLOW_BLOCK=$(awk '/^HARNESS_SLOW_FIRST =/ { on = 1 } on { print } on && !/\\$/ { exit }' "$ROOT/skeleton.mk")
+SLOW_BLOCK=$(awk '/^HARNESS_SLOW_FIRST =/ { on = 1 } on { print } on && !/\\$/ { exit }' "$SUITES_FILE")
 slow_list=$(entries_of "$SLOW_BLOCK"); slow_n=$(wc -l <<<"$slow_list" | tr -d ' ')
-suite_list=$(entries_of "$SUITES_BLOCK")
+suite_list=$(entries_of "$PROJECT_BLOCK"; entries_of "$SUITES_BLOCK")
 inner "$TMP/listing" -s harness HARNESS_RUN="$TMP/launch/count"
 ordered=$out
 check "make harness hands the HARNESS_SLOW_FIRST suites to the launcher first, in that order" \
@@ -1024,12 +1034,38 @@ check "…nor does it in the environment under make -e" \
     '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$listed" ]'
 INNER_ENV=()
 
+# A project: skeleton.mk and no suites file. make harness is the project check alone, and a
+# suite the project appends after the include is launched too.
+project_count=$(grep -c '^	"' <<<"$PROJECT_BLOCK")
+check "the project check is non-empty and the skeleton's suites file holds the rest" '[ "$project_count" -ge 1 ] && [ "$listed" -gt "$project_count" ]'
+mkdir -p "$TMP/nosuites/.skeleton" && cp "$ROOT/skeleton.mk" "$TMP/nosuites/" && printf 'include skeleton.mk\nPARALLEL = a\n' > "$TMP/nosuites/Makefile"
+inner "$TMP/nosuites" -s harness HARNESS_RUN="$TMP/launch/count"
+check "no suites file: make harness launches exactly the $project_count PROJECT_CHECK entries" \
+    '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$project_count" ] && [ "$(sort <<<"$out")" = "$(entries_of "$PROJECT_BLOCK" | sort)" ]'
+check "…and none of them is a skeleton test suite" '! grep -q "\.test\.sh" <<<"$out"'
+mkdir -p "$TMP/ownsuite" && cp "$ROOT/skeleton.mk" "$TMP/ownsuite/" \
+    && printf 'include skeleton.mk\nPARALLEL = a\nHARNESS_SUITES += "bash tests/mine.sh"\n' > "$TMP/ownsuite/Makefile"
+inner "$TMP/ownsuite" -s harness HARNESS_RUN="$TMP/launch/count"
+check "a project's own suite appended after the include is launched with the project check (must remain allowed)" \
+    '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$((project_count + 1))" ] && grep -qx "bash tests/mine.sh" <<<"$out"'
+inner "$TMP/nosuites" -s harness-native-ok
+check "harness-native-ok: exit 0 and no output with an empty HARNESS_SUITES" '[ "$rc" = 0 ] && [ -z "$out" ]'
+inner "$TMP/ownsuite" -s harness-native-ok
+check "harness-native-ok: non-zero when the project appended a suite (must remain refused)" '[ "$rc" != 0 ] && [ "$rc" != 124 ]'
+inner "$TMP/listing" -s harness-native-ok
+check "harness-native-ok: non-zero when the skeleton's suites file is present (must remain refused)" '[ "$rc" != 0 ] && [ "$rc" != 124 ]'
+inner "$TMP/nosuites" -s artifact-port-browser
+check "artifact-port-browser in a project says skeleton only and exits 0" '[ "$rc" = 0 ] && grep -q "skeleton only" <<<"$out"'
+inner "$TMP/nosuites" -s catalogue-profiles
+check "catalogue-profiles in a project says skeleton only and exits 0" '[ "$rc" = 0 ] && grep -q "skeleton only" <<<"$out"'
+
 
 # --- modules: the selection .skeleton/features reports -------------------------
 fixture features "include skeleton.mk
 PARALLEL = a
 $TARGETS"
 features_stub "$TMP/features"
+cp "$SUITES_FILE" "$TMP/features/.skeleton/"
 mkdir -p "$TMP/features/.claude/bin" "$TMP/features/.github/scripts"
 printf '#!/bin/sh\necho ran-lot "$@"\n' > "$TMP/features/.claude/bin/lot"
 printf '#!/bin/sh\necho ran-agents-eval\n' > "$TMP/features/.claude/bin/agents-eval"
@@ -1355,7 +1391,7 @@ check "gate-partition: a Makefile printing while it is parsed does not change th
 inner "$ROOT" -s gate-targets
 check "gate-targets with no SKELETON_GATE_OUT is refused on this repository too" '[ "$rc" != 0 ] && grep -q "SKELETON_GATE_OUT is not set" <<<"$out"'
 check "make harness runs gate-partition against this repository's own project.json and Makefile" \
-    'grep -qF "python3 -I .github/scripts/gate-partition" <<<"$SUITES_BLOCK"'
+    'grep -qF "python3 -I .github/scripts/gate-partition" <<<"$PROJECT_BLOCK"'
 
 # --- flake-ready and flake-check: the CI flake check's two targets (docs/pipeline.md § Gate)
 # fgit <name> <git args…>: git in the fixture, with no hook of the machine's in play.

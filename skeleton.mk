@@ -4,7 +4,7 @@
 # The project's half — PARALLEL and the targets it lists — is the Makefile that
 # includes this file (AGENTS.md § Gate).
 
-.PHONY: all gate-shard gate-targets help doctor gate-ready flake-ready flake-check whole-gate-env harness harness-docs harness-linux skeleton-render skeleton-update skeleton-update-prepare lot lot-list lot-remove agents-eval artifact-port-browser check-docs check-actions catalogue-profiles
+.PHONY: all gate-shard gate-targets help doctor gate-ready flake-ready flake-check whole-gate-env harness harness-native-ok harness-docs harness-linux skeleton-render skeleton-update skeleton-update-prepare lot lot-list lot-remove agents-eval artifact-port-browser check-docs check-actions catalogue-profiles
 
 todo = @printf '\033[31mmake %s is not configured yet.\033[0m\nFill it in: %s\nSee AGENTS.md § Gate.\n' "$@" "$(1)" >&2; exit 1
 
@@ -335,115 +335,31 @@ skeleton-update-prepare:
 harness-linux:
 	@bash $(CURDIR)/.github/scripts/harness-linux
 
-# Every suite `make harness` runs, one quoted shell command each, all launched
-# at once by .github/scripts/run-parallel. Each suite works in its own
-# temporary directory; commands that share a real file go in one entry,
-# joined by `&&`. No `#` anywhere in the list: make carries a comment across a
-# backslash continuation, so one would silently drop every entry after it —
-# skeleton-mk.test.sh refuses it.
-HARNESS_SUITES = \
+# What `make harness` always runs, in a project as in the skeleton: the checks a
+# project's own tree needs, none of them a suite of the skeleton's own tools.
+# One quoted shell command each, all launched at once by .github/scripts/run-parallel.
+# No `#` in the list (make carries a comment across a backslash continuation,
+# dropping every entry after it; skeleton-mk.test.sh refuses it).
+PROJECT_CHECK = \
 	"bash -n .claude/hooks/dangerous-actions-blocker.sh && bash -n .claude/hooks/plan-challenge-gate.sh" \
-	"bash .githooks/protected-branches.test.sh" \
-	"bash .claude/hooks/dangerous-actions-blocker.test.sh" \
-	"bash .claude/hooks/plan-challenge-gate.test.sh" \
-	"bash .claude/hooks/block-secret-dump.test.sh" \
-	"bash .claude/bin/codex-run.test.sh" \
-	"bash .claude/bin/tf-apply.test.sh" \
-	"bash .claude/bin/gcloud-read.test.sh" \
-	"bash .claude/bin/allowlist-reach.test.sh" \
-	"bash .claude/bin/allowlist-reach --check" \
-	"bash .claude/bin/docs-check.test.sh" \
-	"bash .claude/bin/instruction-sizes.test.sh" \
-	"bash .claude/bin/lot.test.sh" \
-	"bash .claude/bin/agents-eval.test.sh" \
-	"bash .github/agent-write-boundary.test.sh" \
-	"bash .github/agent-issue-brief.test.sh" \
-	"bash .github/agent-migration-check.test.sh" \
-	"bash .github/agent-migration-renumber.test.sh" \
-	"bash .github/agent-close-done-issues.test.sh" \
-	"bash .github/scripts/harness-linux.test.sh" \
-	"bash .github/scripts/run-parallel.test.sh" \
-	"bash .github/scripts/ci-timings.test.sh" \
-	"bash .github/scripts/workflows.test.sh" \
-	"bash .github/scripts/gate-on-demand-workflow.test.sh" \
-	"bash .github/scripts/preview-workflows.test.sh" \
-	"bash .github/scripts/preview-lifecycle.test.sh" \
-	"bash .github/scripts/preview-terraform.test.sh" \
-	"bash .github/scripts/skeleton-mk.test.sh" \
-	"bash .github/scripts/catalogue-profiles.test.sh" \
-	"bash .github/scripts/project-fields.test.sh" \
-	"bash .github/scripts/spec-audit.test.sh" \
-	"bash .github/scripts/spec-check.test.sh" \
-	"bash .github/scripts/recap.test.sh" \
-	"bash .github/scripts/issue-edit.test.sh" \
-	"bash .github/scripts/tested-tree.test.sh" \
-	"bash .github/scripts/gate-verdict.test.sh" \
-	"bash .github/scripts/ci-tag.test.sh" \
-	"bash .github/scripts/gate-on-demand.test.sh" \
-	"bash .github/scripts/pr-workflows.test.sh" \
-	"bash .github/scripts/gate-cache-models.test.sh" \
-	"bash .github/scripts/gate-attest.test.sh" \
-	"bash .github/scripts/local-gate.test.sh" \
-	"bash .github/scripts/harness-inputs.test.sh" \
-	"bash .github/scripts/harness-route.test.sh" \
-	"bash .claude/skills/full-review/full-review.test.sh" \
-	"bash .claude/skills/specify/specify.test.sh" \
-	"bash .claude/skills/land/land.test.sh" \
-	"bash .claude/skills/artifact-port/extract/units.test.sh" \
-	"bash .skeleton/sync.test.sh" \
-	"bash .skeleton/sync-render.test.sh" \
-	"bash .skeleton/sync-migrate.test.sh" \
-	"bash .skeleton/sync-modules.test.sh" \
-	"bash .skeleton/sync-notices.test.sh" \
-	"bash .skeleton/sync-ledger.test.sh" \
-	"bash .skeleton/sync-paths.test.sh" \
-	"bash .skeleton/sync-parts.test.sh" \
-	"bash .skeleton/update.test.sh" \
-	"bash .skeleton/render.test.sh" \
-	"bash .skeleton/settings-merge.test.sh" \
-	"bash .skeleton/codex-block.test.sh" \
-	"bash .skeleton/features.test.sh" \
-	"bash .skeleton/agents-block.test.sh" \
-	"bash .claude/skills/skeleton-sync/skeleton-sync.test.sh" \
 	".skeleton/sync --check" \
-	"bash .github/scripts/check-doc-links.test.sh" \
-	"bash .github/scripts/verify-action-pins.test.sh" \
-	"bash .github/scripts/ruff-check.test.sh" \
-	"bash .github/scripts/ruff-check" \
-	"bash .github/scripts/pipefail-pipes.test.sh" \
-	"python3 -I .github/scripts/pipefail-pipes" \
-	"bash .github/scripts/maestro-config-check.test.sh" \
-	"bash .github/scripts/maestro-config-check-verify.test.sh" \
-	"bash .github/scripts/maestro-fixtures.test.sh" \
+	"bash .claude/bin/allowlist-reach --check" \
 	"python3 .github/scripts/maestro-config-check" \
 	"python3 -I .github/scripts/check-doc-links.py" \
 	"python3 -I .github/scripts/gate-partition" \
 	"bash .claude/bin/docs-check"
 
+# The skeleton's own suites come from .skeleton/harness-suites.mk, which only the
+# skeleton holds (manifest: skeleton-only): a project's list stays empty, and it
+# may append its own after the include, `HARNESS_SUITES += "<command>"`
+# (docs/sync.md § A harness suite reads no file the project owns).
+HARNESS_SUITES =
+HARNESS_SLOW_FIRST =
+-include .skeleton/harness-suites.mk
+
 # What launches the entries: overridable so a test can count them without
 # starting hundreds of processes.
 HARNESS_RUN = bash .github/scripts/run-parallel
-
-# The suites that dominate the harness's wall time, started first so the long
-# tail does not begin last (longest-first scheduling under HARNESS_JOBS). Each
-# is one HARNESS_SUITES entry, spelled the same; an entry absent from the run
-# (its module is off) is ignored, and the set of suites run never changes, only
-# the order they are handed to run-parallel. Longest first by the seconds each
-# took in the Linux image, read off the seconds column of the ok lines of
-# `make harness-linux`, printed by .github/scripts/run-parallel (spec-check 95, sync-paths 77, workflows 51, render 33,
-# sync-modules 32, sync-notices 28, sync-render 26, sync-migrate 21, sync 17,
-# sync-ledger 15): re-measure when a suite is split or grows.
-HARNESS_SLOW_FIRST = \
-	"bash .github/scripts/spec-check.test.sh" \
-	"bash .skeleton/sync-paths.test.sh" \
-	"bash .github/scripts/workflows.test.sh" \
-	"bash .skeleton/render.test.sh" \
-	"bash .skeleton/sync-modules.test.sh" \
-	"bash .skeleton/sync-notices.test.sh" \
-	"bash .skeleton/sync-render.test.sh" \
-	"bash .skeleton/sync-migrate.test.sh" \
-	"bash .skeleton/sync.test.sh" \
-	"bash .skeleton/sync-ledger.test.sh"
 
 # At most this many suites run at once (run-parallel's RUN_PARALLEL_JOBS, set
 # for this run only): starting all of them on a 2-vCPU runner made each crawl.
@@ -459,12 +375,12 @@ HARNESS_REORDER = nl=$$(printf '\nx'); nl=$${nl%x}; front=; \
 	if [ "$$a" = "$$slow" ]; then front="$$front$$slow$$nl"; else set -- "$$@" "$$a"; fi; done; done; \
 	set -f; oldifs=$$IFS; IFS=$$nl; set -- $$front "$$@"; IFS=$$oldifs; set +f
 
-## harness: the guard suites — Git hooks, Claude hooks, the Codex launcher, the
-## write boundary and the filing audits — plus the mechanical doc checks pipeline
-## step 6 asks for, all at once through run-parallel, which prints a progress
-## line to stderr every RUN_PARALLEL_PROGRESS seconds and, run natively, keeps
-## its logs when interrupted. Filled in already; green on a fresh clone, and
-## the one target CI can trust here.
+## harness: the project check — `.skeleton/sync --check`, the doc checks pipeline step 6
+## asks for and the config checks — plus the suites the project appended, all at once
+## through run-parallel, which prints a progress line to stderr every
+## RUN_PARALLEL_PROGRESS seconds and, run natively, keeps its logs when interrupted.
+## The skeleton's own test suites run in the skeleton only. Filled in already;
+## green on a fresh clone, and the one target CI can trust here.
 # With .skeleton/features, every entry naming a file an off module withholds
 # is dropped (`features suites`); the rest launch as listed.
 # In gate.yml's make all job, which sets SKELETON_HARNESS_JOB=1, it runs
@@ -479,8 +395,13 @@ ifeq ($(HARNESS_HANDED_OFF),1)
 	@echo "harness: gate.yml's make harness job runs the harness for this commit; not run twice"
 else
 	$(need_features)
-	@$(if $(FEATURES_PRESENT),list=$$(python3 -I $(FEATURES_CLI) suites -- $(HARNESS_SUITES)) || exit 1; eval "set -- $$list",set -- $(HARNESS_SUITES)); $(HARNESS_REORDER); RUN_PARALLEL_JOBS=$(HARNESS_JOBS) $(HARNESS_RUN) "$$@"
+	@$(if $(FEATURES_PRESENT),list=$$(python3 -I $(FEATURES_CLI) suites -- $(PROJECT_CHECK) $(HARNESS_SUITES)) || exit 1; eval "set -- $$list",set -- $(PROJECT_CHECK) $(HARNESS_SUITES)); $(HARNESS_REORDER); RUN_PARALLEL_JOBS=$(HARNESS_JOBS) $(HARNESS_RUN) "$$@"
 endif
+
+## harness-native-ok: exits 0, printing nothing, when HARNESS_SUITES is empty, so `make harness` has
+## no suite that needs Linux and harness-linux runs it here; non-zero otherwise (read with `make -s`)
+harness-native-ok:
+	@$(if $(strip $(HARNESS_SUITES)),false,true)
 
 ## harness-docs: the doc checks alone — what gate.yml's harness job runs when gate.route_harness finds
 ## a change that touches no harness input but a doc (docs/project-json.md § Routing the harness)
@@ -521,7 +442,8 @@ agents-eval:
 ## exits 0: there is nothing to run.
 artifact-port-browser:
 	$(need_features)
-	@$(if $(call module_on,artifact-port),rc=0; bash .claude/skills/artifact-port/extract/collect.test.sh || rc=$$?; bash .claude/skills/artifact-port/extract/bundle.test.sh || rc=$$?; exit $$rc,printf '%s\n' 'make $@: nothing to run: module `artifact-port` is deselected in .skeleton/project.json (docs/sync.md § Modules)')
+	@if [ ! -f .claude/skills/artifact-port/extract/collect.test.sh ]; then printf '%s\n' 'make $@: skeleton only: the extractor suites run in oss-skeleton and are not shipped to projects (docs/sync.md § A harness suite reads no file the project owns)'; exit 0; fi; \
+	$(if $(call module_on,artifact-port),rc=0; bash .claude/skills/artifact-port/extract/collect.test.sh || rc=$$?; bash .claude/skills/artifact-port/extract/bundle.test.sh || rc=$$?; exit $$rc,printf '%s\n' 'make $@: nothing to run: module `artifact-port` is deselected in .skeleton/project.json (docs/sync.md § Modules)')
 
 ## spec-check: the filing audit on an issue already filed — issue=<n> [ref=<commit>];
 ## read-only, audits HEAD of this checkout, or the commit ref names (.github/scripts/spec-check)
@@ -544,4 +466,5 @@ check-actions:
 ## from this checkout, then its make harness and make doctor — skeleton only,
 ## outside the gate (.github/scripts/catalogue-profiles); profiles="<name>…" picks some
 catalogue-profiles:
-	@python3 -I .github/scripts/catalogue-profiles $(profiles)
+	@[ -f .github/scripts/catalogue-profiles ] || { printf '%s\n' 'make $@: skeleton only: the profiles are built from the skeleton checkout and are not shipped to projects (docs/sync.md § A harness suite reads no file the project owns)'; exit 0; }; \
+	python3 -I .github/scripts/catalogue-profiles $(profiles)
