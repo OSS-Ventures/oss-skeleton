@@ -818,6 +818,11 @@ for label, old, new, want in (
     found = problems(mutated, both_config)
     check(mutated != both_text and any(want in f for f in found), "opt-out mutant, %s, is refused (%s)" % (label, "; ".join(found) or "passed"))
 
+print("without the key, the render is the bytes the workflow had before it existed (goldens rendered by the previous commit's renderer)")
+for name in ("release-tags-tags-only", "release-tags-tags-only-shards", "on-demand-token", "on-demand-token-shards"):
+    golden = (FX / "expected-on-demand" / (name + ".yml")).read_text(encoding="utf-8")
+    check(render_with(FX / "configs" / (name + ".json")) == golden, "%s: the render equals its golden byte for byte (must remain allowed)" % name)
+
 print("the pins this file copies")
 check(PINNED_CHECKOUT in TEMPLATE_TEXT, "the template pins the checkout of gate.yml's template")
 gate_ruff, demand_ruff = RUFF_PIN.findall(GATE_TEXT), RUFF_PIN.findall(TEMPLATE_TEXT)
