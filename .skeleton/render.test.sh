@@ -266,6 +266,13 @@ for existing in invalid allowed rules.tsv; do
     check "the generator refuses an output directory that already holds $existing (must remain refused)" \
         '[ "$rc" -ne 0 ] && grep -qF "refusing to overwrite" "$TMP/err" && [ -z "$(ls "$EXISTING_GEN" | grep -vx "$existing")" ]'
 done
+for dangling in invalid allowed rules.tsv; do
+    DANGLING_GEN=$TMP/rule-cases-dangling-$dangling; mkdir -p "$DANGLING_GEN"
+    ln -s "$TMP/nowhere-$dangling" "$DANGLING_GEN/$dangling"
+    python3 -I "$FX/make-rule-cases.py" "$DANGLING_GEN" >/dev/null 2>"$TMP/err"; rc=$?
+    check "the generator refuses a dangling symlink at $dangling and writes nothing through it (must remain refused)" \
+        '[ "$rc" -ne 0 ] && grep -qF "refusing to overwrite" "$TMP/err" && [ ! -e "$TMP/nowhere-$dangling" ]'
+done
 python3 -I "$FX/make-rule-cases.py" "$TMP/rule-cases-fresh-parent/nested" >/dev/null 2>&1; rc=$?
 check "the generator creates an output directory that does not exist yet (must remain allowed)" \
     '[ "$rc" -eq 0 ] && [ -d "$TMP/rule-cases-fresh-parent/nested/invalid" ] && [ -f "$TMP/rule-cases-fresh-parent/nested/rules.tsv" ]'

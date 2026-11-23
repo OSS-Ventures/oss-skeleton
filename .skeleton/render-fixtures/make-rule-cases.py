@@ -13,7 +13,7 @@ if len(sys.argv) != 2:
     sys.exit("usage: make-rule-cases.py <output-dir>")
 root = sys.argv[1]
 for name in ("invalid", "allowed", "rules.tsv"):
-    if os.path.exists(os.path.join(root, name)):
+    if os.path.lexists(os.path.join(root, name)):
         sys.exit("make-rule-cases.py: %s already holds %s: refusing to overwrite" % (root, name))
 SHA = "49933ea5288caeca8642d1e84afbd3f7d6820020"
 # Each fragment is the JSON path and the rule's text, as the refusal prints them,
@@ -1001,7 +1001,7 @@ os.makedirs(idir)
 os.makedirs(adir)
 def dump(obj):
     return obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False, indent=2) + "\n"
-with open(os.path.join(root, "rules.tsv"), "w", encoding="utf-8") as table:
+with open(os.path.join(root, "rules.tsv"), "x", encoding="utf-8") as table:
     table.write("# rule<TAB>JSON path and rule the refusal must name — invalid/<rule>.json is refused, allowed/<rule>.json renders\n")
     for rule, frag, bad, good in cases:
         open(os.path.join(idir, rule + ".json"), "w", encoding="utf-8", newline="").write(dump(bad))

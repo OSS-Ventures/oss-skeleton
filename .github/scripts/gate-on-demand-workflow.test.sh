@@ -26,7 +26,9 @@ FX = ROOT / ".skeleton/render-fixtures"
 # The rule cases (allowed/) are generated, never committed: into a directory of their own, before any check.
 RULE_CASES_TMP = tempfile.TemporaryDirectory()
 RULE_CASES = Path(RULE_CASES_TMP.name) / "rule-cases"
-subprocess.run([sys.executable, "-I", str(FX / "make-rule-cases.py"), str(RULE_CASES)], check=True, capture_output=True)
+GENERATED = subprocess.run([sys.executable, "-I", str(FX / "make-rule-cases.py"), str(RULE_CASES)], capture_output=True, text=True)
+if GENERATED.returncode != 0:
+    sys.exit("gate-on-demand-workflow.test.sh: generating the rule cases failed:\n" + GENERATED.stdout + GENERATED.stderr)
 REL = ".github/workflows/gate-on-demand.yml"
 TEMPLATE = ROOT / ".skeleton/templates" / REL
 NAMED = ("node", "shards-profiles", "packages", "packages-shards", "gate-proofs-all-shards")
