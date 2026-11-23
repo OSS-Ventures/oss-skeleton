@@ -779,28 +779,53 @@ assert m[\"previews\"][\"prefill\"][\"answer\"] is False and m[\"agents-eval\"][
         'python3 -I -c "
 import json,sys; m={x[\"slug\"]: x for x in json.load(open(sys.argv[1]))[\"modules\"]}
 assert all(m[s][\"prefill\"] == {\"answer\": False, \"today\": \"non\", \"signal\": \"réponse enregistrée\", \"source\": \"stored\"} and m[s][\"status\"] == \"inchangé\" for s in (\"oss-audit\", \"artifact-port\"))" "$TMP/out"'
-    # A json-key signal reads .skeleton/project.json, which a never-synced template copy holds from the
-    # skeleton itself: with no lock it proves nothing, as weak presence proves nothing there.
-    mkdir -p "$TMP/jsoncopy/.skeleton"
-    printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"skip_pull_requests": true}, "preview": {}}\n' > "$TMP/jsoncopy/.skeleton/project.json"
-    real questions --project "$TMP/jsoncopy" --format json
-    check "pre-fill: with no lock, a release_tags or preview block in project.json is no signal (the default stands)" \
-        'python3 -I -c "
-import json,sys; m={x[\"slug\"]: x for x in json.load(open(sys.argv[1]))[\"modules\"]}
-assert all(m[s][\"prefill\"] == {\"answer\": False, \"today\": \"inconnu\", \"signal\": \"à confirmer\", \"source\": \"default\"} for s in (\"release-tags\", \"previews\"))" "$TMP/out"'
-    printf 'source %040d\n' 0 > "$TMP/jsoncopy/.skeleton/lock"
-    real questions --project "$TMP/jsoncopy" --format json
-    check "…and with a lock the same blocks are the strong signal, yes (must remain allowed)" \
-        'python3 -I -c "
-import json,sys; m={x[\"slug\"]: x for x in json.load(open(sys.argv[1]))[\"modules\"]}
-assert all(m[s][\"prefill\"][\"answer\"] is True and m[s][\"prefill\"][\"source\"] == \"strong\" for s in (\"release-tags\", \"previews\"))" "$TMP/out"'
-    rm -f "$TMP/jsoncopy/.skeleton/lock"
-    printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"skip_pull_requests": true}, "features": {"release-tags": {"on": true, "rev": 1}}}\n' > "$TMP/jsoncopy/.skeleton/project.json"
-    real questions --project "$TMP/jsoncopy" --format json
+    # A json-key signal reads .skeleton/project.json. With no lock it proves nothing while that file is one the
+    # skeleton shipped (a template copy holds the skeleton's own); the project's own file keeps its signal.
+    SKF=$TMP/skf; mkdir -p "$SKF/.skeleton"
+    cp "$ROOT/.skeleton/features" "$ROOT/.skeleton/catalogue.json" "$ROOT/.skeleton/render" "$ROOT"/.skeleton/render_*.py "$SKF/.skeleton/"
+    SKF_V1='{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"skip_pull_requests": true}, "preview": {}}'
+    SKF_V2='{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"skip_pull_requests": true, "kinds": ["staging"]}}'
+    printf '%s\n' "$SKF_V1" > "$SKF/.skeleton/project.json"
+    git -C "$SKF" init -q && git -C "$SKF" add -A && git -C "$SKF" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm v1
+    printf '%s\n' "$SKF_V2" > "$SKF/.skeleton/project.json"
+    git -C "$SKF" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qam v2
+    skf_fill() {  # <project dir> → "<answer>/<source>" of release-tags and previews
+        python3 -I "$SKF/.skeleton/features" questions --project "$1" --format json >"$TMP/out" 2>"$TMP/err" || { echo "refused"; return; }
+        python3 -I -c 'import json,sys; m={x["slug"]: x["prefill"] for x in json.load(open(sys.argv[1]))["modules"]}; print(" ".join("%s/%s" % (m[s]["answer"], m[s]["source"]) for s in ("release-tags", "previews")))' "$TMP/out"
+    }
+    skf_project() {  # <name> <json> [lock]
+        rm -rf "$TMP/$1"; mkdir -p "$TMP/$1/.skeleton"; printf '%s\n' "$2" > "$TMP/$1/.skeleton/project.json"
+        [ -z "${3:-}" ] || printf 'source %040d\n' 0 > "$TMP/$1/.skeleton/lock"
+    }
+    skf_project jc-cur "$SKF_V2"
+    check "pre-fill: with no lock, the skeleton's own project.json (its current version) is no signal, the default stands" \
+        '[ "$(skf_fill "$TMP/jc-cur")" = "False/default False/default" ]'
+    skf_project jc-old "$SKF_V1"
+    check "…nor a version it shipped earlier, a template copy made at an older commit" \
+        '[ "$(skf_fill "$TMP/jc-old")" = "False/default False/default" ]'
+    skf_project jc-own '{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"skip_pull_requests": true}, "preview": {}, "mine": 1}'
+    check "pre-fill: with no lock, a project.json of the project's own with those blocks keeps its strong signal, yes (must remain allowed)" \
+        '[ "$(skf_fill "$TMP/jc-own")" = "True/strong True/strong" ]'
+    skf_project jc-lock "$SKF_V2" lock
+    check "…and with a lock the skeleton's own bytes are the project's file, so the signal counts (must remain allowed)" \
+        '[ "$(skf_fill "$TMP/jc-lock")" = "True/strong False/default" ]'
+    skf_project jc-stored '{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"skip_pull_requests": true}, "features": {"release-tags": {"on": true, "rev": 1}}}'
     check "…and with no lock a stored answer is still stored (must remain allowed)" \
-        'python3 -I -c "
-import json,sys; m={x[\"slug\"]: x for x in json.load(open(sys.argv[1]))[\"modules\"]}
-assert m[\"release-tags\"][\"prefill\"] == {\"answer\": True, \"today\": \"oui\", \"signal\": \"réponse enregistrée\", \"source\": \"stored\"}" "$TMP/out"'
+        '[ "$(skf_fill "$TMP/jc-stored")" = "True/stored False/default" ]'
+    python3 -I "$SKF/.skeleton/features" questions --project "$TMP/jc-cur" --skeleton-root "$TMP/no-such-skeleton" --format json >"$TMP/out" 2>"$TMP/err"; rc=$?
+    check "a skeleton root that is no checkout cannot say a file is the skeleton's, so the signal stays (must remain allowed)" \
+        '[ "$rc" -eq 0 ] && python3 -I -c "import json,sys; m={x[\"slug\"]: x for x in json.load(open(sys.argv[1]))[\"modules\"]}; sys.exit(0 if m[\"release-tags\"][\"prefill\"][\"source\"] == \"strong\" else 1)" "$TMP/out"'
+    # One rule for "has a lock": a regular file with a source line, as the sync's first-sync test reads it.
+    for shape in empty sourceless link; do
+        skf_project "jc-$shape" "$SKF_V2"
+        case "$shape" in
+            empty) : > "$TMP/jc-$shape/.skeleton/lock" ;;
+            sourceless) printf '# header\n' > "$TMP/jc-$shape/.skeleton/lock" ;;
+            link) printf 'source %040d\n' 0 > "$TMP/jc-link-target"; ln -s "$TMP/jc-link-target" "$TMP/jc-$shape/.skeleton/lock" ;;
+        esac
+        check "pre-fill: a lock that is $shape is no lock, so the skeleton's own file is still no signal" \
+            '[ "$(skf_fill "$TMP/jc-$shape")" = "False/default False/default" ]'
+    done
     real questions --project "$TMP/empty" --format text
     check "the card shows the example line, after what the module installs" \
         '[ "$(grep -c "^Par exemple : " "$TMP/out")" -eq 17 ] && grep -A1 "^Ce que ça installe : " "$TMP/out" | grep -q "^Par exemple : "'

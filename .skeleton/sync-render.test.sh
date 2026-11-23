@@ -396,12 +396,15 @@ printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json"; commit_all "$
 SYNC "$TMP/proj"; rc=$?
 check "a template copy whose project.json was edited keeps it, and nothing is said of a replacement" \
     '[ $rc -eq 0 ] && [ "$(cat "$TMP/proj/.skeleton/project.json")" = "$FILLED_JSON" ] && ! grep -q "replaced by the seed" "$TMP/out"'
+check "…but says it was kept as the project's own, and that a CRLF checkout looks the same" \
+    'grep -q "kept .skeleton/project.json as the project.s own.*CRLF" "$TMP/out"'
 
 make_tags_skeleton; make_template_copy
 printf '%s\n' "$PH_JSON" > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
 SYNC "$TMP/proj"; rc=$?
 check "a template copy whose project.json already equals the seed gets no replacement line" \
     '[ $rc -eq 0 ] && cmp -s "$TMP/skel/.skeleton/seeded/project.json" "$TMP/proj/.skeleton/project.json" && ! grep -q "replaced by the seed" "$TMP/out"'
+check "…and no kept line either" '! grep -q "kept .skeleton/project.json" "$TMP/out"'
 
 make_tags_skeleton; make_project
 SYNC "$TMP/proj"; commit_all "$TMP/proj"
@@ -419,16 +422,63 @@ SYNC "$TMP/proj"; rc=$?
 check "a symlinked project.json in a template copy is refused as before, never replaced" \
     '[ $rc -ne 0 ] && grep -q "symlink" "$TMP/out" && [ -L "$TMP/proj/.skeleton/project.json" ] && grep -q release_tags "$TMP/real-project.json"'
 
-# A shallow skeleton checkout cannot tell an older skeleton file from an edit: it keeps the file and says why.
+# A shallow skeleton checkout cannot tell an older skeleton file from an edit. A sync that went on would write
+# the lock, and the retry would no longer be a first sync: it refuses before anything is written.
 make_tags_skeleton
 printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"workflow": ".github/workflows/gate.yml", "kinds": ["production"], "required_jobs": ["tag verdict"], "skip_default_branch_push": true, "skip_pull_requests": true}}\n' > "$TMP/skel/.skeleton/project.json"
 commit_all "$TMP/skel"
-rm -rf "$TMP/proj" "$TMP/skel-old"; mkdir -p "$TMP/proj" "$TMP/skel-old"
+rm -rf "$TMP/proj"; mkdir -p "$TMP/proj"
 git -C "$TMP/skel" archive HEAD~1 | tar -xf - -C "$TMP/proj"; git_q "$TMP/proj" init -q; commit_all "$TMP/proj"
 rm -rf "$TMP/skel-shallow"; git clone -q --depth 1 "file://$TMP/skel" "$TMP/skel-shallow" >/dev/null 2>&1
 "$TMP/skel-shallow/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
-check "a shallow skeleton checkout keeps a file it cannot match, and prints the shallow hint" \
-    '[ $rc -eq 0 ] && grep -q release_tags "$TMP/proj/.skeleton/project.json" && grep -q "kept .skeleton/project.json: the skeleton checkout is shallow" "$TMP/out"'
+check "a shallow skeleton checkout that cannot match a template copy's file refuses, naming the full clone" \
+    '[ $rc -ne 0 ] && grep -q "shallow" "$TMP/out" && grep -q "unshallow" "$TMP/out" && grep -q "Nothing was written" "$TMP/out"'
+check "…before the lock or anything else is written: the tree is untouched" \
+    '[ ! -e "$TMP/proj/.skeleton/lock" ] && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+"$TMP/skel-shallow/.skeleton/sync" --preview "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "…and so does its preview" '[ $rc -ne 0 ] && grep -q "unshallow" "$TMP/out"'
+printf '%s\n' "$PH_JSON" > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+"$TMP/skel-shallow/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "a shallow checkout does not refuse a file equal to the seed (must remain allowed)" '[ $rc -eq 0 ] && [ -e "$TMP/proj/.skeleton/lock" ]'
+printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+"$TMP/skel-shallow/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "…nor a locked project's own file (must remain allowed)" '[ $rc -eq 0 ] && [ "$(cat "$TMP/proj/.skeleton/project.json")" = "$FILLED_JSON" ]'
+
+# The lock is read before refuse_writes looks at it: a link or a special file there is refused, never read.
+# A time limit keeps a regression from hanging the suite on a named pipe.
+SYNC_T() { python3 -I -c 'import subprocess, sys
+try:
+    r = subprocess.run(sys.argv[1:], stdout=open(sys.argv[-1] + ".out", "w"), stderr=subprocess.STDOUT, timeout=20)
+    sys.exit(r.returncode)
+except subprocess.TimeoutExpired:
+    sys.exit(124)' "$TMP/skel/.skeleton/sync" "$1" ; local rc=$?; cp "$1.out" "$TMP/out" 2>/dev/null; return $rc; }
+make_tags_skeleton; make_template_copy
+printf 'source %040d\n# outside\n' 0 > "$TMP/outside-lock"; ln -s "$TMP/outside-lock" "$TMP/proj/.skeleton/lock"; commit_all "$TMP/proj"
+SYNC_T "$TMP/proj"; rc=$?
+check "a symlinked lock is refused as a symlink, the tree untouched" \
+    '[ $rc -ne 0 ] && [ $rc -ne 124 ] && grep -q "lock: a symlink sits on its path" "$TMP/out" && [ -L "$TMP/proj/.skeleton/lock" ] && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+make_tags_skeleton; make_template_copy
+mkfifo "$TMP/proj/.skeleton/lock"
+SYNC_T "$TMP/proj"; rc=$?
+check "a named pipe as the lock is refused without being read" '[ $rc -ne 0 ] && [ $rc -ne 124 ] && grep -q "lock: something other than a file" "$TMP/out"'
+rm -f "$TMP/proj/.skeleton/lock"; mkfifo "$TMP/fifo-target"; ln -s "$TMP/fifo-target" "$TMP/proj/.skeleton/lock"
+commit_all "$TMP/proj"
+SYNC_T "$TMP/proj"; rc=$?
+check "a symlink to a named pipe is refused without being read" '[ $rc -ne 0 ] && [ $rc -ne 124 ] && grep -q "lock: a symlink sits" "$TMP/out"'
+make_tags_skeleton; make_project
+SYNC_T "$TMP/proj"; rc=$?
+check "a first import with no lock at all still goes through (must remain allowed)" '[ $rc -eq 0 ] && [ -f "$TMP/proj/.skeleton/lock" ]'
+
+# One rule for "has a lock", the sync's and make doctor's and .skeleton/features': a regular file with a source line.
+# An empty or source-less file is no lock, so a template copy holding one is still a first sync.
+for shape in empty sourceless; do
+    make_tags_skeleton; make_template_copy
+    case "$shape" in empty) : > "$TMP/proj/.skeleton/lock" ;; sourceless) printf '# header only\n' > "$TMP/proj/.skeleton/lock" ;; esac
+    commit_all "$TMP/proj"
+    SYNC "$TMP/proj"; rc=$?
+    check "a $shape lock is no lock: the template copy's file is replaced by the seed" \
+        '[ $rc -eq 0 ] && cmp -s "$TMP/skel/.skeleton/seeded/project.json" "$TMP/proj/.skeleton/project.json" && grep -q "^source " "$TMP/proj/.skeleton/lock"'
+done
 
 # The shipped seed is a valid config of the skeleton's own renderer, and none of the keys a project answers for itself.
 check "the shipped seed validates with the renderer" '"$ROOT/.skeleton/render" validate --config "$ROOT/.skeleton/seeded/project.json" >/dev/null 2>&1'

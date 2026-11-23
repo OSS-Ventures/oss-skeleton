@@ -23,12 +23,24 @@ project a `release_tags` block, a `gate.yml` with no pull request trigger and a
   print one line naming it. The recognition is the one that already tells a
   lockless copy's owned files from edits (`skeleton_bytes`, the synced commit
   and the history).
-- **What is kept**: a file that matches no shipped version (the project's own),
-  every file of a project with a lock, and, on a shallow skeleton checkout that
-  cannot match history, the file, with the shallow hint.
-- **A `json-key` pre-fill signal counts only with a lock**, as weak presence
-  does. Two modules have one: `release-tags` (a `release_tags` block) and
-  `previews` (a `preview` block). A stored answer keeps its meaning.
+- **What is kept**: a file that matches no shipped version (the project's own;
+  one line says so, and that a template copy checked out with CRLF line ends
+  looks the same) and every file of a project with a lock.
+- **A shallow skeleton checkout refuses** when it cannot match a lockless file
+  that differs from the seed, before anything is written, naming the full clone:
+  a sync that went on would write the lock, and the retry would no longer be a
+  first sync. A file equal to the seed, and a locked project, are not refused.
+- **A `json-key` pre-fill signal is suppressed only while there is no lock and the
+  file is bytes the skeleton shipped** (`features` reads the skeleton checkout's
+  history, as the sync's `skeleton_bytes` does; the sync hands it the checkout
+  with `--skeleton-root`). Every module whose pre-fill has such a signal is
+  affected the same way (`release-tags`: a `release_tags` block; `previews`: a
+  `preview` block). The project's own lockless file keeps its signal; a stored
+  answer keeps its meaning.
+- **One rule for a lock**: a regular file, not a link, with a `source <40 hex>`
+  line, as `make doctor` and `.skeleton/features` read it. The sync's first-sync
+  test uses it, so an empty or source-less file is no lock there either, and a
+  link or special file at the lock's path is refused before it is read.
 
 ## What it amends
 
@@ -50,7 +62,9 @@ skeleton's own file is no longer the seed.
 
 - A template copy renders the skeleton's own workflows until its first sync, so
   it syncs first (`docs/sync.md` § Importing into an existing project).
-- A lockless project that already held a `release_tags` block of its own is no
-  longer pre-filled on for `release-tags`: it is asked, with the default.
+- A lockless project holding the skeleton's own file (an exact or an earlier
+  version) is not pre-filled on for `release-tags` or `previews`; the same
+  project holding its own file is, as before. The two checks mirror each other
+  (bash `skeleton_bytes`, Python `shipped_bytes`) and move together.
 
 Rollback: revert the pull request.

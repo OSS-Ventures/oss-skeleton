@@ -331,7 +331,7 @@ LOCK_SOURCE_LINE = re.compile(rb"source [0-9a-f]{40}")
 def has_lock(project):
     """True when <project>/.skeleton/lock is a regular file, not a link, with a `source <sha>` line.
 
-    The same predicate `make doctor` applies; the file is read as bytes, as grep reads it.
+    The same predicate `make doctor` and the sync (FIRST_SYNC) apply; the file is read as bytes, as grep reads it.
     """
     path = os.path.join(project, ".skeleton", "lock")
     try:
@@ -344,13 +344,39 @@ def has_lock(project):
     return any(LOCK_SOURCE_LINE.fullmatch(line) for line in data.split(b"\n"))
 
 
-def prefill(slug, catalogue, block, project):
+SELF_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _git(root, *args):
+    run = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True)
+    return run.stdout.strip() if run.returncode == 0 else None
+
+
+def shipped_bytes(project, rel, skeleton_root):
+    """True when <project>/<rel> is a regular file holding bytes the skeleton checkout shipped at <rel>.
+
+    The commit it stands on, or any commit before it that touched the path: the mirror of the sync's
+    skeleton_bytes, which a template copy's file is recognised by. A checkout that cannot answer says no.
+    """
+    path = os.path.join(project, rel)
+    if os.path.islink(path) or not os.path.isfile(path):
+        return False
+    have = _git(skeleton_root, "hash-object", "--no-filters", "--", path)
+    history = _git(skeleton_root, "log", "--full-history", "--format=%H", "HEAD", "--", rel)
+    if not have or not history:
+        return False
+    return any(_git(skeleton_root, "rev-parse", "-q", "--verify", "%s:%s" % (commit, rel)) == have
+               for commit in history.split())
+
+
+def prefill(slug, catalogue, block, project, skeleton_root=SELF_ROOT):
     """The stored answer, then a strong signal, then weak presence, then the default, flagged.
 
     Weak presence counts only for a project with a lock: a template copy holds every
     module's files, so with no lock the files prove nothing and the default stands.
-    So does a json-key signal, which reads .skeleton/project.json: a template copy holds
-    the skeleton's own file, not an answer of the project's.
+    So does a json-key signal, which reads .skeleton/project.json, while that file is one the
+    skeleton shipped: a template copy holds the skeleton's own file, not an answer of the project's.
+    A lockless file of the project's own keeps its signal.
     """
     locked = has_lock(project)
     module = catalogue["modules"][slug]
@@ -359,7 +385,7 @@ def prefill(slug, catalogue, block, project):
         return {"answer": entry["on"], "today": "oui" if entry["on"] else "non",
                 "signal": "réponse enregistrée", "source": "stored"}
     for signal in module["prefill"].get("strong", []):
-        if signal["kind"] == "json-key" and not locked:
+        if signal["kind"] == "json-key" and not locked and shipped_bytes(project, signal["file"], skeleton_root):
             continue
         if PROBES[signal["kind"]](signal, project):
             return {"answer": True, "today": "oui", "signal": signal["signal_fr"], "source": "strong"}
@@ -403,7 +429,7 @@ def _question_rows(args, catalogue):
         raise Refusal(problems)
     rows = []
     for slug, module in catalogue["modules"].items():
-        fill = prefill(slug, catalogue, block, args.project)
+        fill = prefill(slug, catalogue, block, args.project, args.skeleton_root)
         rows.append({
             "slug": slug, "status": F.status(block, slug, catalogue), "question": F.question_lead(slug, catalogue),
             "requires": list(module["requires"]), "requires_fr": F.requires_sentence(slug, catalogue),
@@ -624,6 +650,7 @@ def parse_args(argv):
     sub.choices["apply"].add_argument("--answers", metavar="A", required=True)
     sub.choices["questions"].add_argument("--project", metavar="DIR", required=True)
     sub.choices["questions"].add_argument("--format", choices=("text", "json"), default="text")
+    sub.choices["questions"].add_argument("--skeleton-root", metavar="DIR", default=SELF_ROOT)
     sub.choices["describe"].add_argument("slug")
     sub.choices["sizes"].add_argument("slug", nargs="?")
     sub.choices["meaning"].add_argument("--write", action="store_true")

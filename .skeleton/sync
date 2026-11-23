@@ -806,9 +806,17 @@ for f in $CODEX; do UPSTREAM_COPIES+=("$UPSTREAM/$f"); done
 # --- preflight: refuse before writing anything ------------------------------
 # What the lock and the skeleton's history say about the target, read before
 # the config is chosen (the never-synced template copy's file is judged by them).
+# The lock is read below, before refuse_writes looks at any path: a link or a
+# special file there is refused first, never read.
+through_symlink "$LOCK" && die "$LOCK: a symlink sits on its path in the target — the sync would write outside the repository; replace the link first"
+{ ! present "$LOCK" || [ -f "$DST/$LOCK" ]; } \
+    || die "$LOCK: something other than a file sits at this path — move it, then sync again"
 OLD_LOCK=$(lock_entries "$DST/$LOCK")
-# No lock yet: a first sync, which ends by naming the steps a sync cannot take.
-FIRST_SYNC=""; [ -f "$DST/$LOCK" ] || FIRST_SYNC=1
+# No lock yet: a first sync, which ends by naming the steps a sync cannot take. A lock is what
+# `make doctor` and .skeleton/features call one: a regular file with a `source <40 hex>` line, so
+# an empty or source-less file is no lock here either.
+FIRST_SYNC=1
+LC_ALL=C grep -qxE 'source [0-9a-f]{40}' "$DST/$LOCK" 2>/dev/null && FIRST_SYNC=""
 # The skeleton commit the project last synced from: the lock is the project's
 # text, so only a full hex sha is believed.
 OLD_SOURCE=$( { grep -m1 '^source ' "$DST/$LOCK" 2>/dev/null || true; } | cut -d' ' -f2)
@@ -853,7 +861,7 @@ SHALLOW=$(git -C "$SRC" rev-parse --is-shallow-repository 2>/dev/null || echo fa
 # back unchanged, so the common sync names it nowhere. Every later read of the config goes through
 # $CONFIG, which is the migrated copy while one is pending.
 CONFIG=$DST/$PROJECT_JSON
-GEN_PROJECT_JSON="" MIGRATE_REPORT="" MIGRATED_FROM="" MIGRATED="" SEED_REPLACED="" SEED_SHALLOW_KEPT=""
+GEN_PROJECT_JSON="" MIGRATE_REPORT="" MIGRATED_FROM="" MIGRATED="" SEED_REPLACED="" SEED_OWN_KEPT=""
 if ! present "$PROJECT_JSON"; then
     [ -f "$TREE/$PROJECT_JSON_SEED" ] || ! is_seeded "$PROJECT_JSON" \
         || die "the skeleton seeds $PROJECT_JSON but ships no $PROJECT_JSON_SEED to seed it from"
@@ -868,7 +876,11 @@ elif [ -n "$FIRST_SYNC" ] && [ -f "$DST/$PROJECT_JSON" ] && ! through_symlink "$
         GEN_PROJECT_JSON=$GEN/project.seed.json SEED_REPLACED=1
         CONFIG=$GEN_PROJECT_JSON
     elif [ "$SHALLOW" = true ]; then
-        SEED_SHALLOW_KEPT=1
+        # The history cannot say whether this is an older skeleton file; a sync that went on would write
+        # the lock, and the retry would no longer be a first sync, so the replacement would never run.
+        die "$PROJECT_JSON differs from the seed and matches no version this skeleton checkout holds, and the checkout is shallow, so the history scan was incomplete: it may be a never-synced template copy's file of an older skeleton commit. Clone the skeleton fully (git fetch --unshallow) and sync again. Nothing was written."
+    else
+        SEED_OWN_KEPT=1
     fi
 fi
 if [ ${#RENDERED[@]} -gt 0 ] && present "$PROJECT_JSON"; then
@@ -930,7 +942,7 @@ $(cat "$GEN/fpending")"
     # `<slug>\t<new|changed>` a line: shown as `slug (new), …`.
     pending=$(printf '%s\n' "$pending" | awk -F'\t' 'NF { printf "%s%s (%s)", (n++ ? ", " : ""), $1, ($2 == "" ? "new" : $2) }')
     if [ -n "$pending" ]; then
-        questions=$(features "$FEATURES_CLI" questions --project "$DST" --config "$CONFIG" --format text 2>&1) \
+        questions=$(features "$FEATURES_CLI" questions --project "$DST" --config "$CONFIG" --skeleton-root "$SRC" --format text 2>&1) \
             || die "modules await an answer ($pending), and their questions could not be printed — nothing was written:
 $questions"
         shape=$(catalogue_slugs "$CATALOGUE" | awk 'BEGIN { printf "{" } { printf "%s\"%s\": true|false", (NR > 1 ? ", " : ""), $0 } END { printf "}" }')
@@ -1456,7 +1468,7 @@ if [ "$PREVIEW" -eq 1 ]; then
     [ -z "$GEN_CODEX" ] || echo "  would write: $CODEX (merged)"
     [ -z "$GEN_GITIGNORE" ] || echo "  would write: $GITIGNORE (merged)"
     [ -z "$GEN_PROJECT_JSON" ] || echo "  would write: $PROJECT_JSON${SEED_REPLACED:+ (replaced by the seed $PROJECT_JSON_SEED: this never-synced template copy held a file the skeleton shipped)}${FEATURES_APPLIED:+ (the module answers recorded)}${MIGRATED:+ (migrated to schema v3)}"
-    [ -z "$SEED_SHALLOW_KEPT" ] || echo "  would keep: $PROJECT_JSON (the skeleton checkout is shallow, so the history scan was incomplete and this may still be a skeleton copy: clone the skeleton fully and sync again)"
+    [ -z "$SEED_OWN_KEPT" ] || echo "  would keep: $PROJECT_JSON (it matches no version the skeleton shipped, so it is kept as the project's own; a never-synced copy checked out with CRLF line ends looks the same: check it)"
     for f in ${SEEDED[@]+"${SEEDED[@]}"}; do present "$f" || echo "  would write: $f (seeded, absent here)"; done
     if [ ! -f "$DST/AGENTS.md" ] || ! has_markers "$DST/AGENTS.md" || ! block "$DST/AGENTS.md" | cmp -s - "$BLOCK_FILE"; then
         echo "  would write: AGENTS.md (the skeleton block)"
@@ -1908,7 +1920,7 @@ if [ ${#review[@]} -gt 0 ]; then
     done
 fi
 [ -z "$SEED_REPLACED" ] || echo "sync: $PROJECT_JSON: a never-synced template copy held a file the skeleton shipped, replaced by the seed $PROJECT_JSON_SEED"
-[ -z "$SEED_SHALLOW_KEPT" ] || echo "sync: kept $PROJECT_JSON: the skeleton checkout is shallow, so the history scan was incomplete and this may still be a skeleton copy: clone the skeleton fully and sync again"
+[ -z "$SEED_OWN_KEPT" ] || echo "sync: kept $PROJECT_JSON as the project's own: it matches no version the skeleton shipped, and a never-synced copy checked out with CRLF line ends looks the same — check it"
 [ -z "$FEATURES_APPLIED" ] || echo "sync: $PROJECT_JSON: the module answers in $FEATURES_FROM were recorded in its features key; modules on: $FEATURES_ON"
 while IFS=$'\t' read -r slug n; do
     [ -n "$n" ] && echo "sync: module $slug is off: $n of its files still ship, unused — scripts and docs nothing loads; only its active files are withheld (docs/sync.md § Modules)"
