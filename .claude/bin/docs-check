@@ -215,8 +215,9 @@ if [ -f .skeleton/lock ] && [ -f .skeleton/manifest ]; then
         [ "$kind" = skeleton-only ] && SKONLY_PATTERNS+=("$pat")
     done < .skeleton/manifest
 fi
-skeleton_only_path() {  # <path>: a skeleton-only line of the manifest matches it
+skeleton_only_path() {  # <path>: a skeleton-only line of the manifest matches it AND a skeleton-owned file cites it
     local p=$1 pat
+    [ -s "${KNOWN_UPSTREAM:-/nonexistent}" ] && grep -qxF -- "$p" "$KNOWN_UPSTREAM" || return 1
     for pat in ${SKONLY_PATTERNS[@]+"${SKONLY_PATTERNS[@]}"}; do
         case $pat in
             */) case $p in "$pat"*) return 0 ;; esac ;;
@@ -225,6 +226,17 @@ skeleton_only_path() {  # <path>: a skeleton-only line of the manifest matches i
     done
     return 1
 }
+
+# The skeleton-only paths this tree may lack by design are the ones the skeleton itself cites: a
+# self-test named in a skeleton-owned file (POINTER_FILES, narrowed above to them in a synced tree) or a
+# mirror or enforcement file of the skeleton's own ledger. A project's own reference to a deleted or
+# misspelled suite is not among them and still fails. Empty, so nothing is exempt, outside a synced tree.
+KNOWN_UPSTREAM=$WORK/known-upstream; : > "$KNOWN_UPSTREAM"
+if [ -n "${SKONLY_PATTERNS[*]-}" ] && [ -n "${OWNED_LIST:-}" ]; then
+    { grep -ohE 'bash (\.claude|\.githooks)/[A-Za-z0-9._/-]+' "${POINTER_FILES[@]}" 2>/dev/null | sed 's/^bash //'
+      [ ! -f .skeleton/rules.tsv ] || awk -F'\t' 'NR > 1 { n = split($6 "," $7, parts, ","); for (i = 1; i <= n; i++) { sub(/ § .*/, "", parts[i]); gsub(/^ +| +$/, "", parts[i]); if (parts[i] != "" && parts[i] != "-") print parts[i] } }' .skeleton/rules.tsv
+    } | sort -u > "$KNOWN_UPSTREAM"
+fi
 
 # `§ ` plus a letter, and what follows, newlines collapsed first: these docs wrap
 # at ~80 columns, so a pointer is regularly split across a line break and a

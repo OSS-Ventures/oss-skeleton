@@ -998,30 +998,50 @@ check "mutant: the double-quoted decode removed is caught" mutant_killed m8 'jso
 check "mutant: the length limit raised to 2000 is caught" mutant_killed m7 'DESC_MAX = 1024' 'DESC_MAX = 2000'
 
 # --- a synced project: the skeleton's suites are absent by design ---------------
+# Only a path the skeleton itself cites is exempt: a self-test named in a skeleton-owned file, or an
+# enforcement or mirror file of the skeleton's own ledger. A project's own reference stays judged.
 echo "docs-check skeleton-only paths in a synced tree:"
-SKMAN=$'skeleton-only *.test.sh\nskeleton-only .skeleton/render-fixtures/\nowned .claude/bin/\n'
-synced() {  # <name> <AGENTS.md> <README text>: a tree with a lock and the manifest
-    tree "$1" "$SCRIPT" "$2" "$3"
-    mkdir -p "$TMP/$1/.skeleton"
+SKMAN=$'skeleton-only *.test.sh\nskeleton-only .skeleton/render-fixtures/\nowned docs/\nowned .skeleton/rules.tsv\n'
+synced() {  # <name> <owned doc text> <README text>: a git tree with a lock, the manifest and docs/owned.md owned
+    tree "$1" "$SCRIPT" $'# Index\n' "$3"
+    mkdir -p "$TMP/$1/.skeleton" "$TMP/$1/docs" "$TMP/$1/.github/scripts"
+    cp "$HERE/../../.github/scripts/owned-files" "$TMP/$1/.github/scripts/"
     printf 'source %s\n' "$(printf '0%.0s' $(seq 40))" > "$TMP/$1/.skeleton/lock"
     printf '%s' "$SKMAN" > "$TMP/$1/.skeleton/manifest"
+    printf '%s\n' "$2" > "$TMP/$1/docs/owned.md"
+    : > "$TMP/$1/.skeleton/rules.tsv"
+    ( cd "$TMP/$1" && git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm x ) >/dev/null 2>&1
 }
-synced syn_ok $'# Index\n' $'Run `bash .githooks/protected-branches.test.sh` to check.'
-check "a documented self-test the manifest marks skeleton-only passes in a synced tree" passes syn_ok
-tree syn_nolock "$SCRIPT" $'# Index\n' $'Run `bash .githooks/protected-branches.test.sh` to check.'
+CITE=$'Run `bash .githooks/protected-branches.test.sh` to check.'
+synced syn_ok "$CITE" 'plain'
+check "a self-test an owned file cites, the manifest marks skeleton-only and the tree lacks, passes in a synced tree" passes syn_ok
+synced syn_own 'plain' "$CITE"
+check "…while the project's own README citing it still fails (must remain refused)" \
+    fails syn_own "documented script does not exist: .githooks/protected-branches.test.sh"
+synced syn_typo 'plain' $'Run `bash .githooks/protected-branchs.test.sh` to check.'
+check "…and so does a project's own misspelled suite (must remain refused)" \
+    fails syn_typo "documented script does not exist: .githooks/protected-branchs.test.sh"
+synced syn_both "$CITE" "$CITE"
+check "…while one the skeleton also cites passes even where the project repeats it (known upstream)" passes syn_both
+tree syn_nolock "$SCRIPT" $'# Index\n' "$CITE"
 mkdir -p "$TMP/syn_nolock/.skeleton"; printf '%s' "$SKMAN" > "$TMP/syn_nolock/.skeleton/manifest"
-check "…while the same path without a lock still fails (must remain refused)" \
+check "…and without a lock the same path still fails (must remain refused)" \
     fails syn_nolock "documented script does not exist: .githooks/protected-branches.test.sh"
-synced syn_owned $'# Index\n' $'Run `bash .claude/bin/absent-tool` to check.'
+synced syn_owned $'Run `bash .claude/bin/absent-tool` to check.' 'plain'
 check "…and a missing script the manifest does not mark skeleton-only still fails (must remain refused)" \
     fails syn_owned "documented script does not exist: .claude/bin/absent-tool"
-synced syn_lenf "$GOODA" 'plain'
+synced syn_lenf 'plain' 'plain'
+printf '%s\n' "$GOODA" > "$TMP/syn_lenf/AGENTS.md"
 mkdir -p "$TMP/syn_lenf/docs"; printf '## Mirror\n' > "$TMP/syn_lenf/docs/m.md"
 printf '%s\n%s\n' "$LHEAD" "${LROW/tool.sh/.skeleton/render-fixtures/case.json,x.test.sh}" > "$TMP/syn_lenf/.skeleton/rules.tsv"
-check "an enforcement file under a skeleton-only prefix or glob passes in a synced tree" passes syn_lenf
+check "an enforcement file of the skeleton's ledger under a skeleton-only prefix or glob passes in a synced tree" passes syn_lenf
 printf '%s\n%s\n' "$LHEAD" "${LROW/tool.sh/gone.sh}" > "$TMP/syn_lenf/.skeleton/rules.tsv"
 check "…while one the manifest does not name still fails (must remain refused)" \
     fails syn_lenf "rule alpha: enforcement gone.sh does not exist"
+printf '%s\n' "$LHEAD" > "$TMP/syn_lenf/.skeleton/rules.tsv"
+printf '%s\n%s\n' "$LHEAD" "${LROW/tool.sh/x.test.sh}" > "$TMP/syn_lenf/.skeleton/rules.project.tsv"
+check "…and the project's own ledger naming such a path is not exempt (must remain refused)" \
+    fails syn_lenf "rule alpha: enforcement x.test.sh does not exist"
 
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
