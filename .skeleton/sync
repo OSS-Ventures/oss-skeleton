@@ -801,6 +801,42 @@ for f in $CODEX; do UPSTREAM_COPIES+=("$UPSTREAM/$f"); done
 
 
 # --- preflight: refuse before writing anything ------------------------------
+# What the lock and the skeleton's history say about the target, read before
+# the config is chosen (the never-synced template copy's file is judged by them).
+OLD_LOCK=$(lock_entries "$DST/$LOCK")
+# No lock yet: a first sync, which ends by naming the steps a sync cannot take.
+FIRST_SYNC=""; [ -f "$DST/$LOCK" ] || FIRST_SYNC=1
+# The skeleton commit the project last synced from: the lock is the project's
+# text, so only a full hex sha is believed.
+OLD_SOURCE=$( { grep -m1 '^source ' "$DST/$LOCK" 2>/dev/null || true; } | cut -d' ' -f2)
+case "$OLD_SOURCE" in *[!0-9a-f]*) OLD_SOURCE="" ;; esac
+[ ${#OLD_SOURCE} -eq 40 ] || OLD_SOURCE=""
+
+# The target's file is bytes a skeleton shipped: the commit being synced, or
+# any commit before it that touched the path, or the one the lock names — a
+# seeded copy nobody edited, a template copy's file from the commit it was
+# made at, lock or none.
+# The skeleton path is the target's unless given: a Codex upstream copy sits
+# at .skeleton/upstream/<path> here and at <path> in the skeleton.
+skeleton_bytes() {  # <target path> [<skeleton path>]
+    local have skel=${2:-$1}
+    [ -f "$TREE/$skel" ] && cmp -s "$TREE/$skel" "$DST/$1" && return 0
+    have=$(git -C "$SRC" hash-object --no-filters -- "$DST/$1") || return 1
+    history_holds "$skel" "$have"
+}
+history_holds() {  # <path> <blob id> — that commit list's blob of <path> is it
+    local c blob
+    while read -r c; do
+        blob=$(git -C "$SRC" rev-parse -q --verify "$c:$1" 2>/dev/null) || continue
+        [ "$blob" = "$2" ] && return 0
+    done < <(git -C "$SRC" log --full-history --format=%H "$SOURCE_SHA" -- "$1"
+             [ -z "$OLD_SOURCE" ] || echo "$OLD_SOURCE")
+    return 1
+}
+
+# A shallow skeleton checkout holds part of the history, so a history match can miss.
+SHALLOW=$(git -C "$SRC" rev-parse --is-shallow-repository 2>/dev/null || echo false)
+
 # What this run will actually write: every owned path, the seeded ones that are
 # absent (a present one is only compared, so a project's symlink there is its
 # own business), AGENTS.md and the lock. The merged files join once generating
@@ -996,15 +1032,6 @@ while read -r was path; do
 done <<< "$(lock_entries "$DST/$LOCK")"
 
 # --- preflight: generate everything, still writing nothing -------------------
-OLD_LOCK=$(lock_entries "$DST/$LOCK")
-# No lock yet: a first sync, which ends by naming the steps a sync cannot take.
-FIRST_SYNC=""; [ -f "$DST/$LOCK" ] || FIRST_SYNC=1
-# The skeleton commit the project last synced from: the lock is the project's
-# text, so only a full hex sha is believed.
-OLD_SOURCE=$( { grep -m1 '^source ' "$DST/$LOCK" 2>/dev/null || true; } | cut -d' ' -f2)
-case "$OLD_SOURCE" in *[!0-9a-f]*) OLD_SOURCE="" ;; esac
-[ ${#OLD_SOURCE} -eq 40 ] || OLD_SOURCE=""
-
 lock_stamp_of() {  # <path> → its stamp in the previous lock, or nothing
     local st p
     while read -r st p; do
@@ -1025,28 +1052,6 @@ loader.exec_module(mod)
 config = mod.load_config(sys.argv[2])
 sys.exit(0 if any(steps for _, steps in mod.gate_leg_steps(config)) else 1)
 PY
-}
-
-# The target's file is bytes a skeleton shipped: the commit being synced, or
-# any commit before it that touched the path, or the one the lock names — a
-# seeded copy nobody edited, a template copy's file from the commit it was
-# made at, lock or none.
-# The skeleton path is the target's unless given: a Codex upstream copy sits
-# at .skeleton/upstream/<path> here and at <path> in the skeleton.
-skeleton_bytes() {  # <target path> [<skeleton path>]
-    local have skel=${2:-$1}
-    [ -f "$TREE/$skel" ] && cmp -s "$TREE/$skel" "$DST/$1" && return 0
-    have=$(git -C "$SRC" hash-object --no-filters -- "$DST/$1") || return 1
-    history_holds "$skel" "$have"
-}
-history_holds() {  # <path> <blob id> — that commit list's blob of <path> is it
-    local c blob
-    while read -r c; do
-        blob=$(git -C "$SRC" rev-parse -q --verify "$c:$1" 2>/dev/null) || continue
-        [ "$blob" = "$2" ] && return 0
-    done < <(git -C "$SRC" log --full-history --format=%H "$SOURCE_SHA" -- "$1"
-             [ -z "$OLD_SOURCE" ] || echo "$OLD_SOURCE")
-    return 1
 }
 
 # Turning a module off retires its active files the project still holds
@@ -1139,7 +1144,6 @@ fi
 # holds bytes of a skeleton commit — or the human passed --adopt-rendered,
 # which needs a project.json of the project's own to be `present` (above), a
 # seeded placeholder included. No guessing what the project meant.
-SHALLOW=$(git -C "$SRC" rev-parse --is-shallow-repository 2>/dev/null || echo false)
 ADOPTED=()
 for p in ${RENDERED[@]+"${RENDERED[@]}"}; do
     present "$p" || continue
