@@ -396,6 +396,8 @@ vitest and Go, whose test files map to their package directories). The job:
 - is outside `make all`, and neither target is ever in `PARALLEL`: the gate
   already runs the suite once through `coverage`.
 
+In the tags-only mode (`release_tags.skip_pull_requests`) the job is not rendered and the check is a **blocking** part of the gate that earns `skeleton/local-gate`: `local-gate run` and the on-demand run execute `make flake-check` first, and a red one records or posts nothing (`docs/release-tags.md` § Tags only, with a merge lock).
+
 **`make all` does not live in a Git hook.** The hooks stay fast and mechanical;
 the gate is a discipline the pipeline states. The oss-skeleton decision history (OSS-Ventures/oss-skeleton,
 docs/decisions.md) has the reasoning behind this section's rules.

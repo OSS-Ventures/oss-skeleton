@@ -5,7 +5,7 @@
 #   local-gate check   advisory: print one line and exit 0 (run: <why>),
 #                      1 (skip: <why>) or 2 (cannot tell: <why>)
 #   local-gate run     take a slot of the clone and the worktree's lock, check
-#                      again, run plain `make all`, then say whether gate-attest
+#                      again, run (in the tags-only mode, the flake check first, then) plain `make all`, then say whether gate-attest
 #                      recorded this tree:
 #                      0 recorded (post it), 1 skip, 2 cannot tell (for 1 and 2
 #                      nothing ran), 3 make all failed, 4 make all passed and
@@ -40,14 +40,23 @@
 #   recorded          skip:, 1; local-gate:, 0 a record for HEAD's tree; the line ends HEAD <full sha>
 #   dirty             skip:, 1                 the worktree is not HEAD's tree
 #   locked            skip:, run 1             a slot, or the worktree lock, is held
-#   red               local-gate:, run 3       make all failed
-#   unrecorded        local-gate:, run 4       it passed and recorded nothing
+#   red               local-gate:, run 3       make all failed, or in the mode the flake check did (before make all, so nothing is recorded)
+#   unrecorded        local-gate:, run 4       it passed and recorded nothing (in the mode also: the flake check did)
 #   no-docker         cannot tell:, 2          no record for HEAD's tree, and harness-linux check fails
 #   no-linux-harness  cannot tell:, 2          PARALLEL names no harness-linux, nor harness on Linux
 #   not-ready         cannot tell:, 2          make gate-ready refuses, or PARALLEL cannot be read
 #   config            cannot tell:, 2          a raw true the declaration refuses; an invalid slots key
 #   git               cannot tell:, 2          no HEAD, no common dir, no git dir, a lock that cannot
 #                                              be opened or taken, gate-attest tree refuses
+# In the mode `run` first re-runs the tests the pull request adds or changes (`make flake-check`, base: HEAD's
+# merge-base with SKELETON_FLAKE_BASE, a full commit id the caller names (land passes the pull request's base; set and
+# empty is `git`), else
+# with the default branch's tip, origin/HEAD when it resolves, else origin/main; none found, an invalid id, or a base
+# equal to HEAD is `git`, exit 2, nothing ran). A `make flake-ready` that refuses (a placeholder
+# test-changed) skips it with the line "local-gate: flake check skipped: <why>"; a skip is no evidence. A pass leaves
+# <git common dir>/skeleton-flake-check/<tree>-<base> (written through a temp file) only when the tree and HEAD did not
+# move and no variable or -i reached make (else `unrecorded`, run 4), and `recorded` in the mode needs it beside make all's record:
+# a tree make all alone recorded answers `fresh`, and `run` then runs the flake check only, never make all again.
 # In the mode PARALLEL must name harness-linux or, on Linux only (HARNESS_LINUX_UNAME
 # stands in for uname -s), harness. The order of the answers: gate-ready, that rule,
 # the dirty tree, the record for HEAD's tree, and only then harness-linux check (which
@@ -64,6 +73,7 @@ WORKTREE_LOCK_NAME=skeleton-local-gate.worktree.lock
 RECORD_DIR=skeleton-gate-attest
 SHORT=12
 TAGS_ONLY_SWITCH=release_tags.skip_pull_requests
+FLAKE_DIR=skeleton-flake-check
 
 usage() {
     echo "usage: local-gate check | run" >&2
@@ -72,7 +82,7 @@ usage() {
 
 # Set by cmd_check for cmd_run: the answer line, the worktree's top, its tree,
 # HEAD and the git common dir.
-LINE= TOP= TREE= HEADSHA= COMMON=
+LINE= TOP= TREE= HEADSHA= COMMON= FLAKE_ONLY=0
 
 # Reads release_tags.skip_pull_requests, then gate.skip_when_attested and
 # gate.skip_make_all_job. Exit 5: release_tags.skip_pull_requests is raw JSON true
@@ -176,7 +186,7 @@ refuse() { printf '%s\n' "$(tag_line "$1" "$2")"; }
 # The first condition that answers decides; the answer is in LINE.
 cmd_check() {
     local rc why out headtree rec attested nojob=0 owes_docker=0
-    LINE=
+    LINE= FLAKE_ONLY=0
     if [ "${GITHUB_ACTIONS:-}" = true ]; then
         LINE="skip: running in GitHub Actions: CI's own run is the evidence"; return 1
     fi
@@ -235,6 +245,13 @@ cmd_check() {
     rec=$COMMON/$RECORD_DIR/$TREE
     if [ -f "$rec" ]; then
         if [ "$MODE" = on ]; then
+            # A record of make all alone is no flake evidence: a plain make all, or a run from before the mode, left it.
+            flake_state; rc=$?
+            if [ "$rc" = 2 ]; then LINE=$(tag_line git "cannot tell: $FLAKE_WHY"); return 2; fi
+            if [ "$rc" = 0 ] && [ ! -f "$(flake_record)" ]; then
+                FLAKE_ONLY=1
+                LINE=$(tag_line fresh "run: HEAD $(printf '%s' "$HEADSHA" | cut -c1-$SHORT), tree $(printf '%s' "$TREE" | cut -c1-$SHORT), make all already passed on this tree but its flake check has not: only the flake check runs"); return 0
+            fi
             LINE=$(tag_line recorded "skip: make all already passed on this tree ($rec): it never runs again on a tree it already recorded: HEAD $HEADSHA"); return 1
         fi
         LINE="skip: make all already passed on this tree ($rec): it never runs again on a tree it already recorded"; return 1
@@ -320,6 +337,89 @@ take_worktree_lock() {
     esac
 }
 
+# The default branch's tip as this clone knows it: origin/HEAD when that symref resolves (a dangling one, after a
+# rename and a pruning fetch, does not), else origin/main. Prints the ref's commit; nothing when there is none.
+default_tip() {
+    local ref
+    ref=$(git symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null) && git rev-parse --verify --quiet "$ref^{commit}" 2>/dev/null && return 0
+    git rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}' 2>/dev/null
+}
+
+# flake_state: whether the tags-only mode owes a flake check now, and against what. 0 owed, FLAKE_BASE set; 1 not
+# owed (make flake-ready refuses), FLAKE_WHY its first line; 2 cannot tell, FLAKE_WHY the reason. The base is the
+# merge-base of HEAD with SKELETON_FLAKE_BASE (a full commit id the caller names: the pull request's base) or, when
+# unset, with the default branch's tip. A base equal to HEAD is refused: a pull request has a commit over its base,
+# so an empty comparison means origin is not the repository it targets, never "nothing changed".
+FLAKE_BASE= FLAKE_WHY=
+flake_state() {
+    local given=${SKELETON_FLAKE_BASE:-} cand
+    FLAKE_BASE=
+    if ! FLAKE_WHY=$(make -s --no-print-directory flake-ready 2>&1); then
+        FLAKE_WHY=$(printf '%s\n' "$FLAKE_WHY" | head -n 1); return 1
+    fi
+    FLAKE_WHY="the flake check needs the pull request's base and cannot find it: run git fetch and git remote set-head origin -a, or name it with SKELETON_FLAKE_BASE=<40-hex commit>"
+    if [ "${SKELETON_FLAKE_BASE+set}" = set ] && [ -z "$given" ]; then
+        FLAKE_WHY="SKELETON_FLAKE_BASE is set and empty: name the pull request's base as a full commit id, or unset it"; return 2
+    fi
+    if [ -n "$given" ]; then
+        cand=
+        if [[ $given =~ ^[0-9a-f]{40}$ ]]; then cand=$(git rev-parse --verify --quiet "$given^{commit}" 2>/dev/null); fi
+        if [ -z "$cand" ]; then
+            FLAKE_WHY="SKELETON_FLAKE_BASE is not a full commit id this clone has: fetch the pull request's base"; return 2
+        fi
+    else
+        cand=$(default_tip)
+    fi
+    [ -n "$cand" ] || return 2
+    FLAKE_BASE=$(git merge-base HEAD "$cand" 2>/dev/null) && [ -n "$FLAKE_BASE" ] || { FLAKE_BASE=; return 2; }
+    if [ "$FLAKE_BASE" = "$(git rev-parse HEAD 2>/dev/null)" ]; then
+        FLAKE_BASE=; FLAKE_WHY="the flake check base is HEAD itself, so it would re-run nothing: origin is not the repository this pull request targets, name its base with SKELETON_FLAKE_BASE=<40-hex commit>"; return 2
+    fi
+    FLAKE_WHY=
+}
+
+# The evidence of a passed flake check: <git common dir>/skeleton-flake-check/<tree>-<base>, never committed. A skip
+# is no evidence (make flake-ready is asked again each time), and a different base is a different comparison.
+flake_record() { printf '%s/%s/%s-%s' "$COMMON" "$FLAKE_DIR" "$TREE" "$FLAKE_BASE"; }
+
+# The tags-only mode re-runs the tests this pull request adds or changes before make all, so a red flake check
+# records nothing: GitHub runs no flake check job there. A flake-ready that refuses (no test-changed, a
+# placeholder) skips with a notice, as CI's job does. A pass is recorded under the rule make all's record has: the
+# tree and HEAD are the ones the check started on, and make runs with no variable and no -i (whole-gate-env), and with
+# the run count of skeleton.mk's own default, never the caller's SKELETON_FLAKE_RUNS. Only the latest result counts:
+# an older record of the same tree and base is removed first. 0 go on, 2 cannot tell, 3 red, 4 passed, recorded nothing.
+flake_gate() {
+    local rc plain=1 tmp now probe
+    [ "$MODE" = on ] || return 0
+    flake_state; rc=$?
+    case $rc in
+        1) echo "local-gate: flake check skipped: $FLAKE_WHY"; return 0 ;;
+        2) refuse git "cannot tell: $FLAKE_WHY"; return 2 ;;
+    esac
+    echo "local-gate: make flake-check on HEAD $HEADSHA against base $FLAKE_BASE"
+    if ! rm -f "$(flake_record)"; then
+        refuse git "cannot tell: cannot remove the flake check's earlier record $(flake_record): its evidence could not be invalidated"; return 2
+    fi
+    probe=$(mktemp) || probe=
+    if [ -z "$probe" ] || ! SKELETON_GATE_OUT=$probe make -s --no-print-directory whole-gate-env >/dev/null 2>&1 || [ "$(cat "$probe")" != y ]; then plain=0; fi
+    rm -f "$probe"
+    env -u SKELETON_FLAKE_RUNS SKELETON_FLAKE_BASE="$FLAKE_BASE" make flake-check; rc=$?
+    if [ "$rc" != 0 ]; then
+        refuse red "local-gate: the flake check failed (exit $rc): fix the flaky test, never weaken it, then commit, push and run local-gate again"
+        return 3
+    fi
+    now=$(bash "$HERE/gate-attest" tree 2>/dev/null)
+    if [ "$plain" = 0 ] || [ "$now" != "$TREE" ] || [ "$(git rev-parse HEAD 2>/dev/null)" != "$HEADSHA" ]; then
+        refuse unrecorded "local-gate: the flake check passed but nothing is recorded (a variable or -i reached make, or the tree or HEAD changed while it ran): post nothing and report the on-demand run (.claude/skills/land/SKILL.md § Ready for review)"
+        return 4
+    fi
+    if ! { mkdir -p "$COMMON/$FLAKE_DIR" && tmp=$(mktemp "$COMMON/$FLAKE_DIR/.tmp.XXXXXX") \
+        && printf 'tree %s base %s\n' "$TREE" "$FLAKE_BASE" > "$tmp" && mv "$tmp" "$(flake_record)"; }; then
+        rm -f "$tmp"
+        refuse git "cannot tell: cannot write the flake check's record under $COMMON/$FLAKE_DIR"; return 2
+    fi
+}
+
 cmd_run() {
     local before_head rc
     TOP=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "cannot tell: not in a git worktree"; return 2; }
@@ -333,6 +433,15 @@ cmd_run() {
     cmd_check; rc=$?
     if [ "$rc" != 0 ]; then echo "$LINE"; return "$rc"; fi
     before_head=$HEADSHA
+    flake_gate; rc=$?
+    if [ "$rc" != 0 ]; then return "$rc"; fi
+    if [ "$FLAKE_ONLY" = 1 ]; then
+        echo "next (.claude/skills/land/SKILL.md § Ready for review): check $HEADSHA is still the pull request's head, then"
+        echo "  bash .github/scripts/gate-attest post $HEADSHA"
+        echo "  gh pr ready <n>"
+        refuse recorded "local-gate: the flake check passed on a tree make all had already recorded ($TREE) for HEAD $HEADSHA"
+        return 0
+    fi
     echo "local-gate: make all on HEAD $HEADSHA (tree $TREE)"
     make all; rc=$?
     if [ "$rc" != 0 ]; then

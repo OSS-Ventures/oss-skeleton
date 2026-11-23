@@ -642,6 +642,170 @@ LG_FIXTURE=edit lg "$TMP/me" run
 check "mode, run edit: 4, unrecorded, names the on-demand run, never CI runs everything" \
     '[ "$rc" = 4 ] && grep -q "^local-gate: $TOKEN unrecorded: " <<<"$(lastline)" && grep -q "on-demand" <<<"$(lastline)" && ! grep -q "CI runs everything" <<<"$out"'
 
+# The flake check, in the mode only: it runs before make all, and a red one records nothing.
+# flakefix <dir> [recipe]: a committed test-changed (logging each run to LG_FLAKE_LOG, red when LG_FLAKE=fail,
+# or the given recipe) and an origin/main one commit back, the pull request's base.
+LG_FLAKE_LOG=$TMP/flake.log; export LG_FLAKE_LOG
+flakefix() {
+    printf 'test-changed:\n\t%s\n' "${2:-@echo run >> \"\$\$LG_FLAKE_LOG\"; test \"\$\$LG_FLAKE\" != fail}" >> "$1/Makefile"
+    save "$1" flake && git -C "$1" update-ref refs/remotes/origin/main "$(git -C "$1" rev-parse HEAD~1)"
+}
+flake_runs() { if [ -f "$LG_FLAKE_LOG" ]; then wc -l < "$LG_FLAKE_LOG" | tr -d ' '; else echo 0; fi; }
+modefix mfr || exit 1; flakefix "$TMP/mfr"
+: > "$LG_LOG"; rm -f "$LG_FLAKE_LOG"
+LG_FLAKE=fail LG_FIXTURE=pass lg "$TMP/mfr" run
+check "mode, a flake check that fails: 3, red naming the flake check, make all never ran, nothing recorded" \
+    '[ "$rc" = 3 ] && grep -q "^local-gate: $TOKEN red: .*flake check" <<<"$(lastline)" && [ "$(log_lines)" = 0 ] && [ ! -f "$(common_dir "$TMP/mfr")/skeleton-gate-attest/$(tree_of "$TMP/mfr")" ]'
+lg "$TMP/mfr" check
+check "mode, after the red flake check: check still says run:, fresh" '[ "$rc" = 0 ] && grep -q "^run: $TOKEN fresh: " <<<"$out"'
+rm -f "$LG_FLAKE_LOG"
+LG_FIXTURE=pass lg "$TMP/mfr" run
+check "mode, a flake check that passes: 0, recorded, the flake check ran before make all (must remain allowed)" \
+    '[ "$rc" = 0 ] && grep -q "^local-gate: $TOKEN recorded: " <<<"$(lastline)" && [ "$(flake_runs)" = 3 ] && [ "$(log_lines)" = 1 ]'
+modefix mfp || exit 1; flakefix "$TMP/mfp" '$(call todo,fill me)'
+rm -f "$LG_FLAKE_LOG"; : > "$LG_LOG"
+LG_FLAKE=fail LG_FIXTURE=pass lg "$TMP/mfp" run
+check "mode, test-changed still a placeholder: 0, recorded, a notice that the flake check was skipped, none run" \
+    '[ "$rc" = 0 ] && grep -q "^local-gate: flake check skipped" <<<"$out" && grep -q "^local-gate: $TOKEN recorded: " <<<"$(lastline)" && [ "$(flake_runs)" = 0 ]'
+modefix mfg || exit 1; flakefix "$TMP/mfg"; git -C "$TMP/mfg" update-ref -d refs/remotes/origin/main
+: > "$LG_LOG"
+LG_FIXTURE=pass lg "$TMP/mfg" run
+check "mode, a ready flake check and no default branch to take the base from: 2, git, make all never ran" \
+    '[ "$rc" = 2 ] && grep -q "^cannot tell: $TOKEN git: .*flake check" <<<"$out" && [ "$(log_lines)" = 0 ]'
+fixture mfo || exit 1; flakefix "$TMP/mfo"
+rm -f "$LG_FLAKE_LOG"
+LG_FLAKE=fail LG_FIXTURE=pass lg "$TMP/mfo" run
+check "outside the mode, a failing test-changed: 0, recorded as today, the flake check is never run (must remain allowed)" \
+    '[ "$rc" = 0 ] && [ "$(flake_runs)" = 0 ] && ! grep -qi "flake" <<<"$out"'
+
+# The flake check's evidence: a record of make all alone is no evidence that the check ran.
+plain_record() { local cd; cd=$(common_dir "$1"); mkdir -p "$cd/skeleton-gate-attest"; printf 'tree=x\n' > "$cd/skeleton-gate-attest/$(tree_of "$1")"; }
+modefix mpr || exit 1; flakefix "$TMP/mpr"; plain_record "$TMP/mpr"
+: > "$LG_LOG"; rm -f "$LG_FLAKE_LOG"
+lg "$TMP/mpr" check
+check "mode, a tree recorded by a plain make all and no flake evidence: check says run:, fresh, flake check only" \
+    '[ "$rc" = 0 ] && grep -q "^run: $TOKEN fresh: .*only the flake check runs" <<<"$out"'
+LG_FLAKE=fail LG_FIXTURE=pass lg "$TMP/mpr" run
+check "mode, that tree, flake red: 3, red, not recorded, make all not run again" \
+    '[ "$rc" = 3 ] && grep -q "^local-gate: $TOKEN red: " <<<"$(lastline)" && [ "$(log_lines)" = 0 ]'
+rm -f "$LG_FLAKE_LOG"
+LG_FIXTURE=pass lg "$TMP/mpr" run
+check "mode, that tree, flake green: 0, recorded, 3 flake runs, make all run zero times" \
+    '[ "$rc" = 0 ] && grep -q "^local-gate: $TOKEN recorded: " <<<"$(lastline)" && [ "$(flake_runs)" = 3 ] && [ "$(log_lines)" = 0 ]'
+lg "$TMP/mpr" check
+check "mode, then check: recorded, no second flake run" '[ "$rc" = 1 ] && grep -q "^skip: $TOKEN recorded: " <<<"$out" && [ "$(flake_runs)" = 3 ]'
+modefix mpf || exit 1; flakefix "$TMP/mpf"; rm -f "$LG_FLAKE_LOG"; : > "$LG_LOG"
+LG_FIXTURE=pass lg "$TMP/mpf" run; lg "$TMP/mpf" check
+check "mode, a full run then check: recorded with no second flake run (must remain allowed)" '[ "$rc" = 1 ] && grep -q "^skip: $TOKEN recorded: " <<<"$out" && [ "$(flake_runs)" = 3 ]'
+echo y > "$TMP/mpf/own.txt"; save "$TMP/mpf" newtree; rm -f "$LG_FLAKE_LOG"; : > "$LG_LOG"
+lg "$TMP/mpf" check
+check "mode, a commit that changes the tree: check is fresh for both, not flake only" '[ "$rc" = 0 ] && ! grep -q "only the flake check" <<<"$out"'
+LG_FIXTURE=pass lg "$TMP/mpf" run
+check "mode, a commit that changes the tree: the flake check and make all both run" '[ "$rc" = 0 ] && [ "$(flake_runs)" = 3 ] && [ "$(log_lines)" = 1 ]'
+modefix mpp || exit 1; flakefix "$TMP/mpp" '$(call todo,fill me)'; plain_record "$TMP/mpp"
+lg "$TMP/mpp" check
+check "mode, a plain record and a flake-ready that refuses: recorded (a skip owes no evidence)" '[ "$rc" = 1 ] && grep -q "^skip: $TOKEN recorded: " <<<"$out"'
+fixture mpo || exit 1; flakefix "$TMP/mpo"; plain_record "$TMP/mpo"; rm -f "$LG_FLAKE_LOG"
+LG_FLAKE=fail LG_FIXTURE=pass lg "$TMP/mpo" run
+check "outside the mode, a plain record is skipped as today and no flake check runs (must remain allowed)" \
+    '[ "$rc" = 1 ] && grep -q "^skip: make all already passed" <<<"$out" && [ "$(flake_runs)" = 0 ]'
+
+# The base: a dangling origin/HEAD, a valid one, an explicit one, and one equal to HEAD.
+modefix mbd || exit 1; flakefix "$TMP/mbd"; git -C "$TMP/mbd" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/gone
+rm -f "$LG_FLAKE_LOG"
+LG_FIXTURE=pass lg "$TMP/mbd" run
+check "a dangling origin/HEAD falls back to origin/main: 0, 3 flake runs" '[ "$rc" = 0 ] && [ "$(flake_runs)" = 3 ]'
+modefix mbv || exit 1; flakefix "$TMP/mbv"
+git -C "$TMP/mbv" update-ref refs/remotes/origin/dev "$(git -C "$TMP/mbv" rev-parse HEAD~1)"
+git -C "$TMP/mbv" update-ref refs/remotes/origin/main "$(git -C "$TMP/mbv" rev-parse HEAD)"
+git -C "$TMP/mbv" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/dev
+rm -f "$LG_FLAKE_LOG"
+LG_FIXTURE=pass lg "$TMP/mbv" run
+check "a valid origin/HEAD is used over origin/main (must remain allowed): 3 flake runs" '[ "$rc" = 0 ] && [ "$(flake_runs)" = 3 ]'
+modefix mbe || exit 1; flakefix "$TMP/mbe"; git -C "$TMP/mbe" update-ref -d refs/remotes/origin/main
+EBASE=$(git -C "$TMP/mbe" rev-parse HEAD~1); rm -f "$LG_FLAKE_LOG"; : > "$LG_LOG"
+LGSET=SKELETON_FLAKE_BASE=$EBASE LG_FIXTURE=pass lg "$TMP/mbe" run
+check "an explicit SKELETON_FLAKE_BASE needs no origin: 0, run against that base" '[ "$rc" = 0 ] && grep -q "against base $EBASE" <<<"$out" && [ "$(flake_runs)" = 3 ]'
+git -C "$TMP/mbe" update-ref -d refs/remotes/origin/main; modefix mbx || exit 1; flakefix "$TMP/mbx"; : > "$LG_LOG"
+LGSET=SKELETON_FLAKE_BASE=abc LG_FIXTURE=pass lg "$TMP/mbx" run
+check "SKELETON_FLAKE_BASE=abc: 2, git, make all never ran" '[ "$rc" = 2 ] && grep -q "^cannot tell: $TOKEN git: .*SKELETON_FLAKE_BASE" <<<"$out" && [ "$(log_lines)" = 0 ]'
+LGSET=SKELETON_FLAKE_BASE=0123456789012345678901234567890123456789 LG_FIXTURE=pass lg "$TMP/mbx" run
+check "SKELETON_FLAKE_BASE a full id this clone lacks: 2, git" '[ "$rc" = 2 ] && grep -q "^cannot tell: $TOKEN git: " <<<"$out" && [ "$(log_lines)" = 0 ]'
+modefix mbh || exit 1; flakefix "$TMP/mbh"; git -C "$TMP/mbh" update-ref refs/remotes/origin/main "$(git -C "$TMP/mbh" rev-parse HEAD)"; : > "$LG_LOG"
+LG_FIXTURE=pass lg "$TMP/mbh" run
+check "a base equal to HEAD (origin is the pull request's own repository): 2, git naming HEAD, make all never ran" \
+    '[ "$rc" = 2 ] && grep -q "^cannot tell: $TOKEN git: .*HEAD itself" <<<"$out" && [ "$(log_lines)" = 0 ]'
+
+# The flake record is held to make all's bar, and only the latest result counts.
+modefix mfe2 || exit 1; flakefix "$TMP/mfe2" '@echo run >> "$$LG_FLAKE_LOG"; echo x >> tracked.txt'
+rm -f "$LG_FLAKE_LOG"; : > "$LG_LOG"
+LG_FIXTURE=pass lg "$TMP/mfe2" run
+check "mode, test-changed edits a tracked file: 4, unrecorded, no flake record, make all never ran" \
+    '[ "$rc" = 4 ] && grep -q "^local-gate: $TOKEN unrecorded: " <<<"$(lastline)" && [ ! -d "$(common_dir "$TMP/mfe2")/skeleton-flake-check" ] && [ "$(log_lines)" = 0 ]'
+modefix mfi || exit 1; flakefix "$TMP/mfi"; rm -f "$LG_FLAKE_LOG"; : > "$LG_LOG"
+LGSET=MAKEFLAGS=-i LG_FLAKE=fail LG_FIXTURE=pass lg "$TMP/mfi" run
+check "mode, MAKEFLAGS=-i and a failing test-changed: not recorded (4, unrecorded), no flake record" \
+    '[ "$rc" = 4 ] && grep -q "^local-gate: $TOKEN unrecorded: " <<<"$(lastline)" && [ ! -d "$(common_dir "$TMP/mfi")/skeleton-flake-check" ]'
+modefix mfn || exit 1; flakefix "$TMP/mfn"; rm -f "$LG_FLAKE_LOG"
+LGSET=SKELETON_FLAKE_RUNS=1 LG_FIXTURE=pass lg "$TMP/mfn" run
+check "mode, SKELETON_FLAKE_RUNS=1 in the environment: the default 3 runs still happen, recorded" '[ "$rc" = 0 ] && [ "$(flake_runs)" = 3 ] && grep -q "^local-gate: $TOKEN recorded: " <<<"$(lastline)"'
+modefix mfs || exit 1; flakefix "$TMP/mfs"; rm -f "$LG_FLAKE_LOG"
+LG_FIXTURE=pass lg "$TMP/mfs" run; MFSCD=$(common_dir "$TMP/mfs"); rm -f "$MFSCD/skeleton-gate-attest/$(tree_of "$TMP/mfs")"
+LG_FLAKE=fail LG_FIXTURE=pass lg "$TMP/mfs" run
+plain_record "$TMP/mfs"; lg "$TMP/mfs" check
+check "mode, a flake pass, then a failing re-run on the same tree and base, then a plain make all record: not recorded (the old pass is gone)" \
+    '[ "$rc" = 0 ] && grep -q "only the flake check runs" <<<"$out"'
+modefix mse || exit 1; flakefix "$TMP/mse"
+LGSET=SKELETON_FLAKE_BASE= LG_FIXTURE=pass lg "$TMP/mse" run
+check "mode, SKELETON_FLAKE_BASE set and empty: 2, git, never a fallback to origin/HEAD" '[ "$rc" = 2 ] && grep -q "^cannot tell: $TOKEN git: .*set and empty" <<<"$out"'
+
+# gate-attest post, in the mode, needs the flake evidence too. The fake gh prints nothing, so a post that gets past every
+# rule stops at "cannot tell which repository this is".
+post_in() {
+    out=$(cd "$1" && env -u MAKEFLAGS -u MFLAGS -u GNUMAKEFLAGS -u MAKELEVEL -u MAKEOVERRIDES -u PARALLEL -u SKELETON_HARNESS_JOB \
+        -u GITHUB_ACTIONS ${LGSET:+"$LGSET"} GIT_CONFIG_GLOBAL="$TMP/gitconfig" PATH="$TMP/bin:$PATH" bash .github/scripts/gate-attest post 2>&1); rc=$?
+}
+PAST="gate-attest: post: cannot tell which repository this is"
+modefix mpo2 || exit 1; flakefix "$TMP/mpo2"; cp "$SCRIPT" "$TMP/mpo2/.github/scripts/local-gate"; save "$TMP/mpo2" lg
+plain_record "$TMP/mpo2"
+post_in "$TMP/mpo2"
+check "mode, a plain make all record and a direct post: refused naming the flake check" '[ "$rc" = 1 ] && grep -q "flake check must have passed" <<<"$out"'
+rm -f "$LG_FLAKE_LOG"; LG_FIXTURE=pass lg "$TMP/mpo2" run
+post_in "$TMP/mpo2"
+check "mode, flake evidence beside the record: post gets past the flake rule, to the gh step (must remain allowed)" '[ "$rc" = 1 ] && [ "$out" = "$PAST" ]'
+fixture mpo3 || exit 1; flakefix "$TMP/mpo3"; cp "$SCRIPT" "$TMP/mpo3/.github/scripts/local-gate"; save "$TMP/mpo3" lg; plain_record "$TMP/mpo3"
+post_in "$TMP/mpo3"
+check "outside the mode, a plain record and post: gets past to the gh step (must remain allowed)" '[ "$rc" = 1 ] && [ "$out" = "$PAST" ]'
+modefix mpu "not json" || exit 1; flakefix "$TMP/mpu"; cp "$SCRIPT" "$TMP/mpu/.github/scripts/local-gate"; save "$TMP/mpu" lg; plain_record "$TMP/mpu"
+post_in "$TMP/mpu"
+check "mode unknowable (project.json unreadable) and a plain record: post refused, naming local-gate" '[ "$rc" = 1 ] && grep -q "local-gate cannot tell whether the tags-only mode is on" <<<"$out"'
+printf '#!/bin/sh\nexit 7\n' > "$TMP/mpu/.github/scripts/local-gate"; save "$TMP/mpu" crash; plain_record "$TMP/mpu"
+post_in "$TMP/mpu"
+check "a local-gate that gives no documented answer: post refused" '[ "$rc" = 1 ] && grep -q "no answer it documents" <<<"$out"'
+LGSET=GITHUB_ACTIONS=true post_in "$TMP/mpo3"
+check "inside GitHub Actions the check is skipped and post is as today (must remain allowed)" '[ "$rc" = 1 ] && [ "$out" = "$PAST" ]'
+
+# The probe reads a file, never stdout; a noisy Makefile still records a passing flake check, -i still does not.
+modefix mfq || exit 1; flakefix "$TMP/mfq"
+{ printf '$(info noise while parsing)\n'; cat "$TMP/mfq/Makefile"; } > "$TMP/mfq/Makefile.n" && mv "$TMP/mfq/Makefile.n" "$TMP/mfq/Makefile"; save "$TMP/mfq" noisy2
+rm -f "$LG_FLAKE_LOG"
+LG_FIXTURE=pass lg "$TMP/mfq" run
+check "mode, a Makefile printing while it parses and a passing flake check: recorded, the flake record exists" \
+    '[ "$rc" = 0 ] && grep -q "^local-gate: $TOKEN recorded: " <<<"$(lastline)" && [ -n "$(ls "$(common_dir "$TMP/mfq")/skeleton-flake-check")" ]'
+modefix mfv || exit 1; flakefix "$TMP/mfv"
+{ printf '$(info noise while parsing)\n'; cat "$TMP/mfv/Makefile"; } > "$TMP/mfv/Makefile.n" && mv "$TMP/mfv/Makefile.n" "$TMP/mfv/Makefile"; save "$TMP/mfv" noisy3
+LGSET=MAKEFLAGS=-i LG_FLAKE=fail LG_FIXTURE=pass lg "$TMP/mfv" run
+check "mode, a noisy Makefile under MAKEFLAGS=-i: still not recorded (must remain refused)" \
+    '[ "$rc" = 4 ] && [ ! -d "$(common_dir "$TMP/mfv")/skeleton-flake-check" ]'
+modefix mfk || exit 1; flakefix "$TMP/mfk"; rm -f "$LG_FLAKE_LOG"
+LG_FIXTURE=pass lg "$TMP/mfk" run
+MFKD=$(common_dir "$TMP/mfk")/skeleton-flake-check; rm -f "$(common_dir "$TMP/mfk")/skeleton-gate-attest/$(tree_of "$TMP/mfk")"
+chmod 555 "$MFKD"; : > "$LG_LOG"
+LG_FIXTURE=pass lg "$TMP/mfk" run
+chmod 755 "$MFKD"
+check "mode, an earlier flake record that cannot be removed: 2, git, nothing run" \
+    '[ "$rc" = 2 ] && grep -q "^cannot tell: $TOKEN git: .*cannot remove" <<<"$out" && [ "$(log_lines)" = 0 ]'
+
 # Locks in the mode.
 set_slots 1
 modefix ml || exit 1; ML=$TMP/ml; wt "$ML" mlw2 || exit 1

@@ -6,9 +6,11 @@
 # network.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-SCRIPT=$HERE/gate-attest
 TMP=$(mktemp -d) || exit 1
 trap 'rm -rf "$TMP"' EXIT
+# A copy beside no local-gate: `post` asks a sibling local-gate whether the tags-only mode is on (that rule is local-gate.test.sh's).
+mkdir -p "$TMP/script" && cp "$HERE/gate-attest" "$TMP/script/gate-attest" || exit 1
+SCRIPT=$TMP/script/gate-attest
 passed=0; failed=0
 # Every git call in this suite: no signing, no hooks, whatever the host configures.
 git() { command git -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
