@@ -355,6 +355,11 @@ PROJECT_CHECK = \
 # (docs/sync.md § A harness suite reads no file the project owns).
 HARNESS_SUITES =
 HARNESS_SLOW_FIRST =
+# Optional in a project, which never holds it; required in the skeleton itself, where a
+# deleted or renamed file would otherwise leave a green harness running no suite at all.
+ifneq ($(SKELETON_SELF),)
+$(if $(wildcard .skeleton/harness-suites.mk),,$(error .skeleton/harness-suites.mk is missing: oss-skeleton's own test suites are listed there, so make harness would run none))
+endif
 -include .skeleton/harness-suites.mk
 
 # What launches the entries: overridable so a test can count them without

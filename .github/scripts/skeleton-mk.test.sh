@@ -893,6 +893,7 @@ if [ "$rc" = 0 ] && grep -q "clone is set up" <<<"$out"; then
     printf 'source abc\n' > "$TMP/hooked-lock/.skeleton/lock"
     lock_case "doctor with a lock holding source abc prints the same line and fails"
     rm "$TMP/hooked-lock/.skeleton/lock"
+    cp "$ROOT/.skeleton/harness-suites.mk" "$TMP/hooked-lock/.skeleton/"   # an origin that is the skeleton's makes the suites file required
     git -C "$TMP/hooked-lock" remote add origin https://github.com/OSS-Ventures/oss-skeleton.git
     inner "$TMP/hooked-lock" doctor
     check "lockless with the skeleton's https origin is exempt (must remain allowed)" \
@@ -1622,6 +1623,7 @@ SELF_MSG='gate not ready — still placeholders: lint types coverage iac'
 self_fixture() {  # <name> <origin url, or - for none>
     fixture "$1" "$SELF_MAKEFILE"
     printf 'override PARALLEL = harness-linux\n' > "$TMP/$1/.skeleton/self.mk"
+    cp "$SUITES_FILE" "$TMP/$1/.skeleton/"
     git -C "$TMP/$1" init -q
     [ "$2" = - ] || git -C "$TMP/$1" remote add origin "$2"
 }
@@ -1654,6 +1656,17 @@ inner "$TMP/self_skel" -e -n all
 INNER_ENV=()
 check "the skeleton: make -e all with a stray PARALLEL still runs harness-linux alone" \
     '[ "$rc" = 0 ] && grep -q "harness-linux" <<<"$out" && ! grep -q "not configured yet" <<<"$out"'
+self_fixture self_nosuites git@github.com:OSS-Ventures/oss-skeleton.git
+rm "$TMP/self_nosuites/.skeleton/harness-suites.mk"
+inner "$TMP/self_nosuites" -s harness
+check "the skeleton without its suites file refuses, naming the file, and launches nothing (must remain refused)" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "harness-suites.mk is missing" <<<"$out"'
+inner "$TMP/self_nosuites" -s gate-ready
+check "…and so does every other target of that tree" '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "harness-suites.mk is missing" <<<"$out"'
+self_fixture self_nosuites_copy git@github.com:SomeOrg/some-project.git
+rm "$TMP/self_nosuites_copy/.skeleton/harness-suites.mk"
+inner "$TMP/self_nosuites_copy" -s harness-native-ok
+check "a project without the suites file parses, and its harness has no suite (must remain allowed)" '[ "$rc" = 0 ] && [ -z "$out" ]'
 self_fixture self_copy git@github.com:SomeOrg/some-project.git
 inner "$TMP/self_copy" -s gate-ready
 check "a template copy holding self.mk: gate-ready still refuses with the placeholder message" \
