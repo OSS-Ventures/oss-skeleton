@@ -414,8 +414,12 @@ endif
 # expands PROJECT_CHECK, HARNESS_SUITES, HARNESS_RUN, HARNESS_REORDER, HARNESS_SLOW_FIRST, FEATURES_CLI and
 # every prerequisite's recipe, whether they are set in a file, per target (`harness: HARNESS_SUITES += x`) or
 # replaced, so any of them differing keeps the Docker path, as does an answer this cannot read.
-# HARNESS_JOBS is a speed knob, pinned equal on both sides.
-HARNESS_NATIVE_PROBE = a="$$(LC_ALL=C $(MAKE) --no-print-directory -n harness HARNESS_JOBS=1 2>&1)" && b="$$(LC_ALL=C $(MAKE) --no-print-directory -n -f $(SKELETON_MK) harness HARNESS_JOBS=1 2>&1)" && [ -n "$$b" ] && [ "$$a" = "$$b" ]
+# Nothing may run: `make -n` still executes a recipe line starting with `+` or naming $(MAKE), and a
+# remake of an included makefile, so both runs get SHELL=true (every line, and every $(shell) of the
+# parse, then does nothing, equally on both sides). stderr is dropped, its noise (a failing $(shell), a
+# recipe overridden, --debug) is no difference; stdout stays, so a project's $(info) is a difference, a
+# residual that fails safe to Docker. HARNESS_JOBS is a speed knob, pinned equal on both sides.
+HARNESS_NATIVE_PROBE = t=$$(command -v true) && a=$$(LC_ALL=C $(MAKE) --no-print-directory -n harness HARNESS_JOBS=1 SHELL="$$t" 2>/dev/null) && b=$$(LC_ALL=C $(MAKE) --no-print-directory -n -f $(SKELETON_MK) harness HARNESS_JOBS=1 SHELL="$$t" 2>/dev/null) && [ -n "$$b" ] && [ "$$a" = "$$b" ]
 
 ## harness-native-ok: exits 0, printing nothing, when HARNESS_SUITES is empty, so `make harness` has
 ## no suite that needs Linux, and nothing hangs on the `harness` target beside the skeleton's own recipe,

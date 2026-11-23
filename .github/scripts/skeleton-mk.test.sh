@@ -1088,6 +1088,19 @@ hung hung_check_added $'PROJECT_CHECK += "echo Y"\n'
 check "harness-native-ok: non-zero when the project adds to PROJECT_CHECK (must remain refused)" '[ "$rc" != 0 ] && [ "$rc" != 124 ]'
 hung hung_run $'HARNESS_RUN = echo\n'
 check "harness-native-ok: non-zero when the project replaces the launcher HARNESS_RUN (must remain refused)" '[ "$rc" != 0 ] && [ "$rc" != 124 ]'
+hung hung_plus $'harness: mine\nmine:\n\t+touch $(CURDIR)/EXECUTED\n'
+check "harness-native-ok: a prerequisite whose recipe starts with + is refused and never executed (must remain refused)" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && [ ! -e "$TMP/hung_plus/EXECUTED" ]'
+printf 'all:\n\ttouch EXECUTED2\n' > "$TMP/hung_plus/sub.mk"
+hung hung_submake $'harness: mine\nmine:\n\t$(MAKE) -f $(CURDIR)/sub.mk\n'
+printf 'all:\n\ttouch EXECUTED2\n' > "$TMP/hung_submake/sub.mk"
+inner "$TMP/hung_submake" -s harness-native-ok
+check "harness-native-ok: a prerequisite recursing with \$(MAKE) is refused and never executed (must remain refused)" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && [ ! -e "$TMP/hung_submake/EXECUTED2" ]'
+git init -q "$TMP/hung_noise" 2>/dev/null
+hung hung_noise $'GIT_TAG := $(shell git describe --tags)\nhelp:\n\t@echo mine\n'
+check "harness-native-ok: parse-time stderr (a failing \$(shell), an overridden help recipe) is no difference (must remain allowed)" \
+    '[ "$rc" = 0 ]'
 hung hung_jobs $'harness: HARNESS_JOBS = 4\n'
 check "harness-native-ok: exit 0 when the project only caps the jobs of harness (must remain allowed)" '[ "$rc" = 0 ] && [ -z "$out" ]'
 hung hung_other $'other:\n\t@true\n'
