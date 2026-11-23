@@ -73,7 +73,8 @@ PROOF_CONFIGS="gate-proofs-off gate-noop-jobs gate-draft-all gate-tested-tree ga
                gate-route-tested gate-route-tested-shards gate-route-tested-noop
                gate-small-runs-on gate-small-runs-on-shards gate-timeouts gate-timeouts-shards
                release-tags release-tags-push-off release-tags-shards
-               release-tags-tags-only release-tags-tags-only-shards"
+               release-tags-tags-only release-tags-tags-only-shards
+               release-tags-tags-only-small release-tags-tags-only-shards-small"
 for name in $PROOF_CONFIGS; do
     TEMPLATES=$FX/templates-proof render_to "$FX/configs/$name.json" "$TMP/golden-$name"
     check "renders the $name config through the proof fixture" '[ "$rc" -eq 0 ]'
@@ -95,6 +96,19 @@ check "small_runs_on with shards: decide, the aggregator, action-pins and tested
 slim_untimed() { awk '/^  [a-z-]+:$/ {job = $1} /^    runs-on: ubuntu-slim$/ {need[job] = 1} /^    timeout-minutes: [0-9]+$/ {if ($2 <= 15) ok[job] = 1} END {for (j in need) if (!(j in ok)) print j}' "$@"; }
 check "small_runs_on: every job of the small runner has a timeout of at most 15 minutes" \
     '[ -z "$(slim_untimed "$TMP/golden-gate-small-runs-on-shards/gate-proof.yml")" ] && [ -z "$(slim_untimed "$TMP/golden-gate-small-runs-on/gate-proof.yml")" ]'
+# gate.small_runs_on moves `tag verdict` (a checkout and one script) to the slim runner; the harness and the make all
+# job (Docker) keep runs_on, and a config without the key keeps its bytes (the release-tags goldens above).
+SLIM_TAGS_SOLO=$(printf '%s\n' 'harness ubuntu-latest' 'gate ubuntu-latest' 'action-pins ubuntu-slim' 'tag-verdict ubuntu-slim')
+SLIM_TAGS_SHARDED=$(printf '%s\n' 'harness ubuntu-24.04' 'gate-shard ubuntu-24.04' 'gate ubuntu-slim' 'action-pins ubuntu-slim' 'tag-verdict ubuntu-slim')
+runner_pairs() { awk '/^  [a-z-]+:$/ {job = $1; sub(/:$/, "", job)} /^    runs-on:/ {print job, $2}' "$1"; }
+check "small_runs_on with release_tags, no shards: tag verdict and action pins on ubuntu-slim, harness and make all keep runs_on" \
+    '[ "$(runner_pairs "$TMP/golden-release-tags-tags-only-small/gate-proof.yml")" = "$SLIM_TAGS_SOLO" ]'
+check "small_runs_on with release_tags and shards: tag verdict, the aggregator and action pins on ubuntu-slim, harness and the legs keep runs_on" \
+    '[ "$(runner_pairs "$TMP/golden-release-tags-tags-only-shards-small/gate-proof.yml")" = "$SLIM_TAGS_SHARDED" ]'
+check "small_runs_on: the tag verdict timeout stays 10, under the slim runner's 15" \
+    '[ "$(awk "/^  tag-verdict:\$/ {on = 1} on && /^    timeout-minutes:/ {print \$2; exit}" "$TMP/golden-release-tags-tags-only-small/gate-proof.yml")" = 10 ]'
+check "no small_runs_on: tag verdict keeps runs_on (must remain allowed)" \
+    '[ "$(runner_pairs "$TMP/golden-release-tags-tags-only/gate-proof.yml" | grep tag-verdict)" = "tag-verdict ubuntu-latest" ] && [ "$(runner_pairs "$TMP/golden-release-tags-tags-only-shards/gate-proof.yml" | grep tag-verdict)" = "tag-verdict ubuntu-24.04" ]'
 # gate.timeouts: a `timeout-minutes` on the harness, the make all job (each leg) and the action pins job as the project
 # set them, replacing the slim runner's 10 on the pins; the aggregator, the decision and the recorder keep their own.
 timeout_of() { awk '/^  [a-z-]+:$/ {job = $1} /^    timeout-minutes:/ {print job, $2}' "$1"; }
@@ -345,7 +359,7 @@ check "render_pins --orgs: a bad block fails, naming the JSON path, the refusal 
 sed 's/"version": 3/"version": 2/' "$TMP/pins.json" > "$TMP/pins-v2.json"
 python3 -I "$PINS" --orgs "$TMP/pins-v2.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_pins --orgs: a version 2 file carrying the block fails" \
-    '[ "$rc" -ne 0 ] && [ ! -s "$TMP/out" ] && grep -qF "action_pins" "$TMP/err" && grep -qF "version 2" "$TMP/err"'
+    '[ "$rc" -ne 0 ] && [ ! -s "$TMP/out" ] && grep -qF "set \`version\` to 3; nothing else changes" "$TMP/err" && ! grep -q "run the skeleton\|\.skeleton/sync" "$TMP/err"'
 printf '{"version": 2, "toolchain": {"profiles": {"base": []}}}\n' > "$TMP/pins-v2-none.json"
 python3 -I "$PINS" --orgs "$TMP/pins-v2-none.json" >"$TMP/out" 2>&1; rc=$?
 check "render_pins --orgs: a version 2 file with no block prints nothing, exit 0 (the rest is render's)" \
@@ -374,12 +388,12 @@ check "render_docs --notice names both ceilings, why, who and when, on one line"
     '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "docs-check ceilings raised: root 131072, outside 98304 — a long § Project, split pending (Joyd, 2026-10-26)" ]'
 python3 -I "$DOCS" --limits "$FX/configs/node.json" >"$TMP/out" 2>&1; rc=$?
 check "render_docs --limits: a project with no block prints the defaults, exit 0" \
-    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=8000" ]'
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=10768" ]'
 python3 -I "$DOCS" --notice "$FX/configs/node.json" >"$TMP/out" 2>&1; rc=$?
 check "render_docs --notice: a project with no block prints nothing, exit 0" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ]'
 python3 -I "$DOCS" --limits "$TMP/absent.json" >"$TMP/out" 2>&1; rc=$?
 check "render_docs --limits: an absent file prints the defaults, exit 0" \
-    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=8000" ]'
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=10768" ]'
 python3 -I "$DOCS" --limits "$TMP/pins-broken.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_docs --limits: a file that does not parse fails, naming it, and prints no limits" \
     '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "pins-broken.json" "$TMP/err" && grep -qF "invalid JSON" "$TMP/err"'
@@ -393,10 +407,10 @@ done
 sed 's/"version": 3/"version": 2/' "$TMP/docs.json" > "$TMP/docs-v2.json"
 python3 -I "$DOCS" --limits "$TMP/docs-v2.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_docs --limits: a version 2 file carrying the block fails" \
-    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "docs_check" "$TMP/err" && grep -qF "version 2" "$TMP/err"'
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "set \`version\` to 3; nothing else changes" "$TMP/err" && ! grep -q "run the skeleton\|\.skeleton/sync" "$TMP/err"'
 python3 -I "$DOCS" --limits "$TMP/pins-v2-none.json" >"$TMP/out" 2>&1; rc=$?
 check "render_docs --limits: a version 2 file with no block prints the defaults (the rest is render's)" \
-    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=8000" ]'
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=10768" ]'
 python3 -I "$DOCS" --limits "$TMP/pins-array.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_docs --limits: a file that is not an object fails" '[ "$rc" -eq 2 ] && grep -qF "must be an object" "$TMP/err"'
 python3 -I "$DOCS" >"$TMP/out" 2>&1; rc=$?
@@ -450,7 +464,7 @@ check "render_delivery --limits: a file that does not parse fails, naming it" \
 sed 's/"version": 3/"version": 2/' "$TMP/delivery-full.json" > "$TMP/delivery-v2.json"
 python3 -I "$DELIVERY" --limits "$TMP/delivery-v2.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_delivery --limits: a version 2 file carrying the block fails" \
-    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "delivery" "$TMP/err" && grep -qF "version 2" "$TMP/err"'
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "set \`version\` to 3; nothing else changes" "$TMP/err" && ! grep -q "run the skeleton\|\.skeleton/sync" "$TMP/err"'
 python3 -I "$DELIVERY" --limits "$TMP/pins-v2-none.json" >"$TMP/out" 2>&1; rc=$?
 check "render_delivery --limits: a version 2 file with no block prints the defaults" \
     '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$DEFAULT_LIMITS" ]'
@@ -518,9 +532,36 @@ check "render_docs: a remediation_owner with a format character is refused" '[ "
 dcx ', "remediation_owner": "Joyd", "expires_on": "2026-12-01"'
 check "render_docs --notice names the expiry and owner when present" \
     'DOCS_CHECK_TESTING=1 DOCS_CHECK_TODAY=2026-10-28 python3 -I "$DOCS" --notice "$TMP/dcx.json" | grep -qF "expires 2026-12-01" && DOCS_CHECK_TESTING=1 DOCS_CHECK_TODAY=2026-10-28 python3 -I "$DOCS" --notice "$TMP/dcx.json" | grep -qF "owner Joyd"'
-check "render_docs.py's defaults mirror docs-check's ROOT_MAX and OUTSIDE_MAX" \
-    'grep -qx "ROOT_MAX=32768" "$ROOT/.claude/bin/docs-check" && grep -qx "OUTSIDE_MAX=8000" "$ROOT/.claude/bin/docs-check" \
-     && grep -qx "DEFAULT_ROOT_MAX = 32768" "$DOCS" && grep -qx "DEFAULT_OUTSIDE_MAX = 8000" "$DOCS"'
+# The outside budget is the root budget minus the block's, spelled as two named
+# mirrors, one per consumer: render_docs.py's (the sync reads it) and docs-check's
+# own over its literals (it applies it on every run): the three literals mirror,
+# the two spellings agree.
+check "render_docs.py's budgets mirror docs-check's ROOT_MAX, BLOCK_MAX and derived OUTSIDE_MAX" \
+    'grep -qx "ROOT_MAX=32768" "$ROOT/.claude/bin/docs-check" && grep -qx "BLOCK_MAX=22000" "$ROOT/.claude/bin/docs-check" \
+     && grep -qx "OUTSIDE_MAX=\$((ROOT_MAX - BLOCK_MAX))" "$ROOT/.claude/bin/docs-check" \
+     && grep -qx "DEFAULT_ROOT_MAX = 32768" "$DOCS" && grep -qx "BLOCK_MAX = 22000" "$DOCS" \
+     && grep -qx "DEFAULT_OUTSIDE_MAX = DEFAULT_ROOT_MAX - BLOCK_MAX" "$DOCS"'
+check "…and the two spellings evaluate to the same figures: render_docs --defaults and docs-check's constants" \
+    '[ "$(python3 -I "$DOCS" --defaults)" = "$(eval "$(sed -n "/^ROOT_MAX=/p;/^BLOCK_MAX=/p;/^OUTSIDE_MAX=/p" "$ROOT/.claude/bin/docs-check")"; echo "ROOT_MAX=$ROOT_MAX OUTSIDE_MAX=$OUTSIDE_MAX")" ]'
+python3 -I "$DOCS" --defaults >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_docs --defaults prints the default ceilings, needing no file and no render" \
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=10768" ] && [ ! -s "$TMP/err" ]'
+for outside in 10767 8000; do
+    sed "s/\"outside_max\": 98304/\"outside_max\": $outside/" "$TMP/docs.json" > "$TMP/docs-low.json"
+    python3 -I "$DOCS" --limits "$TMP/docs-low.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+    check "render_docs --limits: a docs_check outside_max of $outside, under the 10768 default, is refused naming the floor" \
+        '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "docs_check.outside_max: '$outside' is outside 10768..1048576" "$TMP/err" \
+         && grep -qF "the default rose from 8000 to 10768 when the outside budget became ROOT_MAX minus BLOCK_MAX" "$TMP/err" \
+         && grep -qF "the sync refuses before writing anything" "$TMP/err"'
+done
+sed 's/"outside_max": 98304/"outside_max": 1048577/; s/"root_max": 131072/"root_max": 1048576/' "$TMP/docs.json" > "$TMP/docs-high.json"
+python3 -I "$DOCS" --limits "$TMP/docs-high.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "an outside_max past the 1048576 ceiling gets the upper-bound error, with no advice to raise it" \
+    '[ "$rc" -eq 2 ] && grep -qF "docs_check.outside_max: 1048577 is outside 10768..1048576" "$TMP/err" && ! grep -qF "raise outside_max" "$TMP/err" && ! grep -qF "rose from" "$TMP/err"'
+sed 's/"outside_max": 98304/"outside_max": 10768/' "$TMP/docs.json" > "$TMP/docs-low.json"
+python3 -I "$DOCS" --limits "$TMP/docs-low.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "…while an outside_max of exactly 10768 is read (must remain allowed)" \
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=131072 OUTSIDE_MAX=10768" ]'
 check "render_docs.py's Codex default mirrors docs-check's CODEX_DOC_MAX" \
     'grep -q "^CODEX_DOC_MAX=32768 " "$ROOT/.claude/bin/docs-check" && grep -qx "CODEX_DEFAULT_DOC_MAX = 32768" "$DOCS"'
 # --codex-cap: the one reader of Codex's project_doc_max_bytes, needing no render.
@@ -826,37 +867,13 @@ check "render_tags with no flag is a usage error, exit 2" '[ "$rc" -eq 2 ]'
 python3 -I "$TAGS" --kind v1.2.3 --select production >/dev/null 2>&1; rc=$?
 check "render_tags with two flags is a usage error, exit 2" '[ "$rc" -eq 2 ]'
 
-# --- migrate: v1 and v2 to v3, an envelope migration --------------------------------
+# --- migrate: the sync's v3 validator, and the refusal of an earlier schema ----------
 # migrate_case <name> <json> — writes $TMP/m-<name>.json and runs `render migrate`;
 # stdout in $TMP/mout, stderr in $TMP/merr, status in $rc.
 migrate_case() {
     printf '%s' "$2" > "$TMP/m-$1.json"
     "$RENDER" migrate --config "$TMP/m-$1.json" >"$TMP/mout" 2>"$TMP/merr"; rc=$?
 }
-STEP='{"name": "Set up Node", "uses": "actions/setup-node", "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020", "tag": "v4.4.0", "with": {"node-version": "22"}}'
-V1_ALL='{"version": 1, "toolchain": {"profiles": {"base": ['"$STEP"'], "gate": [{"run": ["make deps"]}],
-  "implementer": [{"run": ["x"]}], "opencode": "malformed", "referee": 7}}, "command_permissions": {"test": [1]}}'
-migrate_case all "$V1_ALL"
-check "migrate: a v1 file with all four lane keys exits 0" '[ "$rc" -eq 0 ]'
-check "migrate: stderr lists exactly the four removed keys, one line each" \
-    '[ "$(wc -l < "$TMP/merr" | tr -d " ")" -eq 4 ] && grep -qx "removed command_permissions" "$TMP/merr" \
-     && grep -qx "removed toolchain.profiles.implementer" "$TMP/merr" && grep -qx "removed toolchain.profiles.opencode" "$TMP/merr" \
-     && grep -qx "removed toolchain.profiles.referee" "$TMP/merr"'
-python3 - "$TMP/mout" "$TMP/m-all.json" <<'PY'
-import json, sys
-out = open(sys.argv[1], encoding="utf-8").read()
-src = json.load(open(sys.argv[2], encoding="utf-8"))
-got = json.loads(out)
-want = {"version": 3, "toolchain": {"profiles": {"base": src["toolchain"]["profiles"]["base"], "gate": src["toolchain"]["profiles"]["gate"]}}}
-sys.exit(0 if got == want and out == json.dumps(got, indent=2, ensure_ascii=False) + "\n" else 1)
-PY
-rc=$?
-check "migrate: stdout is version 3 with base and gate unchanged, indent 2, one trailing newline, malformed removed fields dropped" '[ "$rc" -eq 0 ]'
-cp "$TMP/mout" "$TMP/m-all-out.json"; "$RENDER" validate --config "$TMP/m-all-out.json" >/dev/null 2>&1; rc=$?
-check "migrate: the output validates as v3" '[ "$rc" -eq 0 ]'
-migrate_case none '{"version": 1, "toolchain": {"profiles": {"base": []}}}'
-check "migrate: a v1 file with none of the keys only bumps the version (exit 0, empty stderr)" \
-    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && grep -qx "  \"version\": 3," "$TMP/mout"'
 V3_RAW='{ "toolchain":{"profiles":{"base":[]}},   "version" : 3 }'
 migrate_case v3raw "$V3_RAW"
 check "migrate: a v3 input comes back byte for byte with an empty stderr" \
@@ -865,57 +882,22 @@ V3_SHARDS='{"version":3,"runs_on":"ubuntu-24.04","toolchain":{"profiles":{"base"
 migrate_case v3shards "$V3_SHARDS"
 check "migrate: a v3 file holding runs_on and shards comes back byte for byte" \
     '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3shards.json"'
-migrate_case v2 '{"version": 2, "toolchain": {"profiles": {"base": ['"$STEP"'], "gate": [{"run": ["make deps"]}]}}}'
-check "migrate: a v2 file becomes version 3 with base and gate unchanged, nothing removed (exit 0, empty stderr)" \
-    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && grep -qx "  \"version\": 3," "$TMP/mout" && ! grep -q "\"version\": 2" "$TMP/mout"'
-cp "$TMP/mout" "$TMP/m-v2-out.json"; "$RENDER" validate --config "$TMP/m-v2-out.json" >/dev/null 2>&1; rc=$?
-check "migrate: the v2 output validates as v3" '[ "$rc" -eq 0 ]'
-migrate_case v2golden '{"version": 2, "toolchain": {"profiles": {"base": []}}}'
-check "migrate: a v2 file migrates to its golden, byte for byte" 'cmp -s "$TMP/mout" "$FX/migrate/v2-to-v3.json"'
-migrate_case v1golden '{"version": 1, "toolchain": {"profiles": {"base": []}}, "command_permissions": {}}'
-check "migrate: a v1 file migrates directly to its v3 golden, byte for byte" 'cmp -s "$TMP/mout" "$FX/migrate/v1-to-v3.json"'
-migrate_case v2shards '{"version": 2, "toolchain": {"profiles": {"base": []}}, "shards": [{"name": "a", "targets": ["lint"]}]}'
-check "migrate: a v2 file holding shards exits 2, naming the key and the version (it predates it)" \
-    '[ "$rc" -eq 2 ] && grep -qF "unknown key \`shards\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 rt_json "\"release_tags\": $RT_BLOCK" "$TMP/rt-v3.json"
 migrate_case rtv3 "$(cat "$TMP/rt-v3.json")"
 check "migrate: a v3 file holding release_tags comes back byte for byte" \
     '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-rtv3.json"'
-migrate_case rtv2 '{"version": 2, "toolchain": {"profiles": {"base": []}}, "release_tags": '"$RT_BLOCK"'}'
-check "migrate: a v2 file holding release_tags exits 2, naming the key and the version" \
-    '[ "$rc" -eq 2 ] && grep -qF "unknown key \`release_tags\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
-migrate_case rtv1 '{"version": 1, "toolchain": {"profiles": {"base": []}}, "release_tags": '"$RT_BLOCK"'}'
-check "migrate: a v1 file holding release_tags exits 2 naming the key" \
-    '[ "$rc" -eq 2 ] && grep -qF "unknown key \`release_tags\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
-migrate_case v1runs '{"version": 1, "toolchain": {"profiles": {"base": []}}, "runs_on": "ubuntu-latest"}'
-check "migrate: a v1 file holding runs_on exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`runs_on\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 PV='"preview": {"neon": {"project_id": "p", "base_branch": "main", "database": "d", "role": "r"}, "env": {}, "services": [{"name": "web", "context": "."}]}'
 V3_PREVIEW='{"version":3,"toolchain":{"profiles":{"base":[]}},'"$PV"'}'
 migrate_case v3preview "$V3_PREVIEW"
 check "migrate: a v3 file holding a valid preview comes back byte for byte" \
     '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3preview.json"'
-migrate_case v2preview '{"version": 2, "toolchain": {"profiles": {"base": []}}, '"$PV"'}'
-check "migrate: a v2 file holding a valid preview exits 2, naming the key and the version (it predates it)" \
-    '[ "$rc" -eq 2 ] && grep -qF "unknown key \`preview\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
-migrate_case v1preview '{"version": 1, "toolchain": {"profiles": {"base": []}}, '"$PV"'}'
-check "migrate: a v1 file holding a valid preview exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`preview\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 AP='"action_pins": {"accepted_unverifiable": [{"org": "neondatabase", "accepted_by": "Joyd", "accepted_on": "2026-10-19", "reason": "its IP allow list refuses GitHub-hosted runners"}]}'
 migrate_case v3pins '{"version":3,"toolchain":{"profiles":{"base":[]}},'"$AP"'}'
 check "migrate: a v3 file holding a valid action_pins comes back byte for byte" \
     '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3pins.json"'
-migrate_case v2pins '{"version": 2, "toolchain": {"profiles": {"base": []}}, '"$AP"'}'
-check "migrate: a v2 file holding a valid action_pins exits 2, naming the key and the version (it predates it)" \
-    '[ "$rc" -eq 2 ] && grep -qF "unknown key \`action_pins\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
-migrate_case v1pins '{"version": 1, "toolchain": {"profiles": {"base": []}}, '"$AP"'}'
-check "migrate: a v1 file holding a valid action_pins exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`action_pins\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case v3docs '{"version":3,"toolchain":{"profiles":{"base":[]}},'"$DC"'}'
 check "migrate: a v3 file holding a valid docs_check comes back byte for byte" \
     '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3docs.json"'
-migrate_case v2docs '{"version": 2, "toolchain": {"profiles": {"base": []}}, '"$DC"'}'
-check "migrate: a v2 file holding a valid docs_check exits 2, naming the key and the version (it predates it)" \
-    '[ "$rc" -eq 2 ] && grep -qF "unknown key \`docs_check\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
-migrate_case v1docs '{"version": 1, "toolchain": {"profiles": {"base": []}}, '"$DC"'}'
-check "migrate: a v1 file holding a valid docs_check exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`docs_check\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case v3features '{"version":3,"toolchain":{"profiles":{"base":[]}},"features":'"$FT"'}'
 check "migrate: a v3 file holding a valid features block comes back byte for byte" \
     '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3features.json"'
@@ -927,64 +909,69 @@ FT_ZZZ=$(python3 -I -c 'import json,sys; b=json.loads(sys.argv[1]); b["zzz"]={"o
 migrate_case v3features-partial-zzz '{"version":3,"toolchain":{"profiles":{"base":[]}},"features":'"$FT_ZZZ"'}'
 check "migrate: a partial features block plus an unknown module exits 2, naming it, nothing passed through" \
     '[ "$rc" -eq 2 ] && grep -qF "unknown module" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
-migrate_case v2features '{"version": 2, "toolchain": {"profiles": {"base": []}}, "features": '"$FT"'}'
-check "migrate: a v2 file holding a valid features block exits 2, naming the key and the version (it predates it)" \
-    '[ "$rc" -eq 2 ] && grep -qF "unknown key \`features\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
-migrate_case v1features '{"version": 1, "toolchain": {"profiles": {"base": []}}, "features": '"$FT"'}'
-check "migrate: a v1 file holding a valid features block exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`features\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 GT='"gate": {"cancel_superseded_pr_runs": true, "skip_draft_gate": false}'
 migrate_case v3gate '{"version":3,"toolchain":{"profiles":{"base":[]}},'"$GT"'}'
 check "migrate: a v3 file holding a valid gate block comes back byte for byte" \
     '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3gate.json"'
-migrate_case v2gate '{"version": 2, "toolchain": {"profiles": {"base": []}}, '"$GT"'}'
-check "migrate: a v2 file holding a valid gate block exits 2, naming the key and the version (it predates it)" \
-    '[ "$rc" -eq 2 ] && grep -qF "unknown key \`gate\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
-migrate_case v1gate '{"version": 1, "toolchain": {"profiles": {"base": []}}, '"$GT"'}'
-check "migrate: a v1 file holding a valid gate block exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`gate\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 DL='"delivery": {"max_production_lines": 700}'
 migrate_case v3delivery '{"version":3,"toolchain":{"profiles":{"base":[]}},'"$DL"'}'
 check "migrate: a v3 file holding a valid delivery block comes back byte for byte" \
     '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3delivery.json"'
-migrate_case v2delivery '{"version": 2, "toolchain": {"profiles": {"base": []}}, '"$DL"'}'
-check "migrate: a v2 file holding a valid delivery block exits 2, naming the key and the version (it predates it)" \
-    '[ "$rc" -eq 2 ] && grep -qF "unknown key \`delivery\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
-migrate_case v1delivery '{"version": 1, "toolchain": {"profiles": {"base": []}}, '"$DL"'}'
-check "migrate: a v1 file holding a valid delivery block exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`delivery\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case v3badshard '{"version": 3, "toolchain": {"profiles": {"base": []}}, "shards": [{"name": "a", "targets": ["all"]}]}'
 check "migrate: a v3 file that does not validate exits 2, nothing passed through" '[ "$rc" -eq 2 ] && grep -qF "shards[0].targets[0]" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
-migrate_case cache '{"version": 1, "toolchain": {"profiles": {"base": [], "gate": [{"uses": "actions/cache", "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020", "tag": "v4"}]}}}'
-check "migrate: a v1 gate profile with actions/cache exits 2, naming the JSON path: the migration never lets a cache through" \
+migrate_case cache '{"version": 3, "toolchain": {"profiles": {"base": [], "gate": [{"uses": "actions/cache", "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020", "tag": "v4"}]}}}'
+check "migrate: a gate profile with actions/cache exits 2, naming the JSON path: a cache is refused whatever the version" \
     '[ "$rc" -eq 2 ] && grep -qF "toolchain.profiles.gate[0].uses" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
-migrate_case final '{"version": 1, "toolchain": {"profiles": {"base": [], "final": []}}}'
-check "migrate: a v1 file with a final profile exits 2" '[ "$rc" -eq 2 ] && grep -qF "toolchain.profiles" "$TMP/merr" && grep -qF "final" "$TMP/merr"'
-migrate_case badbase '{"version": 1, "toolchain": {"profiles": {"base": {"run": ["x"]}}}}'
+migrate_case final '{"version": 3, "toolchain": {"profiles": {"base": [], "final": []}}}'
+check "migrate: a file with a final profile exits 2" '[ "$rc" -eq 2 ] && grep -qF "toolchain.profiles" "$TMP/merr" && grep -qF "final" "$TMP/merr"'
+migrate_case badbase '{"version": 3, "toolchain": {"profiles": {"base": {"run": ["x"]}}}}'
 check "migrate: a malformed base exits 2, naming toolchain.profiles.base" '[ "$rc" -eq 2 ] && grep -qF "toolchain.profiles.base" "$TMP/merr"'
-migrate_case badgate '{"version": 1, "toolchain": {"profiles": {"base": [], "gate": [{"run": []}]}}}'
+migrate_case badgate '{"version": 3, "toolchain": {"profiles": {"base": [], "gate": [{"run": []}]}}}'
 check "migrate: a malformed gate exits 2, naming toolchain.profiles.gate" '[ "$rc" -eq 2 ] && grep -qF "toolchain.profiles.gate[0]" "$TMP/merr"'
-migrate_case topkey '{"version": 1, "toolchain": {"profiles": {"base": []}}, "extra": 1}'
+migrate_case topkey '{"version": 3, "toolchain": {"profiles": {"base": []}}, "extra": 1}'
 check "migrate: an unknown top-level key exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`extra\`" "$TMP/merr"'
 migrate_case nan '{"version": NaN}'
 check "migrate: NaN exits 2" '[ "$rc" -eq 2 ]'
-migrate_case dup '{"version": 1, "version": 1, "toolchain": {"profiles": {"base": []}}}'
+migrate_case dup '{"version": 3, "version": 3, "toolchain": {"profiles": {"base": []}}}'
 check "migrate: a duplicate key exits 2" '[ "$rc" -eq 2 ] && grep -qF "duplicate key" "$TMP/merr"'
-migrate_case notjson '{"version": 1,'
+migrate_case notjson '{"version": 3,'
 check "migrate: not JSON exits 2" '[ "$rc" -eq 2 ]'
 migrate_case v4 '{"version": 4, "toolchain": {"profiles": {"base": []}}}'
 check "migrate: version 4 exits 2, naming version" '[ "$rc" -eq 2 ] && grep -qF "version" "$TMP/merr"'
-migrate_case v2bad '{"version": 2, "toolchain": {"profiles": {"base": [], "referee": []}}}'
-check "migrate: a v2 file that does not validate exits 2 (nothing is passed through)" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/mout" ]'
 "$RENDER" migrate --config "$TMP/absent.json" >/dev/null 2>&1; rc=$?
 check "migrate: a config that does not exist exits 2" '[ "$rc" -eq 2 ]'
-"$RENDER" validate --config "$TMP/m-none.json" >/dev/null 2>"$TMP/err"; rc=$?
-check "validate refuses a v1 file, naming .skeleton/sync and migrate" \
-    '[ "$rc" -eq 2 ] && grep -qF ".skeleton/sync" "$TMP/err" && grep -qF "render migrate --config" "$TMP/err"'
-render_to "$TMP/m-none.json" "$TMP/v1-out"
-check "render refuses a v1 file and writes nothing" '[ "$rc" -eq 2 ] && [ -z "$(ls -A "$TMP/v1-out")" ]'
-"$RENDER" validate --config "$TMP/m-v2golden.json" >/dev/null 2>"$TMP/err"; rc=$?
-check "validate refuses a v2 file, naming .skeleton/sync and migrate" \
-    '[ "$rc" -eq 2 ] && grep -qF "version\` 2 is the previous schema" "$TMP/err" && grep -qF ".skeleton/sync" "$TMP/err" && grep -qF "render migrate --config" "$TMP/err"'
-render_to "$TMP/m-v2golden.json" "$TMP/v2-out"
-check "render refuses a v2 file and writes nothing" '[ "$rc" -eq 2 ] && [ -z "$(ls -A "$TMP/v2-out")" ]'
+
+# An earlier schema is refused by one owner (_check_version), before any other rule speaks: the same words from
+# `render migrate`, `render validate` and a render, whatever else the file holds.
+V2_MSG='`version` 2 predates schema 3: set `version` to 3; nothing else changes'
+V1_MSG='`version` 1 is the retired lane'"'"'s schema: delete the top-level `command_permissions`, and the profiles `implementer`, `opencode` and `referee` from `toolchain.profiles`, then set `version` to 3'
+migrate_case v2 '{"version": 2, "toolchain": {"profiles": {"base": []}}}'
+check "migrate: a v2 file is refused (exit 2) with the one hand edit, nothing on stdout" \
+    '[ "$rc" -eq 2 ] && grep -qF "$V2_MSG" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
+check "migrate: the v2 refusal names no migration command and no skeleton commit" \
+    '! grep -qi "migrate\|\.skeleton/sync\|[0-9a-f]\{40\}" "$TMP/merr"'
+migrate_case v1 '{"version": 1, "toolchain": {"profiles": {"base": [], "implementer": []}}, "command_permissions": {}}'
+check "migrate: a v1 file is refused (exit 2) with the four keys to delete, nothing on stdout" \
+    '[ "$rc" -eq 2 ] && grep -qF "$V1_MSG" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
+migrate_case v2shards '{"version": 2, "toolchain": {"profiles": {"base": []}}, "shards": [{"name": "a", "targets": ["lint"]}], "runs_on": "ubuntu-24.04"}'
+check "migrate: a v2 file holding shards and runs_on gets the version refusal alone, not an unknown-key message" \
+    '[ "$rc" -eq 2 ] && grep -qF "$V2_MSG" "$TMP/merr" && ! grep -q "unknown key" "$TMP/merr"'
+migrate_case v3shardsok '{"version": 3, "toolchain": {"profiles": {"base": []}}, "shards": [{"name": "a", "targets": ["lint"]}], "runs_on": "ubuntu-24.04"}'
+check "migrate: the same file at version 3 passes (must remain allowed)" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ]'
+for v in '"2"' '2.0' 'true' '0' '4' 'null' '1.0'; do
+    migrate_case "bad$v" '{"version": '"$v"', "toolchain": {"profiles": {"base": []}}}'
+    check "migrate: version $v keeps \`version\` must be the integer 3, never the v1/v2 text" \
+        '[ "$rc" -eq 2 ] && grep -qF "\`version\` must be the integer 3" "$TMP/merr" && ! grep -q "predates\|retired lane" "$TMP/merr"'
+done
+migrate_case v3int '{"version": 3, "toolchain": {"profiles": {"base": []}}}'
+check "migrate: the integer 3 passes (must remain allowed)" '[ "$rc" -eq 0 ]'
+for case in v2 v1; do
+    "$RENDER" validate --config "$TMP/m-$case.json" >/dev/null 2>"$TMP/err"; rc=$?
+    migrate_case "$case" "$(cat "$TMP/m-$case.json")"
+    check "validate on a $case file says exactly what migrate says (one owner)" '[ "$rc" -eq 2 ] && cmp -s "$TMP/err" "$TMP/merr"'
+    render_to "$TMP/m-$case.json" "$TMP/$case-out"
+    check "render on a $case file says the same and writes nothing" '[ "$rc" -eq 2 ] && cmp -s "$TMP/err" "$TMP/merr" && [ -z "$(ls -A "$TMP/$case-out")" ]'
+done
 
 # --- hostile values render as inert data, judged by a YAML parser --------------
 if python3 -c 'import yaml' 2>/dev/null; then

@@ -280,7 +280,7 @@ def tag_verdict_job_lines(config):
             "  name: " + VERDICT_JOB,
             "  needs: [harness, gate, action-pins]",
             "  if: ${{ always() && github.ref_type == 'tag' }}",
-            "  " + GATE.runs_on_lines(config)[0],
+            "  " + GATE.small_runs_on_lines(config)[0],
             "  timeout-minutes: %d" % TAG_VERDICT_TIMEOUT_MINUTES,
             "  steps:",
             "    - uses: " + GATE.CHECKOUT,

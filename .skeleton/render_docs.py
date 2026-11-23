@@ -25,8 +25,11 @@ DOCS_CHECK_TODAY (YYYY-MM-DD) is set together with DOCS_CHECK_TESTING=1, which
 tests do; either way a clock override puts a line on stderr, and
 DOCS_CHECK_TODAY alone is ignored with one.
 
-DEFAULT_ROOT_MAX and DEFAULT_OUTSIDE_MAX mirror ROOT_MAX and OUTSIDE_MAX in
-.claude/bin/docs-check, which owns them; its test pins the two equal.
+DEFAULT_ROOT_MAX and BLOCK_MAX mirror ROOT_MAX and BLOCK_MAX in
+.claude/bin/docs-check, and DEFAULT_OUTSIDE_MAX is their difference, as docs-check's
+OUTSIDE_MAX is over its own literals: the render test pins the mirrors and the
+two differences equal. This module is the one owner the sync asks for the ceilings
+(`--defaults`), so it never reads them off docs-check by sed.
 
 The one validator of the block, and its one reader. `.skeleton/render` loads this
 module from its own directory and hands over its shared helpers through `bind`.
@@ -35,12 +38,15 @@ docs-check and `make doctor` run it on its own:
     python3 -I .skeleton/render_docs.py --limits <project.json>
     python3 -I .skeleton/render_docs.py --notice <project.json>
     python3 -I .skeleton/render_docs.py --codex-cap <.codex/config.toml>
+    python3 -I .skeleton/render_docs.py --defaults
 
 `--limits` prints `ROOT_MAX=<n> OUTSIDE_MAX=<n>`, the defaults when there is no
 block; `--notice` prints the one line naming the derogation, and nothing when
 there is none. An absent file is no block. A file that does not parse, a block
 that does not validate, and a block in a file whose `version` is not 3 exit 2,
 the problem on stderr and nothing on stdout.
+
+`--defaults` prints the same line as `--limits` for no block, with no file read.
 
 `--codex-cap` prints how many bytes of AGENTS.md Codex reads: a top-level
 `project_doc_max_bytes` of .codex/config.toml (before the first `[table]`), or
@@ -54,7 +60,6 @@ import argparse
 import datetime
 import importlib.machinery
 import importlib.util
-import json
 import os
 import re
 import sys
@@ -65,8 +70,9 @@ _fail = _check_text = _require_object = _refuse_unknown = None
 
 def bind(host):
     """Take the renderer's shared helpers; called once, before `validate_docs_check`."""
-    global _fail, _check_text, _require_object, _refuse_unknown
+    global _fail, _check_text, _require_object, _refuse_unknown, _check_version
     _fail = host["_fail"]
+    _check_version = host["_check_version"]
     _check_text = host["check_text"]
     _require_object = host["_require_object"]
     _refuse_unknown = host["_refuse_unknown"]
@@ -80,13 +86,20 @@ EXPIRY_MAX_DAYS = 180
 TODAY_ENV = "DOCS_CHECK_TODAY"
 TESTING_ENV = "DOCS_CHECK_TESTING"
 DEFAULT_ROOT_MAX = 32768
-DEFAULT_OUTSIDE_MAX = 8000
+# The skeleton block with every module on; never derogated.
+BLOCK_MAX = 22000
+# What a project writes outside the markers: the rest of the root budget once the
+# block is at its own. The one place this subtraction is spelled for the sync.
+DEFAULT_OUTSIDE_MAX = DEFAULT_ROOT_MAX - BLOCK_MAX
+# Said with the outside floor: a block signed under the old default of 8000 reads as invalid.
+OUTSIDE_HINT = (" (the default rose from 8000 to %d when the outside budget became ROOT_MAX minus BLOCK_MAX: "
+                "raise outside_max to at least %d or delete the block; the sync refuses before writing anything)"
+                % (DEFAULT_OUTSIDE_MAX, DEFAULT_OUTSIDE_MAX))
 # One mebibyte: far past any AGENTS.md worth loading, small enough that a typo is caught.
 CEILING_LIMIT = 1048576
 REASON_MAX = 300
 ACCEPTED_BY_MAX = 100
 DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
-REQUIRED_VERSION = 3
 CODEX_DEFAULT_DOC_MAX = 32768
 CODEX_KEY_RE = re.compile(r"\s*project_doc_max_bytes\s*=")
 TABLE_RE = re.compile(r"\s*\[")
@@ -95,12 +108,13 @@ INT64_MAX = 2 ** 63 - 1
 EXIT_OK, EXIT_ERROR = 0, 2
 
 
-def _ceiling(value, floor, path, where):
+def _ceiling(value, floor, path, where, hint=""):
     if type(value) is not int:
         _fail(path, where, "must be an integer")
     if not floor <= value <= CEILING_LIMIT:
-        _fail(path, where, "%d is outside %d..%d: a derogation raises docs-check's default of %d, never lowers it"
-              % (value, floor, CEILING_LIMIT, floor))
+        # The hint is advice to raise a value: only the below-the-floor branch gets it.
+        _fail(path, where, "%d is outside %d..%d: a derogation raises docs-check's default of %d, never lowers it%s"
+              % (value, floor, CEILING_LIMIT, floor, hint if value < floor else ""))
     return value
 
 
@@ -138,7 +152,7 @@ def validate_docs_check(block, path):
         if key not in block:
             _fail(path, BLOCK, "`%s` is required: a derogation names both ceilings, why, who and when" % key)
     root_max = _ceiling(block["root_max"], DEFAULT_ROOT_MAX, path, BLOCK + ".root_max")
-    outside_max = _ceiling(block["outside_max"], DEFAULT_OUTSIDE_MAX, path, BLOCK + ".outside_max")
+    outside_max = _ceiling(block["outside_max"], DEFAULT_OUTSIDE_MAX, path, BLOCK + ".outside_max", OUTSIDE_HINT)
     if outside_max > root_max:
         _fail(path, BLOCK + ".outside_max", "%d is over `root_max` %d: the bytes outside the markers are part "
                                             "of the root file" % (outside_max, root_max))
@@ -215,10 +229,7 @@ def derogation(render, path):
     _require_object(data, path, "(top level)")
     if BLOCK not in data:
         return None
-    version = data.get("version")
-    if type(version) is not int or version != REQUIRED_VERSION:
-        _fail(path, BLOCK, "`%s` needs `version` %d, and this file is version %s: run the skeleton's "
-                           "`.skeleton/sync` first" % (BLOCK, REQUIRED_VERSION, json.dumps(version)))
+    _check_version(data, path)
     return refuse_expired(validate_docs_check(data[BLOCK], path), path)
 
 
@@ -330,9 +341,13 @@ def main(argv):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--limits", metavar="PROJECT_JSON")
     mode.add_argument("--notice", metavar="PROJECT_JSON")
+    mode.add_argument("--defaults", action="store_true")
     mode.add_argument("--codex-cap", metavar="CONFIG_TOML")
     mode.add_argument("--codex-fallbacks", metavar="CONFIG_TOML")
     args = parser.parse_args(argv)
+    if args.defaults:
+        print(limits_line(None))
+        return EXIT_OK
     if args.codex_cap:
         try:
             print(codex_cap(args.codex_cap))

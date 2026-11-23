@@ -393,12 +393,6 @@ for slug in sys.argv[2:]:
         print(slug + "\t" + str(n))
 ' "$@"
 }
-# A budget docs-check holds on AGENTS.md, read from the docs-check this sync
-# ships, which owns the number.
-budget_of() {  # <NAME_MAX> — nothing when that docs-check is absent
-    [ -f "$TREE/.claude/bin/docs-check" ] || return 0
-    sed -n "/^$1=[0-9]/{s/^$1=\([0-9][0-9]*\).*/\1/p;q;}" "$TREE/.claude/bin/docs-check"
-}
 # Caps a raised root ceiling at Codex's project_doc_max_bytes, read from the
 # project's .codex/config.toml by render_docs.py --codex-cap, the reader
 # docs-check uses: says so in docs-check's words, sets rmax to the cap (never
@@ -424,33 +418,51 @@ codex_cap_of() {  # <lead> <raised root ceiling> <docs-check's default root ceil
 }
 # The budget lines for an AGENTS.md of <outside> bytes outside the markers and
 # <total> bytes in all, each prefixed by <lead>; nothing when both fit. The
-# ceilings are docs-check's: its defaults, raised (never lowered) by the
-# project's signed docs_check derogation, read through the reader this sync
-# ships (docs/project-json.md § Raising the `AGENTS.md` ceilings). A derogation that
-# does not read leaves the defaults, and is named: docs-check fails on it. A
-# raised root ceiling is capped, as docs-check caps it, at what Codex reads.
+# ceilings are docs-check's defaults, asked of the one owner this sync ships
+# (render_docs.py --defaults: the outside budget is ROOT_MAX - BLOCK_MAX, spelled
+# there once, never read off docs-check's literals by sed, which an expression
+# would blind), raised (never lowered) by the project's signed docs_check
+# derogation, read through the same reader (docs/project-json.md
+# § Raising the `AGENTS.md` ceilings). A derogation that does not read leaves the defaults, and
+# is named: docs-check fails on it. A raised root ceiling is capped, as docs-check
+# caps it, at what Codex reads. A skeleton that ships docs-check but no readable
+# owner says so, rather than drawing no line.
 say_budgets() {  # <lead> <outside> <total>
-    local omax rmax limits notice err owho='docs-check allows' rwho='Codex reads of it'
-    omax=$(budget_of OUTSIDE_MAX) rmax=$(budget_of ROOT_MAX)
-    if [ -n "$omax$rmax" ] && { [ -f "$DST/$PROJECT_JSON" ] || [ -L "$DST/$PROJECT_JSON" ]; } && [ -f "$TREE/.skeleton/render_docs.py" ]; then
-        err=$(mktemp)
+    local omax rmax limits notice err defaults owho='docs-check allows' rwho='Codex reads of it'
+    [ -f "$TREE/.claude/bin/docs-check" ] || return 0
+    # Never an abort: this runs after the files and the lock are written.
+    if ! err=$(mktemp 2>/dev/null); then
+        echo "$1the AGENTS.md budgets cannot be said: no scratch file could be allocated"
+        return 0
+    fi
+    if [ ! -f "$TREE/.skeleton/render_docs.py" ]; then
+        echo "$1the AGENTS.md budgets cannot be said: .skeleton/render_docs.py is missing from the skeleton this sync ships"
+        rm -f "$err" || :; return 0
+    fi
+    if ! defaults=$(python3 -I "$TREE/.skeleton/render_docs.py" --defaults 2>"$err") \
+        || [[ ! "$defaults" =~ ^ROOT_MAX=([0-9]+)\ OUTSIDE_MAX=([0-9]+)$ ]]; then
+        echo "$1the AGENTS.md budgets cannot be said: .skeleton/render_docs.py --defaults does not answer in the skeleton this sync ships: $(tr '\n' ' ' < "$err")"
+        rm -f "$err" || :; return 0
+    fi
+    rmax=${BASH_REMATCH[1]} omax=${BASH_REMATCH[2]}
+    if [ -f "$DST/$PROJECT_JSON" ] || [ -L "$DST/$PROJECT_JSON" ]; then
         # --limits prints render_docs.py's defaults when there is no block: only a
         # derogation (a --notice line) raises anything.
         if ! limits=$(python3 -I "$TREE/.skeleton/render_docs.py" --limits "$DST/$PROJECT_JSON" 2>"$err") \
             || ! notice=$(python3 -I "$TREE/.skeleton/render_docs.py" --notice "$DST/$PROJECT_JSON" 2>"$err"); then
             echo "$1$PROJECT_JSON's docs_check derogation does not read, so the default ceilings hold and docs-check fails on it: $(tr '\n' ' ' < "$err")"
         elif [ -n "$notice" ] && [[ "$limits" =~ ^ROOT_MAX=([0-9]+)\ OUTSIDE_MAX=([0-9]+)$ ]]; then
-            if [ -n "$omax" ] && [ "${BASH_REMATCH[2]}" -gt "$omax" ]; then omax=${BASH_REMATCH[2]} owho='its docs_check derogation allows'; fi
-            if [ -n "$rmax" ] && [ "${BASH_REMATCH[1]}" -gt "$rmax" ]; then
+            if [ "${BASH_REMATCH[2]}" -gt "$omax" ]; then omax=${BASH_REMATCH[2]} owho='its docs_check derogation allows'; fi
+            if [ "${BASH_REMATCH[1]}" -gt "$rmax" ]; then
                 local base=$rmax
                 rmax=${BASH_REMATCH[1]} rwho='its docs_check derogation allows'
                 codex_cap_of "$1" "$rmax" "$base" || :   # a cap that does not bite is no failure under set -e
             fi
         fi
-        rm -f "$err"
     fi
-    [ -z "$omax" ] || [ "$2" -le "$omax" ] || echo "$1AGENTS.md holds $2 bytes outside the skeleton block (§ Project and any tail), over the $omax $owho: make harness fails until they shrink (docs/sync.md § What a sync says)"
-    [ -z "$rmax" ] || [ "$3" -le "$rmax" ] || echo "$1AGENTS.md is $3 bytes, over the $rmax $rwho: make harness fails until it shrinks (docs/sync.md § What a sync says)"
+    rm -f "$err" || :   # a scratch file that cannot be removed is no failure of a finished sync
+    [ "$2" -le "$omax" ] || echo "$1AGENTS.md holds $2 bytes outside the skeleton block (§ Project and any tail), over the $omax $owho: make harness fails until they shrink (docs/sync.md § What a sync says)"
+    [ "$3" -le "$rmax" ] || echo "$1AGENTS.md is $3 bytes, over the $rmax $rwho: make harness fails until it shrinks (docs/sync.md § What a sync says)"
 }
 # `<slug>\t<path>` for each path on stdin: the module whose `active` patterns
 # match it (a trailing `/` is a prefix, anything else an fnmatch), or `?`.
@@ -865,14 +877,14 @@ SHALLOW=$(git -C "$SRC" rev-parse --is-shallow-repository 2>/dev/null || echo fa
 # them has shown they are written (refuse_writes below), and a symlink on
 # either path is refused there whether or not it is written.
 #
-# The project's project.json, migrated to the schema this skeleton renders from:
-# a v1 file loses the retired lane's keys, a v1 or v2 file becomes v3. Generated
-# here, before WRITES is assembled, so that the file joins the writes the
-# symlink, type, ignore and case-collision checks below look at. A v3 file comes
-# back unchanged, so the common sync names it nowhere. Every later read of the config goes through
-# $CONFIG, which is the migrated copy while one is pending.
+# The project's project.json, validated against the schema this skeleton renders
+# from (an earlier schema is refused there, before anything is written). A seed
+# replacement is generated here, before WRITES is assembled, so that the file
+# joins the writes the symlink, type, ignore and case-collision checks below look
+# at. Every later read of the config goes through $CONFIG, which is the generated
+# copy while one is pending.
 CONFIG=$DST/$PROJECT_JSON
-GEN_PROJECT_JSON="" MIGRATE_REPORT="" MIGRATED_FROM="" MIGRATED="" SEED_REPLACED="" SEED_OWN_KEPT=""
+GEN_PROJECT_JSON="" SEED_REPLACED="" SEED_OWN_KEPT=""
 if ! present "$PROJECT_JSON"; then
     [ -f "$TREE/$PROJECT_JSON_SEED" ] || ! is_seeded "$PROJECT_JSON" \
         || die "the skeleton seeds $PROJECT_JSON but ships no $PROJECT_JSON_SEED to seed it from"
@@ -881,7 +893,7 @@ elif [ -n "$FIRST_SYNC" ] && [ -f "$DST/$PROJECT_JSON" ] && ! through_symlink "$
     && [ -f "$TREE/$PROJECT_JSON_SEED" ] && ! cmp -s "$TREE/$PROJECT_JSON_SEED" "$DST/$PROJECT_JSON"; then
     # A never-synced template copy: no lock, and a regular file holding bytes this skeleton shipped at
     # the path (its own file, an older one) is the skeleton's, not the project's: the seed replaces it,
-    # through the same generated-file path as the migration below.
+    # through the same generated-file path as the module answers below.
     if skeleton_bytes "$PROJECT_JSON"; then
         cp "$TREE/$PROJECT_JSON_SEED" "$GEN/project.seed.json"
         GEN_PROJECT_JSON=$GEN/project.seed.json SEED_REPLACED=1
@@ -896,21 +908,15 @@ elif [ -n "$FIRST_SYNC" ] && [ -f "$DST/$PROJECT_JSON" ] && ! through_symlink "$
 fi
 if [ ${#RENDERED[@]} -gt 0 ] && present "$PROJECT_JSON"; then
     through_symlink "$PROJECT_JSON" && die "$PROJECT_JSON: a symlink sits on its path in the target — the config is read from the repository only; replace the link first"
-    [ -x "$TREE/.skeleton/render" ] || die "the skeleton has no executable .skeleton/render to migrate $PROJECT_JSON with"
+    [ -x "$TREE/.skeleton/render" ] || die "the skeleton has no executable .skeleton/render to validate $PROJECT_JSON with"
     [ -f "$CONFIG" ] || die "$PROJECT_JSON is not a regular file — move what is there, then sync again"
-    "$TREE/.skeleton/render" migrate --config "$CONFIG" ${FEATURES_FROM:+--defer-module-answers} >"$GEN/project.json" 2>"$GEN/migrate" \
-        || die "$PROJECT_JSON is not valid schema v1, v2 or v3 — fix it and sync again; nothing was written:
+    "$TREE/.skeleton/render" migrate --config "$CONFIG" ${FEATURES_FROM:+--defer-module-answers} >/dev/null 2>"$GEN/migrate" \
+        || die "$PROJECT_JSON is refused by the schema; nothing was written:
 $(cat "$GEN/migrate")"
-    if ! cmp -s "$GEN/project.json" "$CONFIG"; then
-        GEN_PROJECT_JSON=$GEN/project.json MIGRATED=1
-        MIGRATE_REPORT=$(cat "$GEN/migrate")
-        MIGRATED_FROM=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["version"])' "$CONFIG" 2>/dev/null)
-        CONFIG=$GEN_PROJECT_JSON
-    fi
 fi
 
 # MODULES (the header's MODULES). The selection is read from the config the
-# sync will leave behind: the migrated copy, then the answers merged into it.
+# sync will leave behind: the generated copy, then the answers merged into it.
 # A skeleton without .skeleton/features skips all of it, as before modules.
 FEATURES_CLI=$TREE/.skeleton/features
 CATALOGUE=$TREE/.skeleton/catalogue.json
@@ -929,7 +935,7 @@ else
     fi
     if [ -n "$FEATURES_FROM" ]; then
         # The answers merged into a scratch copy of the config, never into the
-        # project's: the result is staged like the migration's.
+        # project's: the result is staged like the seed's.
         cp "$CONFIG" "$GEN/project.features.json"
         features "$FEATURES_CLI" apply --config "$GEN/project.features.json" --answers "$FEATURES_FROM" \
             >"$GEN/project.applied.json" 2>"$GEN/apply.err" \
@@ -1565,7 +1571,7 @@ if [ "$PREVIEW" -eq 1 ]; then
     [ -z "$GEN_SETTINGS" ] || echo "  would write: $SETTINGS (merged)"
     [ -z "$GEN_CODEX" ] || echo "  would write: $CODEX (merged)"
     [ -z "$GEN_GITIGNORE" ] || echo "  would write: $GITIGNORE (merged)"
-    [ -z "$GEN_PROJECT_JSON" ] || echo "  would write: $PROJECT_JSON${SEED_REPLACED:+ (replaced by the seed $PROJECT_JSON_SEED: this never-synced template copy held a file the skeleton shipped)}${FEATURES_APPLIED:+ (the module answers recorded)}${MIGRATED:+ (migrated to schema v3)}"
+    [ -z "$GEN_PROJECT_JSON" ] || echo "  would write: $PROJECT_JSON${SEED_REPLACED:+ (replaced by the seed $PROJECT_JSON_SEED: this never-synced template copy held a file the skeleton shipped)}${FEATURES_APPLIED:+ (the module answers recorded)}"
     [ -z "$SEED_OWN_KEPT" ] || echo "  note: $PROJECT_JSON is the project's own (it matches no version the skeleton shipped), so the seed is not used; a never-synced copy checked out with CRLF line ends looks the same: check it"
     for f in ${SEEDED[@]+"${SEEDED[@]}"}; do present "$f" || echo "  would write: $f (seeded, absent here)"; done
     if [ ! -f "$DST/AGENTS.md" ] || ! has_markers "$DST/AGENTS.md" || ! block "$DST/AGENTS.md" | cmp -s - "$BLOCK_FILE"; then
@@ -2029,7 +2035,7 @@ if [ ${#review[@]} -gt 0 ]; then
     done
 fi
 [ -z "$SEED_REPLACED" ] || echo "sync: $PROJECT_JSON: a never-synced template copy held a file the skeleton shipped, replaced by the seed $PROJECT_JSON_SEED"
-[ -z "$SEED_OWN_KEPT" ] || echo "sync: kept $PROJECT_JSON as the project's own (the seed was not used; a rewrite above is the module answers or the schema migration): it matches no version the skeleton shipped, and a never-synced copy checked out with CRLF line ends looks the same — check it"
+[ -z "$SEED_OWN_KEPT" ] || echo "sync: kept $PROJECT_JSON as the project's own (the seed was not used; a rewrite above is the module answers): it matches no version the skeleton shipped, and a never-synced copy checked out with CRLF line ends looks the same — check it"
 [ -z "$FEATURES_APPLIED" ] || echo "sync: $PROJECT_JSON: the module answers in $FEATURES_FROM were recorded in its features key; modules on: $FEATURES_ON"
 while IFS=$'\t' read -r slug n; do
     [ -n "$n" ] && echo "sync: module $slug is off: $n of its files still ship, unused — scripts and docs nothing loads; only its active files are withheld (docs/sync.md § Modules)"
@@ -2037,14 +2043,6 @@ done < <([ -z "$HAS_FEATURES" ] || [ ${#FEATURES_OFF[@]} -eq 0 ] || printf '%s\n
 if [ -f "$DST/AGENTS.md" ] && has_markers "$DST/AGENTS.md"; then
     a_total=$(( $(wc -c < "$DST/AGENTS.md") ))
     say_budgets "sync: " "$(( a_total - $(block "$DST/AGENTS.md" | wc -c) ))" "$a_total"
-fi
-if [ -n "$MIGRATED" ]; then
-    if [ "$MIGRATED_FROM" = 1 ]; then
-        echo "sync: $PROJECT_JSON: schema v1 rewritten to v3 — removed the retired lane's keys:"
-        if [ -n "$MIGRATE_REPORT" ]; then printf '%s\n' "$MIGRATE_REPORT" | sed 's/^/      /'; else echo "      (none was present: only the version changed)"; fi
-    else
-        echo "sync: $PROJECT_JSON: schema v${MIGRATED_FROM:-2} rewritten to v3 — only the version changed; runs_on and shards are new and optional (the header of .skeleton/render)"
-    fi
 fi
 for l in ${MOD_RETIRE[@]+"${MOD_RETIRE[@]}"}; do
     echo "sync: retired with module ${l%%$'\t'*}, which is off: ${l#*$'\t'}"

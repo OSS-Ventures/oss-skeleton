@@ -224,7 +224,7 @@ check "check refuses an unknown entry key, a rev below 1 and a missing rev, all 
     '[ "$rc" -eq 1 ] && grep -qF "unknown key \`x\`" "$TMP/err" && grep -qF "features.beta.rev" "$TMP/err" && grep -qF "\`rev\` is required" "$TMP/err"'
 config '{"version": 2, "toolchain": {"profiles": {"base": []}}, "features": '"$(block '"alpha": [true, 1], "beta": [true, 1], "gamma": [true, 1]')"'}'
 feat check --config "$CFG"
-check "check refuses a features block in a file older than version 3" '[ "$rc" -eq 1 ] && grep -qF "needs \`version\` 3" "$TMP/err"'
+check "check refuses a features block in a file older than version 3" '[ "$rc" -eq 1 ] && grep -qF "set \`version\` to 3; nothing else changes" "$TMP/err" && ! grep -q "run the skeleton\|\.skeleton/sync" "$TMP/err"'
 printf '{"version": 3,' > "$CFG"
 feat check --config "$CFG"
 check "check refuses a project.json that does not parse, naming it" '[ "$rc" -eq 1 ] && grep -qF "invalid JSON" "$TMP/err"'

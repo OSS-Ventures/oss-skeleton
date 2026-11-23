@@ -409,6 +409,37 @@ for bad in '' '{' '{"version": 3}' '[]'; do
     check "…nor for a project.json that is ${bad:-missing}, which make harness reports instead" \
         '! grep -q "$TOOLCHAIN_MSG" <<<"$out"'
 done
+# doctor and a refused project.json: the renderer's own words in one ✗ line, the exit 1; a v3 file, none.
+V2_DOCTOR_MSG='`version` 2 predates schema 3: set `version` to 3; nothing else changes'
+printf '{"version": 2, "toolchain": {"profiles": {"base": [{"name": "x", "run": ["true"]}]}}}\n' > "$TMP/filled/.skeleton/project.json"
+inner "$TMP/filled" doctor
+check "make doctor prints a v2 project.json's refusal as a ✗ line and fails" \
+    '[ "$rc" != 0 ] && grep -qF "✗ render: .skeleton/project.json: version: $V2_DOCTOR_MSG" <<<"$out"'
+check "…and the same words as render validate" \
+    '[ "$(cd "$TMP/filled" && .skeleton/render validate --config .skeleton/project.json 2>&1)" = "render: .skeleton/project.json: version: $V2_DOCTOR_MSG" ]'
+printf '{"version": 1, "toolchain": {"profiles": {"base": []}}, "command_permissions": {}}\n' > "$TMP/filled/.skeleton/project.json"
+inner "$TMP/filled" doctor
+check "…a v1 file's, with its four keys" '[ "$rc" != 0 ] && grep -qF "✗ render:" <<<"$out" && grep -qF "delete the top-level \`command_permissions\`, and the profiles" <<<"$out"'
+inner "$TMP/filled" skeleton-render
+check "make skeleton-render says the same and exits non-zero" '[ "$rc" != 0 ] && grep -qF "delete the top-level \`command_permissions\`, and the profiles" <<<"$out"'
+printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "a\\\\cb": 1}\n' > "$TMP/filled/.skeleton/project.json"
+inner "$TMP/filled" doctor
+check "…and a diagnostic holding a backslash-c is printed whole, never cut by echo" '[ "$rc" != 0 ] && grep -qF "unknown key \`a\\cb\`" <<<"$out"'
+# doctor stops at need_features while a features block sits in a v2 file: the reason it prints is the hand edit.
+printf '{"version": 2, "toolchain": {"profiles": {"base": []}}, "features": {"core": {"on": true, "rev": 1}}}\n' > "$TMP/filled/.skeleton/project.json"
+cp "$ROOT/.skeleton/features" "$ROOT/.skeleton/catalogue.json" "$TMP/filled/.skeleton/"
+inner "$TMP/filled" doctor
+check "make doctor on a v2 file holding features says the hand edit, not to run the sync, and fails" \
+    '[ "$rc" != 0 ] && grep -qF "set \`version\` to 3; nothing else changes" <<<"$out" && ! grep -q "run the skeleton\|first" <<<"$out"'
+check "…and its output opens with the one ✗ render: line, before the feature output" \
+    'case "$(head -n1 <<<"$out")" in "✗ render: "*) true ;; *) false ;; esac && [ "$(grep -c "^✗ render:" <<<"$out")" -eq 1 ]'
+python3 -I -c 'import json, sys; mods = json.load(open(sys.argv[1]))["modules"]; print(json.dumps({"version": 3, "toolchain": {"profiles": {"base": []}}, "features": {k: {"on": True, "rev": m["rev"]} for k, m in mods.items()}}))' "$ROOT/.skeleton/catalogue.json" > "$TMP/filled/.skeleton/project.json"
+inner "$TMP/filled" doctor
+check "…while a v3 file holding a valid features block prints no ✗ render: line (must remain allowed)" '! grep -q "^✗ render:" <<<"$out"'
+rm -f "$TMP/filled/.skeleton/features" "$TMP/filled/.skeleton/catalogue.json"
+printf '{"version": 3, "toolchain": {"profiles": {"base": [{"name": "x", "run": ["true"]}]}}}\n' > "$TMP/filled/.skeleton/project.json"
+inner "$TMP/filled" doctor
+check "…while a v3 file prints no schema line (must remain allowed)" '! grep -q "✗ render:" <<<"$out"'
 printf '%s\n' "$EMPTY_CONFIG" > "$TMP/unfilled/.skeleton/project.json"
 inner "$TMP/unfilled" doctor
 check "…nor while the gate is still unfilled" '! grep -q "$TOOLCHAIN_MSG" <<<"$out"'

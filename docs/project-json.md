@@ -18,35 +18,25 @@ which re-renders and compares, and the next sync would overwrite it anyway.
 `.skeleton/` is in the write boundary's deny core, so a Maestro run never edits
 the config the workflow is rendered from.
 
-### Earlier schemas, migrated
+### Earlier schemas, refused
 
-Schema v1 also carried the retired agent lane's keys: the `implementer`,
-`opencode` and `referee` profiles and `command_permissions`. The renderer
-refuses a v1 file (`version` 1 is the retired lane's schema) and a v2 file
-(`version` 2 predates `runs_on`, `shards`, `gate`, `preview`, `action_pins`, `docs_check`, `delivery` and `release_tags`), and the sync migrates both
-instead of leaving that to the project:
+A `version` 1 or 2 file is refused wherever the config is read (`render`, its
+`validate` and `migrate`, `make skeleton-render`, `make doctor`, the sync, its
+preview and `--check`, `--adopt-rendered`), by one check in the renderer, before
+anything is written. The message is the hand edit; no skeleton commit has to be
+hopped through:
 
-- **What it strips** is exactly those four keys, whatever they hold, and it sets
-  `version` to 3. `base` and `gate` stay as they were; the remainder must
-  validate as v3, so a malformed `base` or `gate` is refused, and a v1 `final`
-  or `fallback` profile or an unknown key still is. A v2 file loses nothing:
-  only `version` becomes 3.
-- **A v1 or v2 file that holds `runs_on`, `shards`, `gate`, `preview`, `action_pins`, `docs_check`, `delivery` or `release_tags` is refused**, since those
-  keys exist only from v3: set `version` to 3 by hand to use them.
-- **It is shown, never silent.** The rewrite is a generated write like the
-  merged settings: it is made before the first write, refused through a symlink,
-  rolled back on a failed move, and appears in the `git status` the sync prints
-  and in a report line naming each removed key (a v2 file's line says only
-  the version changed). The file is re-serialised with
-  two-space indent, so a hand-formatted one shows a whole-file diff. The file is
-  seeded (from `.skeleton/seeded/project.json`, the file a new project receives, not
-  this skeleton's own), so it is never in the lock.
-- **A v3 file comes back byte for byte** and prints nothing, so the migration
-  runs on every sync as a no-op once the project is on v3; a v3 file that does
-  not validate is refused.
-- **By hand**: `.skeleton/render migrate --config .skeleton/project.json` prints
-  the migrated file on stdout and the removed keys on stderr, one `removed
-  <json path>` line each, and exits 2 on a file it cannot migrate.
+- **v2**: set `version` to 3. Nothing else changes: v3 only adds optional keys.
+- **v1**: delete the top-level `command_permissions`, and the profiles
+  `implementer`, `opencode` and `referee` from `toolchain.profiles` (the retired
+  agent lane's keys), then set `version` to 3. A `final` or `fallback` profile or an unknown
+  key is refused by name either way.
+- **Any other value** (`"2"`, `2.0`, `true`, `0`, `4`) is "`version` must be the
+  integer 3".
+- **A v3 file comes back byte for byte** from
+  `.skeleton/render migrate --config .skeleton/project.json`, which is the
+  sync's v3 validator, with an empty stderr; one that does not validate exits 2.
+  `make doctor` prints the refusal as a `✗` line and fails.
 
 ## `project.json`, field by field
 
@@ -56,7 +46,7 @@ described in its own rows below the profiles.
 
 | Key | Type | Required | Renders into | Meaning |
 | --- | ---- | -------- | ------------ | ------- |
-| `version` | integer, `3` | yes | nothing | `SCHEMA_VERSION`; a v1 or v2 file is migrated by the sync (§ Earlier schemas, migrated), any other value is refused |
+| `version` | integer, `3` | yes | nothing | `SCHEMA_VERSION`; a v1 or v2 file is refused with its hand edit (§ Earlier schemas, refused), any other value is refused |
 | `runs_on` | string | no | every job's `runs-on:` of `gate.yml`, but the small jobs `gate.small_runs_on` may move | one of `RUNS_ON_LABELS` (`ubuntu-latest`, `ubuntu-24.04`, `ubuntu-22.04`, `ubuntu-24.04-arm`) and nothing else: GitHub-hosted labels only, so a pull request's code never reaches a self-hosted host. Absent, `DEFAULT_RUNS_ON` (`ubuntu-latest`) |
 | `shards` | list of objects | no | `gate.yml`'s `gate-shard` matrix | one matrix leg per shard, at least one and at most `MAX_SHARDS`; absent, the one `gate` job runs `make all`. § Runners and shards |
 | `shards[].name` | string | yes | the leg's name and `matrix.shard` | matches `SHARD_NAME_RE`, unique among the shards |
@@ -73,7 +63,7 @@ described in its own rows below the profiles.
 | `gate.skip_tested_tree` | boolean | no, default `false` | the `gate decision` job's push half, the `tested tree` job, a `schedule` trigger, and the `always()` condition of the `make harness`, `make all` and `action pins` jobs | a push to the default branch whose tree a pull request run already tested in full, or whose head an App check already proved, skips those jobs, and the nightly run then also saves `gate.cache`; the repository variable `SKELETON_SKIP_TESTED_TREE` says whether it skips at all, and is empty (shadow) until set by hand. Refused beside `release_tags`, whose module has no nightly run: § Skipping a tree already tested on main |
 | `gate.skip_make_all_job` | boolean | no, default `false` | the `make all` job (the `gate` job, or each `gate-shard` leg) as `if: ${{ false }}` | the job stays and reports `skipped`, which a required check reads as passing, for a project that runs `make all` outside GitHub Actions. Refused beside `shards`, a non-empty `gate.skip_paths`, a non-empty `gate.cache` and `release_tags`: § Jobs a project does not run in CI |
 | `gate.skip_flake_check_job` | boolean | no, default `false` | nothing: the `flake check` job is omitted | the job is not rendered at all, as it is never a required check: § Jobs a project does not run in CI |
-| `gate.small_runs_on` | string | no, default absent | `runs-on:` of the `gate decision`, `action pins`, `tested tree` and (with `shards`) aggregator jobs, and a `timeout-minutes` of 10 on the last two (`gate.timeouts.action_pins` replaces the 10 for `action pins`) | exactly `ubuntu-slim`, which `runs_on` never accepts: GitHub's one-CPU runner at about a third of the price per minute, for jobs of about a minute that need only bash, git, gh, jq and python3. `make harness` (it runs `harness-linux`, which needs Docker), the `make all` job and `flake check` stay on `runs_on`. **Experimental:** the image, its 15-minute limit and its unprivileged container are read from GitHub's documentation, and the first run of a project that sets it is the one to watch. `close-done-issues.yml` is not rendered: it runs on `ubuntu-slim` in every project, whatever this key says (one `python3` and `gh` step under a 5-minute timeout, inside that runner's 15 minutes) |
+| `gate.small_runs_on` | string | no, default absent | `runs-on:` of the `gate decision`, `action pins`, `tested tree`, `tag verdict` (with `release_tags`) and (with `shards`) aggregator jobs, and a `timeout-minutes` of 10 on the last two (`gate.timeouts.action_pins` replaces the 10 for `action pins`) | exactly `ubuntu-slim`, which `runs_on` never accepts: GitHub's one-CPU runner at about a third of the price per minute, for jobs of about a minute that need only bash, git, gh, jq and python3 (`tag verdict` also needs `make`, for `make -s gate-ready`, and `mktemp` and `awk`; that it finds them on this runner is unproven until a real tag run). `make harness` (it runs `harness-linux`, which needs Docker), the `make all` job and `flake check` stay on `runs_on`. **Experimental:** the image, its 15-minute limit and its unprivileged container are read from GitHub's documentation, and the first run of a project that sets it is the one to watch. `close-done-issues.yml` is not rendered: it runs on `ubuntu-slim` in every project, whatever this key says (one `python3` and `gh` step under a 5-minute timeout, inside that runner's 15 minutes) |
 | `gate.timeouts` | object | no, default absent | a `timeout-minutes` on the `make harness` job, the `make all` job (the `gate` job, or each `gate-shard` leg) and the `action pins` job | optional integer keys `harness`, `make_all` and `action_pins`, each a number of minutes from 1 to 360 (GitHub's maximum; a boolean, a float, a string or an unknown key is refused); a key left out, or no object, renders no `timeout-minutes` and the file is byte-identical to before. No default is imposed: a hung job otherwise runs for GitHub's 360 minutes, and each project chooses from its own measured run times (a timed-out job concludes failure, so the required check goes red and the tested-tree recorder records nothing). With `small_runs_on` set `action_pins` is at most 15, the slim runner's limit. The shard aggregator, `gate decision`, the recorder and `flake check` take none: the structural guard refuses one there |
 | `gate.skip_when_checked_by` | object | no, default absent | the `gate decision` job's pull request half, with `checks: read` | **experimental.** a pull request head carrying a green check run of one GitHub App skips `make harness` and `make all`; exactly `app_id` and `check`, any other key refused: § Trusting a gate already run on the head |
 | `gate.skip_when_checked_by.app_id` | integer | yes, with the object | the verdict's `VERDICT_APP_ID` | the GitHub App's numeric id, from 1 to 2147483647 (`MAX_APP_ID`); never a boolean, a float, a string or the app's name |
@@ -96,7 +86,7 @@ described in its own rows below the profiles.
 | a step: `name` | non-empty string | no | `name:` | either kind of step |
 | `preview` | object | no | nothing: read by the preview workflows from the default branch | per-PR previews; `.skeleton/render_preview.py` validates it and refuses an unknown key at every level. Its fields, bounds and the cpu/memory table are in `docs/previews.md` § The `preview` block, the one place they are written |
 | `action_pins` | object | no | nothing: read by `verify-action-pins.sh` | `accepted_unverifiable`, a list (empty allowed) of `{org, accepted_by, accepted_on, reason}`: `org` a GitHub owner name, unique ignoring case; `accepted_by` and `reason` non-blank; `accepted_on` a real `YYYY-MM-DD`; any other key refused. `.skeleton/render_pins.py` is the one validator and reader; § Getting a `uses` SHA says what an entry accepts |
-| `docs_check` | object | no | nothing: read by `docs-check` and `make doctor` | a signed derogation from two `AGENTS.md` budgets: `root_max` and `outside_max`, integers from `docs-check`'s defaults (32768 and 8000) up to 1048576, `outside_max` at most `root_max`; `reason` (at most 300 characters) and `accepted_by` (at most 100) non-blank, with no format character (bidi controls, zero-width characters); `accepted_on` a real `YYYY-MM-DD`. All five or no block; optional `expires_on` (a real date from `accepted_on` to at most 180 days after it; an expired one is refused like any invalid block, the defaults holding) and `remediation_owner` (non-blank, at most 100, same rule as `accepted_by`); any other key refused. `.skeleton/render_docs.py` is the one validator and reader; § Raising the `AGENTS.md` ceilings says what it accepts |
+| `docs_check` | object | no | nothing: read by `docs-check` and `make doctor` | a signed derogation from two `AGENTS.md` budgets: `root_max` and `outside_max`, integers from `docs-check`'s defaults (32768 and 10768, the root budget minus the block's) up to 1048576, `outside_max` at most `root_max`; `reason` (at most 300 characters) and `accepted_by` (at most 100) non-blank, with no format character (bidi controls, zero-width characters); `accepted_on` a real `YYYY-MM-DD`. All five or no block; optional `expires_on` (a real date from `accepted_on` to at most 180 days after it; an expired one is refused like any invalid block, the defaults holding) and `remediation_owner` (non-blank, at most 100, same rule as `accepted_by`); any other key refused. `.skeleton/render_docs.py` is the one validator and reader; § Raising the `AGENTS.md` ceilings says what it accepts |
 | `delivery` | object | no | nothing: read by `/specify` and `spec-check` through `render_delivery.py --limits` | the size limits of a delivery unit, every key optional: `min_implement_minutes` (default 45), `max_implement_minutes` (90), integers with `0 <= min < max <= 120`; `max_production_lines` (1000) and `max_risk_production_lines` (400), integers from 50 to 2000, the risk one at most the other. A boolean, string or float is refused, and any other key. § Sizing a delivery unit |
 | `release_tags` | object | no | `gate.yml`'s `push` trigger (`tags:` from `kinds`, `branches: [main]` unless `skip_default_branch_push`), a last job `tag verdict`, a cache save a tag's run never meets, and with `skip_pull_requests` no `pull_request` trigger and no flake check job | exactly the seven keys below, any other refused; `skip_pull_requests` needs `skip_default_branch_push` and is refused beside eight gate keys; refused beside `gate.skip_make_all_job` and `gate.skip_tested_tree`; validated whatever the `release-tags` answer; `.skeleton/render_tags.py` is the one validator and reader: `docs/release-tags.md` § The `release_tags` block |
 | `release_tags.workflow` | string | yes | nothing: read by `ci-tag` | the workflow whose `required_jobs` make the verdict with gate.yml's `tag verdict`: `.github/workflows/<name>.yml` or `.yaml`, directly in that directory, opening with a letter or digit, at most 64 characters before the extension |
@@ -1205,7 +1195,11 @@ those two in `.skeleton/project.json`:
   An agent never adds or raises one to make the gate pass.
 - **It only raises.** `BLOCK_MAX`, the skeleton's own block, is never derogated,
   and a value under the default is refused, so a derogation cannot lower a
-  ceiling either.
+  ceiling either. The outside default is `ROOT_MAX - BLOCK_MAX`, so an
+  `outside_max` from 8000 to 10767, valid when the default was 8000, is now
+  refused, saying the default rose from 8000 when the outside budget became
+  `ROOT_MAX - BLOCK_MAX`: raise it to at least the default, or delete the block.
+  The sync reads the block at its preflight and refuses before writing anything.
 - **Codex truncates past `project_doc_max_bytes`** (32768 unless
   `.codex/config.toml` raises it), dropping the tail of the file silently.
   `docs-check` fails a `root_max` above it, so raise `project_doc_max_bytes` to

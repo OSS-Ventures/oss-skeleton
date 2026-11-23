@@ -835,10 +835,11 @@ def gate_problems(path, pin_tags=None, switches=None, project=None):
         bad.append("jobs are not exactly the gate's jobs for its switches: harness, gate (and gate-shard), action-pins, flake-check, decide, tested-tree, tag-verdict")
     bad.extend(tag_verdict_problems(jobs, switches))
     bad.extend(required_surface_problems(wf, jobs, leg_name))
-    # The one-minute jobs (the decision, the action pins, the recorder, the shard aggregator) alone may take the
-    # small runner, and only when the project asks; every other job shares one label of RUNNERS.
+    # The one-minute jobs (the decision, the action pins, the recorder, the tag verdict, the shard aggregator) alone
+    # may take the small runner, and only when the project asks; every other job shares one label of RUNNERS.
     small_on = switches.get(SMALL_RUNS_ON) == SMALL_RUNNER
-    small_ids = {"decide", "action-pins", "tested-tree"} | ({"gate"} if sharded else set())
+    small_ids = ({"decide", "action-pins", "tested-tree"} | ({"gate"} if sharded else set())
+                 | ({"tag-verdict"} if release is not None else set()))
     small_jobs = {n: j or {} for n, j in jobs.items() if small_on and n in small_ids}
     labels = {str((j or {}).get("runs-on")) for n, j in jobs.items() if n not in small_jobs}
     if len(labels) > 1 or not labels <= RUNNERS:
@@ -3101,6 +3102,49 @@ for shape in (TO, TOS):
     to_case("flake-check added back", shape, "\n  action-pins:\n",
             "\n  flake-check:\n    name: flake check\n    runs-on: %s\n    steps:\n      - run: echo x\n\n  action-pins:\n"
             % TO_CONFIGS[shape].get("runs_on", "ubuntu-latest"), [P_JOBS])
+# release_tags with gate.small_runs_on: `tag verdict` (a checkout and one script) may take the small runner beside the
+# existing small jobs, and no heavier job may; the fixtures are the tags-only ones plus the key.
+TS_SHAPES = {TO + "-small": ("tag-verdict", "action-pins"), TOS + "-small": ("tag-verdict", "action-pins", "gate")}
+TS_CONFIGS, TS_PATH, TS_TEXT, TS_PINS = {}, {}, {}, {}
+for shape in TS_SHAPES:
+    config_path = ROOT / (".skeleton/render-fixtures/configs/%s.json" % shape)
+    TS_CONFIGS[shape] = json.loads(config_path.read_text())
+    res, TS_PATH[shape] = render("ts-" + shape, config_path)
+    assert res.returncode == 0, res.stderr
+    TS_TEXT[shape] = TS_PATH[shape].read_text()
+    TS_PINS[shape] = {(str(st["uses"]).lower(), st["sha"]): str(st["tag"])
+                      for st in TS_CONFIGS[shape]["toolchain"]["profiles"]["base"] if "uses" in st}
+
+def ts_problems(shape, switches=None, path=None):
+    return gate_problems(path or TS_PATH[shape], TS_PINS[shape], switches or switches_of(TS_CONFIGS[shape]), project=TS_CONFIGS[shape])
+
+def ts_mutant(shape, name, job, old, new, switches=None):
+    text = TS_TEXT[shape]
+    start, end = job_block(text, job)
+    block = text[start:end]
+    assert old in block, (shape, name, job)
+    out = TMP / ("ts-mut-%s.yml" % re.sub(r"\W+", "-", shape + name))
+    out.write_text(text[:start] + block.replace(old, new, 1) + text[end:])
+    return ts_problems(shape, switches, out)
+
+for shape, small_jobs in TS_SHAPES.items():
+    problems = ts_problems(shape)
+    check(not problems, "release_tags with small_runs_on, %s: the render passes every structural check (%s)" % (shape, "; ".join(problems) or "ok"))
+    on_small = {n for n, j in jobs_of(load(TS_PATH[shape])).items() if j.get("runs-on") == SMALL_RUNNER}
+    check(on_small == set(small_jobs), "release_tags with small_runs_on, %s: exactly %s are on %s (got %s)" % (shape, sorted(small_jobs), SMALL_RUNNER, sorted(on_small)))
+    heavy_leg = "gate-shard" if shape.startswith(TOS) else "gate"
+    for job in ("harness", heavy_leg):
+        check(bool(ts_mutant(shape, "slim on " + job, job, "runs-on: " + TS_CONFIGS[shape].get("runs_on", "ubuntu-latest"), "runs-on: " + SMALL_RUNNER)),
+              "release_tags with small_runs_on, %s: the %s job on %s is refused" % (shape, job, SMALL_RUNNER))
+    check(bool(ts_mutant(shape, "verdict on a foreign label", "tag-verdict", "runs-on: " + SMALL_RUNNER, "runs-on: ubuntu-22.04")),
+          "release_tags with small_runs_on, %s: tag-verdict on a label that is neither runs_on nor the small runner is refused" % shape)
+    check(bool(ts_mutant(shape, "verdict on runs_on", "tag-verdict", "runs-on: " + SMALL_RUNNER, "runs-on: " + TS_CONFIGS[shape].get("runs_on", "ubuntu-latest"))),
+          "release_tags with small_runs_on, %s: the key set and tag-verdict still on runs_on is refused" % shape)
+    check(bool(ts_mutant(shape, "verdict without timeout", "tag-verdict", "    timeout-minutes: 10\n", "")),
+          "release_tags with small_runs_on, %s: tag-verdict on the small runner with no timeout is refused" % shape)
+    check(bool(ts_problems(shape, dict(switches_of(TS_CONFIGS[shape]), **{SMALL_RUNS_ON: None}))),
+          "release_tags with small_runs_on, %s: the same file for a project that does not ask for the small runner is refused" % shape)
+# Without the key tag-verdict stays on runs_on and passes (must remain allowed; the tags-only checks above).
 # gate.yml without the mode: flake-check is still a job of the gate (must remain allowed).
 check(not tag_problems("release-tags-push-off"), "tags-only, the push-off render still passes with its pull_request trigger and flake-check (must remain allowed)")
 
