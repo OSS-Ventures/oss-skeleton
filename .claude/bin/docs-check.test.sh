@@ -1006,7 +1006,7 @@ synced() {  # <name> <owned doc text> <README text>: a git tree with a lock, the
     tree "$1" "$SCRIPT" $'# Index\n' "$3"
     mkdir -p "$TMP/$1/.skeleton" "$TMP/$1/docs" "$TMP/$1/.github/scripts"
     cp "$HERE/../../.github/scripts/owned-files" "$TMP/$1/.github/scripts/"
-    printf 'source %s\n' "$(printf '0%.0s' $(seq 40))" > "$TMP/$1/.skeleton/lock"
+    printf 'source %s\n0 docs/owned.md\n' "$(printf '0%.0s' $(seq 40))" > "$TMP/$1/.skeleton/lock"
     printf '%s' "$SKMAN" > "$TMP/$1/.skeleton/manifest"
     printf '%s\n' "$2" > "$TMP/$1/docs/owned.md"
     : > "$TMP/$1/.skeleton/rules.tsv"

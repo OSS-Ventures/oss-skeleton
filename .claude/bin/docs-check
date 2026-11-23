@@ -232,8 +232,16 @@ skeleton_only_path() {  # <path>: a skeleton-only line of the manifest matches i
 # mirror or enforcement file of the skeleton's own ledger. A project's own reference to a deleted or
 # misspelled suite is not among them and still fails. Empty, so nothing is exempt, outside a synced tree.
 KNOWN_UPSTREAM=$WORK/known-upstream; : > "$KNOWN_UPSTREAM"
-if [ -n "${SKONLY_PATTERNS[*]-}" ] && [ -n "${OWNED_LIST:-}" ]; then
-    { grep -ohE 'bash (\.claude|\.githooks)/[A-Za-z0-9._/-]+' "${POINTER_FILES[@]}" 2>/dev/null | sed 's/^bash //'
+if [ -n "${SKONLY_PATTERNS[*]-}" ]; then
+    # What the sync wrote, read off the lock (committed or not yet): the skeleton's own files among the scanned ones.
+    CITING=()
+    if LOCK_OWNED=$'\n'$(bash .github/scripts/owned-files 2>/dev/null)$'\n'; then
+        for f in "${FILES[@]}"; do
+            case "$LOCK_OWNED" in *$'\n'"$f"$'\n'*) CITING+=("$f") ;; esac
+        done
+        [ ! -s "$AGENTS_BLOCK" ] || CITING+=("$AGENTS_BLOCK")
+    fi
+    { [ ${#CITING[@]} -eq 0 ] || grep -ohE 'bash (\.claude|\.githooks)/[A-Za-z0-9._/-]+' "${CITING[@]}" 2>/dev/null | sed 's/^bash //'
       [ ! -f .skeleton/rules.tsv ] || awk -F'\t' 'NR > 1 { n = split($6 "," $7, parts, ","); for (i = 1; i <= n; i++) { sub(/ § .*/, "", parts[i]); gsub(/^ +| +$/, "", parts[i]); if (parts[i] != "" && parts[i] != "-") print parts[i] } }' .skeleton/rules.tsv
     } | sort -u > "$KNOWN_UPSTREAM"
 fi
