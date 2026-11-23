@@ -79,10 +79,14 @@ jobs:
       # here and could rewrite the Makefile this job then trusts.
       - run: |
           python3 -m pip install --quiet --disable-pip-version-check pyyaml
-          # ruff in a directory of its own: the project's toolchain may have installed
-          # another ruff version, and the project's make targets must still find that one.
-          python3 -m pip install --quiet --disable-pip-version-check --target "$RUNNER_TEMP/harness-ruff" ruff==0.17.0
-          echo "HARNESS_RUFF=$RUNNER_TEMP/harness-ruff/bin/ruff" >> "$GITHUB_ENV"
+          # ruff only where the skeleton's own suites run (its ruff-check is one of them):
+          # a project holds no .skeleton/harness-suites.mk and installs none. In a directory
+          # of its own: the project's toolchain may have installed another ruff version,
+          # and the project's make targets must still find that one.
+          if [ -f "$GITHUB_WORKSPACE/.skeleton/harness-suites.mk" ]; then
+            python3 -m pip install --quiet --disable-pip-version-check --target "$RUNNER_TEMP/harness-ruff" ruff==0.17.0
+            echo "HARNESS_RUFF=$RUNNER_TEMP/harness-ruff/bin/ruff" >> "$GITHUB_ENV"
+          fi
         working-directory: ${{ runner.temp }}
       - run: make harness
 
