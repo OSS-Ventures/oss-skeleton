@@ -431,12 +431,12 @@ say_budgets() {  # <lead> <outside> <total>
     fi
     if [ ! -f "$TREE/.skeleton/render_docs.py" ]; then
         echo "$1the AGENTS.md budgets cannot be said: .skeleton/render_docs.py is missing from the skeleton this sync ships"
-        rm -f "$err"; return 0
+        rm -f "$err" || :; return 0
     fi
     if ! defaults=$(python3 -I "$TREE/.skeleton/render_docs.py" --defaults 2>"$err") \
         || [[ ! "$defaults" =~ ^ROOT_MAX=([0-9]+)\ OUTSIDE_MAX=([0-9]+)$ ]]; then
         echo "$1the AGENTS.md budgets cannot be said: .skeleton/render_docs.py --defaults does not answer in the skeleton this sync ships: $(tr '\n' ' ' < "$err")"
-        rm -f "$err"; return 0
+        rm -f "$err" || :; return 0
     fi
     rmax=${BASH_REMATCH[1]} omax=${BASH_REMATCH[2]}
     if [ -f "$DST/$PROJECT_JSON" ] || [ -L "$DST/$PROJECT_JSON" ]; then
@@ -454,7 +454,7 @@ say_budgets() {  # <lead> <outside> <total>
             fi
         fi
     fi
-    rm -f "$err"
+    rm -f "$err" || :   # a scratch file that cannot be removed is no failure of a finished sync
     [ "$2" -le "$omax" ] || echo "$1AGENTS.md holds $2 bytes outside the skeleton block (§ Project and any tail), over the $omax $owho: make harness fails until they shrink (docs/sync.md § What a sync says)"
     [ "$3" -le "$rmax" ] || echo "$1AGENTS.md is $3 bytes, over the $rmax $rwho: make harness fails until it shrinks (docs/sync.md § What a sync says)"
 }
