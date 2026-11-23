@@ -21,7 +21,7 @@ echo "skeleton sync parts"
 check "the sync self-check has more than one part" '[ "$(bash "$PARTS" list | wc -l)" -gt 1 ]'
 
 # Each part is one entry of HARNESS_SUITES, once (HARNESS_SLOW_FIRST repeats names, so only that block counts).
-SUITES=$(awk '/^HARNESS_SUITES = /{on=1;next} on&&/^[^\t]/{exit} on' "$ROOT/skeleton.mk")
+SUITES=$(awk '/^HARNESS_SUITES \+= /{on=1;next} on&&/^[^\t]/{exit} on' "$ROOT/.skeleton/harness-suites.mk")
 for f in $(bash "$PARTS" list); do
     n=$(printf '%s\n' "$SUITES" | grep -cxF "	\"bash .skeleton/$(basename "$f")\" \\")
     check "$(basename "$f") is registered once in HARNESS_SUITES" '[ "$n" -eq 1 ]'

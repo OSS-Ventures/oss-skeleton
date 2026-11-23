@@ -140,6 +140,7 @@ check "a lock commit the skeleton checkout does not hold leaves an edited seeded
 check "a lock entry under .git is never deleted" '[ -f "$TMP/proj/.git/HEAD" ]'
 check "a lock line with a trailing space still makes the path the lock walk's: one deletion line, no skeleton-only line" 'grep -q "docs/hist.md $" "$TMP/proj/.skeleton/lock" && [ "$(grep -c "would delete: docs/hist.md" "$TMP/out")" = 1 ] && ! grep -qF "docs/hist.md (skeleton-only" "$TMP/out"'
 check "a lock path leaving the target is never deleted" '[ -f "$TMP/victim" ]'
+check "a lock written before the family became skeleton-only: the sync succeeds with no --retire asked" '[ $rc -eq 0 ] && ! grep -q -e "--retire" "$TMP/out"'
 check "a lock written in chunks of $n files is the lock written in one chunk" 'cmp -s "$TMP/proj/.skeleton/lock" "$TMP/lock.default"'
 check "a lock written with $wr only is checked green with $rd only" '[ $rc -eq 0 ] && (cd "$TMP/proj" && PATH=$TMP/only-$rd .skeleton/sync --check)'
 check "a locked path renamed by case into a merged kind is refused with the git mv to run" '[ $rc -ne 0 ] && grep -q " mv -f -- .*.claude/Settings.json.*.claude/settings.json" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
@@ -262,6 +263,7 @@ check "an edited active file refuses turning its module off, even with --retire,
 check "an edited copy on a template copy stays (must remain allowed)" 'grep -qx edited "$TMP/proj/docs/hist.md"'
 check "an edited copy stays (must remain allowed)" 'grep -qx edited "$TMP/proj/docs/hist.md"'
 check "an edited file retired upstream is kept" '[ $rc -eq 0 ] && grep -q "local edit" "$TMP/proj/tools/retired.sh"'
+check "an edited one is kept, and named (must remain allowed)" 'grep -qx edited "$TMP/proj/tools/t3.test.sh" && grep -qF "tools/t3.test.sh" "$TMP/out"'
 check "an edited owned ledger file is kept" '[ $rc -eq 0 ] && grep -q local "$TMP/proj/tools/old.sh"'
 check "an edited seeded file is reported for review" 'grep -q "Makefile" "$TMP/out"'
 check "an empty ledger syncs exactly as before (must remain allowed)" '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/tools/old.sh" ]'
@@ -355,6 +357,7 @@ check "and the files moved before it are restored" '[ -z "$(git -C "$TMP/proj" s
 check "and the files set aside are kept for inspection" 'ls "$TMP"/proj/.skeleton-sync.*/old/tools/hook.sh >/dev/null 2>&1 && grep -q "hook v1" "$TMP"/proj/.skeleton-sync.*/old/tools/hook.sh'
 check "and the hand-kept file and the tree are untouched" '[ -z "$(git -C "$TMP/proj" status --porcelain)" ] && grep -q "our own" "$TMP/proj/wf/a.yml"'
 check "and the lock does not record it" '! grep -q "docs/hist.md" "$TMP/proj/.skeleton/lock"'
+check "and the lock no longer records the family, the edited file included" '! grep -q "t[0-9]*.test.sh" "$TMP/proj/.skeleton/lock"'
 check "and the lock records the rendered mode, not the altered one" 'grep -q ":- wf/a.yml$" "$TMP/proj/.skeleton/lock"'
 check "and the new file is removed again" '[ ! -e "$TMP/proj/extra/one.txt" ] && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
 check "and the project's own file beside it stays" 'grep -qx mine "$TMP/proj/docs/log/0002-y.md"'
@@ -391,6 +394,7 @@ check "every lock stamp is a full sha256" '! grep -v -e "^#" -e "^source " "$TMP
 check "every lock stamp starts with the file's own sha256" 'ok_all=1; while read -r st path; do case "$path" in *#*|.skeleton/lock) continue ;; esac; want=$(shasum -a 256 < "$TMP/proj/$path" | cut -d" " -f1); [ "${st%%:*}" = "$want" ] || ok_all=0; done < <(grep -v -e "^#" -e "^source " "$TMP/proj/.skeleton/lock"); [ $ok_all -eq 1 ]'
 check "every real manifest entry matches a tracked file" '[ -z "$bad" ]'
 check "every tracked skeleton file is in the manifest${stray:+ (missing: $stray)}" '[ -z "$stray" ]'
+check "every unchanged file of the family is deleted" '[ ! -e "$TMP/proj/tools/t1.test.sh" ] && [ ! -e "$TMP/proj/tools/t2.test.sh" ] && [ ! -e "$TMP/proj/tools/t6.test.sh" ]'
 check "from a shallow skeleton checkout the refusal says the history scan was incomplete" '[ $rc -ne 0 ] && grep -q "shallow" "$TMP/out" && grep -q -- "--adopt-rendered" "$TMP/out" && ! grep -q "was edited here" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
 check "git status shows the rewritten file as modified" 'git -C "$TMP/proj" status --short | grep -q "^ M .skeleton/project.json$"'
 check "its active file is withheld, never copied nor locked" '[ ! -e "$TMP/proj/tools/codex/skill.md" ] && ! lock_has tools/codex/skill.md'
@@ -407,6 +411,7 @@ check "nor a CLAUDE.md that is a symlink to AGENTS.md (must remain allowed)" '! 
 check "nor one importing it as @./AGENTS.md (must remain allowed)" '! grep -q "CLAUDE.md does not import" "$TMP/out"'
 check "nor one whose local edit is what the skeleton now ships (must remain allowed)" '! grep -q "local edit to docs/guide.md" "$TMP/out"'
 check "once the own file is moved aside and committed, the sync goes through" '[ $rc -eq 0 ] && grep -qx "echo ours" "$TMP/proj/tools/our-hook.sh" && cmp -s "$TMP/skel/tools/hook.sh" "$TMP/proj/tools/hook.sh"'
+check "one summary line counts the removed files" 'grep -qx "sync: removed 5 file(s) the skeleton no longer ships to projects (.*" "$TMP/out" && [ "$(grep -c "removed [0-9]* file(s) the skeleton no longer ships" "$TMP/out")" = 1 ]'
 check "one that imports it is neither flagged nor listed (must remain allowed)" '! grep -q "CLAUDE.md" "$TMP/out"'
 check "overlapping skeleton-only entries: the preview lists each file once" '[ $rc -eq 0 ] && [ "$(grep -c "would delete: docs/log/a.md" "$TMP/out")" = 1 ] && [ "$(grep -c "would delete: docs/hist.md" "$TMP/out")" = 1 ] && untouched'
 check "present Codex rules get the block, the project's own rules kept" '[ $rc -eq 0 ] && grep -q "^# ours$" "$TMP/proj/.codex/rules/default.rules" && grep -q "^# skeleton rules$" "$TMP/proj/.codex/rules/default.rules"'
@@ -435,6 +440,7 @@ check "the lock no longer lists it" '! grep -q retired "$TMP/proj/.skeleton/lock
 check "the lock records the rendered output" 'grep -q " wf/a.yml$" "$TMP/proj/.skeleton/lock"'
 check "the lock stamps the executable bit of an owned hook" 'grep -q "^[0-9a-f]\{64\}:x tools/hook.sh$" "$TMP/proj/.skeleton/lock"'
 check "the lock stamps the selection as <sha256 of selected>:- features#skeleton" 'grep -qx "$want:- features#skeleton" "$TMP/proj/.skeleton/lock"'
+check "the lock walk's cost is linear in the reclassified paths: 200 files cost under 2.1 times what 100 cost ($t0, $t1, $t2 trace lines for 0, 100, 200)" '[ $(( (t2 - t0) * 10 )) -lt $(( (t1 - t0) * 21 )) ] && [ "$t1" -gt "$t0" ]'
 check "the lock's $owned_n owned files are hashed in $(( (owned_n + chunk - 1) / chunk )) call(s) of up to $chunk files, not one call per file" '[ "$owned_n" -gt 2 ] && [ "$calls" -eq $(( (owned_n + chunk - 1) / chunk )) ] && [ "$files" -eq "$owned_n" ]'
 check "the next sync does not raise it again" '[ $rc -eq 0 ] && ! grep -q "$FIELDS_NOTICE" "$TMP/out"'
 check "the next sync names nothing again" '[ $rc -eq 0 ] && ! grep -q "discarded" "$TMP/out"'
@@ -442,6 +448,7 @@ check "the notice says fields are matched by name: one kept under another name c
 check "the preview of an unchanged re-sync prints no would write: tools/hook.sh (must remain allowed)" '! grep -q "would write: tools/hook.sh" "$TMP/out"'
 check "the project's lift file is not overwritten by the sync" 'grep -q "safe: tracked" "$TMP/proj/.skeleton/settings-lift"'
 check "the project's own settings are merged, not replaced" '[ $rc -eq 0 ] && grep -q own "$TMP/proj/.claude/settings.json" && grep -q required "$TMP/proj/.claude/settings.json"'
+check "the project's seeded file is byte-identical" 'cmp -s "$TMP/proj/Makefile" "$TMP/mk.before"'
 check "the real manifest seeds the project's spec checker, which ships executable" 'grep -qx "seeded .skeleton/project-spec-check" "$ROOT/.skeleton/manifest" && git -C "$ROOT" ls-files -s .skeleton/project-spec-check | grep -q "^100755"'
 check "the real skeleton syncs into a fresh project" '[ $rc -eq 0 ]'
 check "the real sync names the mode-only edit it discards and restores the bit" 'grep -q "sync: discarded a local edit to tools/hook.sh" "$TMP/out" && [ -x "$TMP/proj/tools/hook.sh" ]'
@@ -545,6 +552,7 @@ for f in /usr/bin/* /bin/*; do
 for f in /usr/bin/* /bin/*; do
 for flag in "" --replace-owned; do
 for form in 'override PARALLEL = lint' 'export PARALLEL := lint' 'PARALLEL ::= lint'; do
+for i in $(seq 1 "$1"); do printf 'suite %s\n' "$i" > "$TMP/skel/tools/t$i.test.sh"; done
 for k in 1 2 3; do printf 'extra %s\n' "$k" > "$TMP/skel/tools/extra$k.txt"; done
 for mode in backslash short; do
 for n in 1 2 3; do
