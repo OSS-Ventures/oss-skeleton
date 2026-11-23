@@ -273,6 +273,13 @@ the gate. `harness` and `harness-linux` need no filling in, so they
 are green from the first copy — the second wherever Docker runs or the host is
 Linux.
 
+**The skeleton's own gate is declared in `.skeleton/self.mk`, in the skeleton only**: `skeleton.mk`
+reads it when `.github/scripts/is-skeleton` answers yes off the origin remote, never off the file's
+presence, and it sets `PARALLEL` to `harness-linux` with `override`, so the seeded `Makefile`'s
+placeholders do not count there. A copy of the template, a project, a clone with no origin or no git
+reads nothing and refuses its placeholders as above. The file is `skeleton-only` in the manifest:
+never shipped, never locked.
+
 **CI calls `make all` too** — the same target, never a re-listing of its steps.
 `.github/workflows/gate.yml` runs `make harness`, `make all`, an `action
 pins` job that fails on a tag comment that does not resolve to its SHA, and,
