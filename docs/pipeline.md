@@ -225,7 +225,7 @@ did not run (the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/
 
 **A silent harness is not a hung one.** One `make harness-linux` on
 2026-10-15 (Apple-silicon Mac, Docker) printed 92s for its slowest suite,
-`bash .skeleton/sync.test.sh`, since split into the parts `bash .skeleton/sync*.test.sh` (the part list and its recorded cases: `.skeleton/sync-parts.sh`).
+`bash .skeleton/sync.test.sh`, since split into the parts `bash .skeleton/sync*.test.sh`.
 While the suites run, `run-parallel` prints a progress line to stderr every
 `RUN_PARALLEL_PROGRESS` seconds (default 60, `0` for none). An interrupted
 `make harness` keeps its logs and prints their directory, except off Linux,

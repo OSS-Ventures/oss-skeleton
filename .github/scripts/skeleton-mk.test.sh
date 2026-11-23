@@ -934,7 +934,7 @@ suites_on_disk() {  # <root>, whose scope is all or owned
     if [ "$(suite_scope "$1")" != all ]; then
         narrow=1; owned=$(bash "$1/.github/scripts/owned-files") || { echo "(owned-files failed)"; return; }
     fi
-    (cd "$1" && for suite in .github/agent-*.test.sh .github/scripts/*.test.sh; do
+    (cd "$1" && for suite in .github/agent-*.test.sh .github/scripts/*.test.sh .skeleton/*.test.sh; do
         [ -f "$suite" ] || continue
         [ -z "$narrow" ] || grep -qxF "$suite" <<<"$owned" || continue
         echo "$suite"; done)
@@ -946,7 +946,7 @@ suite_coverage() {  # <root>: the check, or an uncounted skip line in a project 
         return 0
     fi
     local on_disk missing; on_disk=$(suites_on_disk "$1"); missing=$(unlisted "$on_disk")
-    check "HARNESS_SUITES lists every agent-*.test.sh and scripts/*.test.sh on disk (missing: ${missing:-none})" \
+    check "HARNESS_SUITES lists every agent-*.test.sh, scripts/*.test.sh and .skeleton/*.test.sh on disk (missing: ${missing:-none})" \
         '[ -n "$on_disk" ] && [ -z "$missing" ]'
 }
 suite_coverage "$ROOT"
@@ -955,13 +955,17 @@ suite_coverage "$ROOT"
 FIXED_SUITES=".github/agent-write-boundary.test.sh .github/scripts/skeleton-mk.test.sh"
 OWNP=$TMP/own-suites; mkdir -p "$OWNP/.github/scripts" "$OWNP/.skeleton" && cp "$HERE/owned-files" "$OWNP/.github/scripts/"
 for suite in $FIXED_SUITES; do : > "$OWNP/$suite"; echo "0 $suite"; done > "$OWNP/.skeleton/lock"
-: > "$OWNP/.github/scripts/project-own.test.sh"
+: > "$OWNP/.github/scripts/project-own.test.sh"; : > "$OWNP/.skeleton/project-own.test.sh"
 out=$(suite_coverage "$OWNP")
 check "a project's own suite, outside the lock, need not be listed" 'grep -q "^  ok .*(missing: none)" <<<"$out"'
 : > "$OWNP/.github/scripts/new-owned.test.sh"; echo "0 .github/scripts/new-owned.test.sh" >> "$OWNP/.skeleton/lock"
 out=$(suite_coverage "$OWNP")
 check "…while an owned suite HARNESS_SUITES lacks is still missing (must remain refused)" \
     'grep -q "^  FAIL .*(missing: .github/scripts/new-owned.test.sh)" <<<"$out"'
+: > "$OWNP/.skeleton/new-part.test.sh"; echo "0 .skeleton/new-part.test.sh" >> "$OWNP/.skeleton/lock"
+out=$(suite_coverage "$OWNP")
+check "…and an owned .skeleton/ suite HARNESS_SUITES lacks is missing too, a project's own one beside it is not (must remain refused)" \
+    'grep -q "^  FAIL " <<<"$out" && grep -qxF ".skeleton/new-part.test.sh)" <<<"$out" && ! grep -q "project-own" <<<"$out"'
 rm "$OWNP/.skeleton/lock"
 out=$(suite_coverage "$OWNP")
 check "a project with no lock is skipped, uncounted, never failed on its own suite" \

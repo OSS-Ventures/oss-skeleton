@@ -107,9 +107,7 @@ skeleton-only *.test.sh
 skeleton-only .skeleton/render-fixtures/
 skeleton-only .skeleton/maestro/fixtures/
 skeleton-only .claude/skills/artifact-port/extract/fixtures/
-skeleton-only .skeleton/sync-cases
 skeleton-only .skeleton/sync.test.lib.sh
-skeleton-only .skeleton/sync-parts.sh
 skeleton-only .github/scripts/preview-harness.py
 skeleton-only .github/scripts/catalogue-profiles
 skeleton-only .skeleton/harness-suites.mk

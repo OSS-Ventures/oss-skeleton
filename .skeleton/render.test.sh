@@ -2,13 +2,13 @@
 # Self-check for .skeleton/render. Run: bash .skeleton/render.test.sh
 #
 # Hermetic: every render goes to a directory under mktemp, from the fixtures in
-# .skeleton/render-fixtures/ and nothing else in this repo, so neither a real
+# .skeleton/render-fixtures/ (the rule cases are generated into mktemp first) and nothing else in this repo, so neither a real
 # workflow nor a real project.json can turn it red or green.
 #
 # What it pins, in the order a reader would doubt it: the golden outputs, byte
 # for byte; that the same inputs give the same bytes whatever the key order or
 # hash seed; --check's exit codes; every schema refusal, each beside the nearest
-# config that must keep rendering (render-fixtures/rules.tsv); the template
+# config that must keep rendering (generated, never committed: render-fixtures/make-rule-cases.py); the template
 # rules; that hostile values render as inert data, proved by parsing the output
 # with PyYAML rather than by reading it; and that a failure writes nothing.
 #
@@ -24,6 +24,15 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 pass=0
 fail=0
+
+# The rule cases (invalid/, allowed/, rules.tsv) are generated, never committed: generated before any check, and
+# a generator that fails stops the suite here rather than leaving every rule check to read an empty directory.
+GEN=$TMP/rule-cases
+python3 -I "$FX/make-rule-cases.py" "$GEN" >"$TMP/rule-cases.out" 2>&1 || {
+    cat "$TMP/rule-cases.out" >&2
+    echo "render.test.sh: generating the rule cases failed" >&2
+    exit 1
+}
 
 ok()   { echo "  ok   $1"; pass=$((pass + 1)); }
 nok()  { echo "  FAIL $1"; fail=$((fail + 1)); }
@@ -143,7 +152,7 @@ check "--check leaves the drifted file as it was" 'tail -n 1 "$TMP/check/nested/
 rm "$TMP/check/workflow.yml"
 render_to "$FX/configs/node.json" "$TMP/check" --check
 check "--check exits 1 on a missing output, and names it" '[ "$rc" -eq 1 ] && grep -qF "workflow.yml" "$TMP/out" "$TMP/err"'
-render_to "$FX/invalid/forbidden-env.json" "$TMP/check" --check
+render_to "$GEN/invalid/forbidden-env.json" "$TMP/check" --check
 check "--check exits 2 on a config error" '[ "$rc" -eq 2 ]'
 mkdir -p "$TMP/check-link" "$TMP/check-link-target"
 cp "$FX/expected/node/workflow.yml" "$TMP/check-link/" && cp -R "$FX/expected/node/nested/." "$TMP/check-link-target/"
@@ -162,7 +171,7 @@ for name in placeholder node multi tricky node-reordered shards-two runs-on pack
     "$RENDER" validate --config "$FX/configs/$name.json" >/dev/null 2>&1; rc=$?
     check "validate accepts the $name config" '[ "$rc" -eq 0 ]'
 done
-"$RENDER" validate --config "$FX/invalid/forbidden-env.json" >/dev/null 2>"$TMP/err"; rc=$?
+"$RENDER" validate --config "$GEN/invalid/forbidden-env.json" >/dev/null 2>"$TMP/err"; rc=$?
 check "validate exits 2 on an invalid config, naming the file" \
     '[ "$rc" -eq 2 ] &&grep -qF "forbidden-env.json" "$TMP/err"'
 
@@ -178,7 +187,7 @@ RULES_BATCH=$TMP/rules-batch.py
 cat > "$RULES_BATCH" <<'PYEOF'
 import contextlib, importlib.machinery, importlib.util, io, os, sys, traceback
 sys.dont_write_bytecode = True
-render_path, fx, tmp, rules_file = sys.argv[1:5]
+render_path, fx, tmp, rules_file, templates = sys.argv[1:6]
 loader = importlib.machinery.SourceFileLoader("render", render_path)
 render = importlib.util.module_from_spec(importlib.util.spec_from_loader("render", loader))
 loader.exec_module(render)
@@ -215,7 +224,7 @@ def pair(rule, frag, prefix):
     rc1, err = run(["validate", "--config", "%s/invalid/%s.json" % (fx, rule)])
     out = "%s/%sallowed-%s" % (tmp, prefix, rule)
     os.makedirs(out, exist_ok=True)
-    rc2, _ = run(["--template-dir", "%s/templates" % fx, "--config", "%s/allowed/%s.json" % (fx, rule),
+    rc2, _ = run(["--template-dir", templates, "--config", "%s/allowed/%s.json" % (fx, rule),
                   "--output-dir", out])
     named = 1 if frag in err and (frag or err) else 0
     return (rule, rc1, named, rc2, frag)
@@ -231,8 +240,8 @@ for row, again in zip(forward, backward):
     if row != again:
         print("UNSTABLE\t%s" % row[0])
 PYEOF
-batch_rules() { python3 -I "$RULES_BATCH" "$1" "$2" "$3" "$4"; }
-batch_rules "$RENDER" "$FX" "$TMP" "$FX/rules.tsv" > "$TMP/rules-results"
+batch_rules() { python3 -I "$RULES_BATCH" "$1" "$2" "$3" "$4" "$5"; }
+batch_rules "$RENDER" "$GEN" "$TMP" "$GEN/rules.tsv" "$FX/templates" > "$TMP/rules-results"
 while IFS=$'\t' read -r kind rule rc1 named rc2 frag; do
     case "$kind" in
         ROW) echo "$rule.json" >> "$listed"
@@ -242,16 +251,37 @@ while IFS=$'\t' read -r kind rule rc1 named rc2 frag; do
         UNSTABLE) nok "the pair of $rule reads the same run forwards and in reverse order" ;;
     esac
 done < "$TMP/rules-results"
-orphans=$(cd "$FX/invalid" && ls | LC_ALL=C sort | comm -23 - <(LC_ALL=C sort "$listed"))
+orphans=$(cd "$GEN/invalid" && ls | LC_ALL=C sort | comm -23 - <(LC_ALL=C sort "$listed"))
 check "every invalid fixture is in rules.tsv${orphans:+ (orphans: $orphans)}" '[ -z "$orphans" ]'
-orphans=$(cd "$FX/allowed" && ls | LC_ALL=C sort | comm -23 - <(LC_ALL=C sort "$listed"))
+orphans=$(cd "$GEN/allowed" && ls | LC_ALL=C sort | comm -23 - <(LC_ALL=C sort "$listed"))
 check "every allowed fixture is in rules.tsv${orphans:+ (orphans: $orphans)}" '[ -z "$orphans" ]'
+# The generator itself: deterministic, and it never writes over what is there.
+python3 -I "$FX/make-rule-cases.py" "$TMP/rule-cases-again" >/dev/null 2>&1
+check "two generations of the rule cases into fresh directories are byte-identical" \
+    'diff -r "$GEN" "$TMP/rule-cases-again" >/dev/null'
+for existing in invalid allowed rules.tsv; do
+    EXISTING_GEN=$TMP/rule-cases-existing-$existing; mkdir -p "$EXISTING_GEN"
+    case "$existing" in rules.tsv) : > "$EXISTING_GEN/$existing" ;; *) mkdir "$EXISTING_GEN/$existing" ;; esac
+    python3 -I "$FX/make-rule-cases.py" "$EXISTING_GEN" >/dev/null 2>"$TMP/err"; rc=$?
+    check "the generator refuses an output directory that already holds $existing (must remain refused)" \
+        '[ "$rc" -ne 0 ] && grep -qF "refusing to overwrite" "$TMP/err" && [ -z "$(ls "$EXISTING_GEN" | grep -vx "$existing")" ]'
+done
+for dangling in invalid allowed rules.tsv; do
+    DANGLING_GEN=$TMP/rule-cases-dangling-$dangling; mkdir -p "$DANGLING_GEN"
+    ln -s "$TMP/nowhere-$dangling" "$DANGLING_GEN/$dangling"
+    python3 -I "$FX/make-rule-cases.py" "$DANGLING_GEN" >/dev/null 2>"$TMP/err"; rc=$?
+    check "the generator refuses a dangling symlink at $dangling and writes nothing through it (must remain refused)" \
+        '[ "$rc" -ne 0 ] && grep -qF "refusing to overwrite" "$TMP/err" && [ ! -e "$TMP/nowhere-$dangling" ]'
+done
+python3 -I "$FX/make-rule-cases.py" "$TMP/rule-cases-fresh-parent/nested" >/dev/null 2>&1; rc=$?
+check "the generator creates an output directory that does not exist yet (must remain allowed)" \
+    '[ "$rc" -eq 0 ] && [ -d "$TMP/rule-cases-fresh-parent/nested/invalid" ] && [ -f "$TMP/rule-cases-fresh-parent/nested/rules.tsv" ]'
 # The batch reader itself, on stub renderers and a two-row rules file: each stub's exit status must read as CPython's.
 STUB_FX=$TMP/stub-fx; mkdir -p "$STUB_FX/invalid" "$STUB_FX/allowed" "$STUB_FX/templates"
 printf '# header\nr1\tmust name this\n' > "$STUB_FX/rules.tsv"
 stub_rows() { # <stub body> [rules file] — prints the batch's rows, fragment last
     printf 'import sys\n%s\n' "$1" > "$TMP/stub-render"
-    batch_rules "$TMP/stub-render" "$STUB_FX" "$TMP/stub-out" "${2:-$STUB_FX/rules.tsv}" 2>&1
+    batch_rules "$TMP/stub-render" "$STUB_FX" "$TMP/stub-out" "${2:-$STUB_FX/rules.tsv}" "$STUB_FX/templates" 2>&1
 }
 stub_row() { stub_rows "$1" "$2" | awk -F'\t' '$1=="ROW" {print $3, $4, $5}'; }
 check "a stub that names the fragment and returns 2 reads 2 and names it" \
@@ -309,7 +339,7 @@ printf '{"version": 3,\n' > "$TMP/pins-broken.json"
 python3 -I "$PINS" --orgs "$TMP/pins-broken.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_pins --orgs: a file that does not parse fails, naming it" \
     '[ "$rc" -ne 0 ] && [ ! -s "$TMP/out" ] && grep -qF "pins-broken.json" "$TMP/err" && grep -qF "invalid JSON" "$TMP/err"'
-python3 -I "$PINS" --orgs "$FX/invalid/action-pins-org-duplicate-case.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+python3 -I "$PINS" --orgs "$GEN/invalid/action-pins-org-duplicate-case.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_pins --orgs: a bad block fails, naming the JSON path, the refusal render prints" \
     '[ "$rc" -ne 0 ] && [ ! -s "$TMP/out" ] && grep -qF "action_pins.accepted_unverifiable[1].org" "$TMP/err"'
 sed 's/"version": 3/"version": 2/' "$TMP/pins.json" > "$TMP/pins-v2.json"
@@ -354,10 +384,10 @@ python3 -I "$DOCS" --limits "$TMP/pins-broken.json" >"$TMP/out" 2>"$TMP/err"; rc
 check "render_docs --limits: a file that does not parse fails, naming it, and prints no limits" \
     '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "pins-broken.json" "$TMP/err" && grep -qF "invalid JSON" "$TMP/err"'
 for mode in --limits --notice; do
-    python3 -I "$DOCS" "$mode" "$FX/invalid/docs-check-root-lowers.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+    python3 -I "$DOCS" "$mode" "$GEN/invalid/docs-check-root-lowers.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
     check "render_docs $mode: a derogation that would lower a ceiling fails, naming the JSON path" \
         '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "docs_check.root_max: 32767 is outside" "$TMP/err"'
-    python3 -I "$DOCS" "$mode" "$FX/allowed/docs-check-root-lowers.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+    python3 -I "$DOCS" "$mode" "$GEN/allowed/docs-check-root-lowers.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
     check "render_docs $mode: …while one at exactly the defaults is read (must remain allowed)" '[ "$rc" -eq 0 ] && [ -s "$TMP/out" ]'
 done
 sed 's/"version": 3/"version": 2/' "$TMP/docs.json" > "$TMP/docs-v2.json"
@@ -400,7 +430,7 @@ for file in "$TMP/delivery-empty.json" "$TMP/delivery-none.json" "$FX/configs/no
     check "render_delivery --limits: $(basename "$file") prints the defaults, exit 0" \
         '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$DEFAULT_LIMITS" ]'
 done
-python3 -I "$DELIVERY" --limits "$FX/invalid/delivery-risk-over-max.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+python3 -I "$DELIVERY" --limits "$GEN/invalid/delivery-risk-over-max.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_delivery --limits: a refused block exits 2, names the key, prints no limits" \
     '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "delivery.max_risk_production_lines: 700 is over" "$TMP/err"'
 delivery_json '{"min_implement_minutes": 100}' "$TMP/delivery-minonly.json"
@@ -411,7 +441,7 @@ delivery_json '{"min_implement_minutes": -5}' "$TMP/delivery-negmin.json"
 python3 -I "$DELIVERY" --limits "$TMP/delivery-negmin.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_delivery --limits: a negative min is refused without the 'set both' hint (that is not the cause)" \
     '[ "$rc" -eq 2 ] && grep -qF "must satisfy" "$TMP/err" && ! grep -qF "set both" "$TMP/err"'
-python3 -I "$DELIVERY" --limits "$FX/allowed/delivery-risk-over-max.json" >"$TMP/out" 2>&1; rc=$?
+python3 -I "$DELIVERY" --limits "$GEN/allowed/delivery-risk-over-max.json" >"$TMP/out" 2>&1; rc=$?
 check "render_delivery --limits: …while risk equal to the ceiling is read (must remain allowed)" \
     '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "MIN=45 MAX=90 LINES=600 RISK_LINES=600" ]'
 python3 -I "$DELIVERY" --limits "$TMP/pins-broken.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
@@ -642,7 +672,7 @@ before=$(snapshot "$TMP/partial-out")
 TEMPLATES=$TMP/partial-t render_to "$FX/configs/node.json" "$TMP/partial-out"
 check "a template error in a later file exits 2" '[ "$rc" -eq 2 ]'
 check "…and leaves the output directory exactly as it was" '[ "$(snapshot "$TMP/partial-out")" = "$before" ]'
-TEMPLATES=$TMP/partial-t render_to "$FX/invalid/expr-in-run.json" "$TMP/partial-out"
+TEMPLATES=$TMP/partial-t render_to "$GEN/invalid/expr-in-run.json" "$TMP/partial-out"
 check "a config error leaves the output directory exactly as it was" \
     '[ "$rc" -eq 2 ] && [ "$(snapshot "$TMP/partial-out")" = "$before" ]'
 rm "$TMP/partial-t/z-last.yml"
@@ -744,7 +774,7 @@ printf '%s\n' '{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_
 python3 -I "$TAGS" --declaration "$TMP/rt-noflake.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration prints skip_on_demand_flake_check true after on_demand_packages_token" \
     '[ "$rc" -eq 0 ] && grep -qF "\"on_demand_packages_token\": false, \"skip_on_demand_flake_check\": true, \"checks\"" "$TMP/out"'
-python3 -I "$TAGS" --declaration "$FX/invalid/release-tags-skip-prs-beside-cache.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+python3 -I "$TAGS" --declaration "$GEN/invalid/release-tags-skip-prs-beside-cache.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration: skip_pull_requests beside gate.cache exits 2" \
     '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "refused beside \`gate.cache\`" "$TMP/err"'
 # The real templates, not the fixture ones: only they hold the slots release_tags renders into.
@@ -764,10 +794,10 @@ check "skip_pull_requests false renders what the key's absence renders (must rem
 python3 -I "$TAGS" --declaration "$TMP/rt-none.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration with no block exits 1, stdout empty, one line on stderr" \
     '[ "$rc" -eq 1 ] && [ ! -s "$TMP/out" ] && [ "$(wc -l < "$TMP/err" | tr -d " ")" -eq 1 ]'
-python3 -I "$TAGS" --declaration "$FX/invalid/release-tags-kind-duplicate.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+python3 -I "$TAGS" --declaration "$GEN/invalid/release-tags-kind-duplicate.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration: an invalid block exits 2 naming its JSON path" \
     '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "release_tags.kinds[1]" "$TMP/err"'
-python3 -I "$TAGS" --declaration "$FX/invalid/release-tags-beside-skip-tested-tree.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+python3 -I "$TAGS" --declaration "$GEN/invalid/release-tags-beside-skip-tested-tree.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration: a block beside gate.skip_tested_tree exits 2" \
     '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "release_tags: refused beside \`gate.skip_tested_tree\`" "$TMP/err"'
 python3 -I "$TAGS" --declaration "$TMP/absent.json" >"$TMP/out" 2>"$TMP/err"; rc=$?

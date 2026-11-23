@@ -13,8 +13,8 @@ On 23 November 2026 the owner accepted the six recommendations of the design
 report (issue 402):
 
 - **The suites are `skeleton-only`**: every `*.test.sh`, the render, Maestro and
-  extractor fixtures, `.skeleton/sync-cases`, `sync.test.lib.sh`,
-  `sync-parts.sh`, `preview-harness.py`, `catalogue-profiles` and
+  extractor fixtures, `sync.test.lib.sh`, `preview-harness.py`,
+  `catalogue-profiles` and
   `.skeleton/harness-suites.mk`. `.skeleton/eval/` and
   `terraform/modules/preview/tests/` stay shipped.
 - **`make harness` in a project is the project check**, `PROJECT_CHECK` in
