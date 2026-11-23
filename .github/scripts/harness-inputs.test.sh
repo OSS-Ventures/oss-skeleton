@@ -213,12 +213,15 @@ done
 
 # --- audit: every path a HARNESS_SUITES entry names is an input ---------------
 suite_paths() {
-    python3 -I - "$ROOT/skeleton.mk" <<'PY'
+    python3 -I - "$ROOT/skeleton.mk" "$ROOT/.skeleton/harness-suites.mk" <<'PY'
 import re, sys
-text = open(sys.argv[1]).read()
-block = re.search(r"^HARNESS_SUITES = \\\n(.*?)\n\n", text, re.S | re.M).group(1)
+# What make harness launches: the project check (skeleton.mk) and the skeleton's own suites (its suites file).
+blocks = [
+    re.search(r"^PROJECT_CHECK = \\\n(.*?)\n\n", open(sys.argv[1]).read(), re.S | re.M).group(1),
+    re.search(r"^HARNESS_SUITES \+= \\\n(.*?)\n\n", open(sys.argv[2]).read(), re.S | re.M).group(1),
+]
 seen = []
-for entry in re.findall(r'"((?:[^"\\]|\\.)*)"', block):
+for entry in re.findall(r'"((?:[^"\\]|\\.)*)"', "\n".join(blocks)):
     for word in entry.split():
         if "/" in word and word not in seen:
             seen.append(word)

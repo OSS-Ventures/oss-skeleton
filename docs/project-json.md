@@ -717,7 +717,7 @@ runs it once, just before a pull request is marked ready
   (`skip:`) or 2 (`cannot tell:`). It says skip inside GitHub Actions, when this
   checkout's `.skeleton/project.json` does not set `gate.skip_when_attested` to
   `true`, when `PARALLEL` names neither `harness` nor `harness-linux` (except as the next bullet says; an
-  attestation would then stand for a gate that ran no guard suite, and a green
+  attestation would then stand for a gate that ran no harness, and a green
   verdict skips CI's `make harness` job), when the worktree is not exactly
   `HEAD`'s tree (untracked files count, as they do for `gate-attest tree`), and
   when `gate-attest` already holds a record for that tree. It says run, whatever
@@ -843,6 +843,12 @@ nothing would read it. An extra, from `project.json` or the verdict's
 `VERDICT_EXTRA_INPUTS`, is validated like `skip_paths`, and an invalid one, or an
 empty list of paths on stdin, makes the classifier exit 2, which every caller
 reads as an input.
+
+**What a cut saves.** In a project the harness is the project check and the suites the
+project appended (`docs/sync.md` § A harness suite reads no file the project owns): the
+skeleton's own test suites run upstream only. A `none` or `docs` scope therefore skips little
+unless the project's own suites are heavy, and the switches stay for exactly those suites;
+`route_harness`, `harness_inputs` and the `harness-route` record are unchanged.
 
 **Residuals.** The input list misses a file the `Makefile` includes under a name
 other than `*.mk`, and a project suite that reads application files the project

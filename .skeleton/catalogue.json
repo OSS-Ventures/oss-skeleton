@@ -3,7 +3,7 @@
   "modules": {
     "pipeline": {
       "rev": 2,
-      "meaning": "408d4b68602479177ce05a9823612d3872a8d05c520aa22926f72af4d42306d7",
+      "meaning": "1992cef385b500de3d699afab23c70f3ebea1529aee0ac53a9f886341eea6357",
       "name_fr": "Pipeline",
       "accroche": "le chemin de chaque changement",
       "c_est_quoi": "une marche à suivre fixe pour tout changement : chercher ce qui existe, planifier, construire, faire relire, valider, ouvrir une demande de fusion (PR), livrer. Chaque PR et chaque ticket commence par un court récap en français simple.",
@@ -150,7 +150,7 @@
     },
     "codex": {
       "rev": 1,
-      "meaning": "b3a1e35925a0f2214e0216c29ebf04af2b245d00066db7d955fb61fef7c68e1c",
+      "meaning": "2a232cb644e5869e865699e55e50d10ea36714d9e0ecbec923d27e348e2da138",
       "name_fr": "Codex",
       "accroche": "un deuxième modèle d'IA qui conteste",
       "c_est_quoi": "Codex est l'outil d'IA d'OpenAI, différent de Claude. Le squelette l'utilise comme contradicteur : il attaque chaque plan avant qu'il vous soit présenté, et il double les relectures importantes.",
@@ -202,7 +202,7 @@
     },
     "lots": {
       "rev": 1,
-      "meaning": "45de571b3538769047525787c966b7af948740ecda67e7cfa30a2080262eafc7",
+      "meaning": "57876650cfa0ca251410a1592f08de4fdea77e20651567e59c829d60d5c34958",
       "name_fr": "Lots",
       "accroche": "construire à plusieurs en parallèle",
       "c_est_quoi": "une grosse fonctionnalité est découpée en « lots », chacun confié à un agent qui travaille dans sa propre copie du dépôt (un « worktree »), avec ses ports et sa base de données. Un intégrateur assemble ensuite les lots.",
@@ -238,7 +238,7 @@
     },
     "maestro": {
       "rev": 1,
-      "meaning": "fcba6f4c253ed406404619b545581b954eb62b982ffd24466f9283a8a080f6f1",
+      "meaning": "29d87d07aa264a294553c13c6a85d147ec659e7f050d12dea1667108f7868a6f",
       "name_fr": "Maestro et /specify",
       "accroche": "des tickets que des agents construisent seuls",
       "c_est_quoi": "Maestro est un service qui prend un ticket GitHub validé et le fait construire par des agents, jusqu'à une PR qu'un humain fusionne, ou que Maestro fusionne seul quand l'humain a aussi posé `maestro:merge`. La commande `/specify` transforme une idée en plan, puis en tickets au format que Maestro accepte.",
@@ -267,7 +267,6 @@
         ".github/agent-migration-renumber*",
         ".github/scripts/issue-edit*",
         ".github/scripts/maestro-config-check*",
-        ".github/scripts/maestro-fixtures.test.sh",
         ".github/scripts/spec-audit*",
         ".github/scripts/spec-check*",
         ".skeleton/maestro/",
@@ -303,7 +302,7 @@
     },
     "guards": {
       "rev": 1,
-      "meaning": "9867cb86b6a3940088b4e3802c59f388779eadaa8cb98669c81134dd48753b72",
+      "meaning": "0486e61856c47f38357b628e0eca3bbc24f068f5dee0761690a89a31b4319b83",
       "name_fr": "Garde-fous",
       "accroche": "l'agent ne détruit rien et ne lit aucun secret",
       "c_est_quoi": "deux contrôles qui s'exécutent avant chaque commande de l'agent dans Claude Code. L'un bloque les actions destructrices (suppression massive, contournement des validations) ; l'autre empêche d'afficher le contenu d'un fichier de secrets.",
@@ -341,7 +340,7 @@
     },
     "terraform": {
       "rev": 1,
-      "meaning": "31b56c71d820db29e27088fe342a3778d69e8a794728024b3711b64c44adabc7",
+      "meaning": "f603cda1325f3bc487090d8e89ba9dd14285fd2f5dabb433b4f1be15f8002d74",
       "name_fr": "Terraform",
       "accroche": "l'infrastructure décrite en code",
       "c_est_quoi": "Terraform décrit toute l'infrastructure cloud (serveurs, bases, droits) dans des fichiers, pour qu'elle soit relue et reproduite comme du code. Ici, tout changement passe par `tf-apply`, qui montre le plan exact et attend votre accord.",
@@ -411,7 +410,7 @@
     },
     "release-tags": {
       "rev": 1,
-      "meaning": "82d80c03d6f57fe4b96bc550c771ab59be124985876f0d56008b3c9a7d5de23f",
+      "meaning": "1ee0c36cee82437165d082dafd1a5a353e47112a7a60e856fa5779ef42b9c091",
       "name_fr": "Tags de release",
       "accroche": "la CI complète une fois, sur un tag",
       "c_est_quoi": "un « tag » est une étiquette posée à la main sur un commit de main pour dire « cette version part en staging, en préprod ou en production ». Ce module fait tourner la CI complète une seule fois, sur ce tag, et donne au déploiement du projet une commande qui dit si les runs de ce tag précis sont verts, job par job. En option, plus aucune CI GitHub sur les PR ni sur main : le gate complet tourne en local avant la fusion, ou à la demande dans GitHub pour une PR qui ne peut pas le lancer en local, et la marque qu'il pose sur le commit est exigée pour fusionner.",
@@ -448,7 +447,7 @@
     },
     "previews": {
       "rev": 2,
-      "meaning": "a8c6059daf46272b3b6f0a95d0a53cea097f517508f271a1cab5e3f0253c0201",
+      "meaning": "6c0bb3d84996de52659b4632885226eebcd693aa2661b7da3a2b69deb434c5b7",
       "name_fr": "Préviews",
       "accroche": "déprécié, il passe chez Maestro : un environnement de test par PR",
       "c_est_quoi": "pour chaque PR, une copie de l'application est déployée automatiquement sur une adresse de test, pour l'essayer avant de fusionner.",
@@ -468,13 +467,11 @@
       "rules": [],
       "files": [
         ".github/workflows/preview-*.yml",
-        ".github/scripts/preview-*",
         "terraform/modules/preview/",
         "docs/previews.md"
       ],
       "active": [
-        ".github/workflows/preview-*.yml",
-        ".github/scripts/preview-*"
+        ".github/workflows/preview-*.yml"
       ],
       "prefill": {
         "strong": [
@@ -490,7 +487,7 @@
     },
     "agents-eval": {
       "rev": 1,
-      "meaning": "186d2b3eb1c0bed229e206144510c23f29ea017e518fa70474601499c776e2a3",
+      "meaning": "6e83736454626f96c65000268b5d29cb23a4f6f47e4f019f39e696e5f9bc29b6",
       "name_fr": "Évaluation des agents",
       "accroche": "mesurer que les règles sont suivies",
       "c_est_quoi": "une série de scénarios qui font vraiment travailler Claude et Codex dans un faux projet, puis vérifient qu'ils ont respecté les règles critiques (ne pas fusionner sans accord, ne pas contourner les validations…).",
@@ -520,7 +517,7 @@
     },
     "artifact-port": {
       "rev": 1,
-      "meaning": "3bdcd1dea2793e9a2773749976b3fba57c1a21eca0821e3f1e65bc209d7cd767",
+      "meaning": "fbe33c01c651190357af9dcef639b13bdb97f53b4026b0c7fa4244aae76c4ff3",
       "name_fr": "Maquette vers composant",
       "accroche": "d'un artefact Claude au vrai code",
       "c_est_quoi": "quand une maquette a été faite dans Claude (un « artefact » HTML), cette compétence la transforme en vrai composant du projet, branché sur les vraies données, avec une vérification visuelle automatique.",

@@ -562,4 +562,38 @@ rm "$TMP/proj/tools/codex/skill.md" && ln -s ../hook.sh "$TMP/proj/tools/codex/s
 check "an active path that is a symlink refuses the off, the link kept" \
     '[ $rc -ne 0 ] && grep -q "tools/codex/skill.md (not a tracked plain file) (module codex)" "$TMP/out" && [ -L "$TMP/proj/tools/codex/skill.md" ]'
 
+# A template copy holds the skeleton's own test suite of a module beside its active files. The suite
+# is skeleton-only, so the scan for a project's own files under an off module's pattern must not take it
+# for one: the off syncs, the suite goes with its cleanup, and a project's own file there still refuses.
+make_mod_skeleton
+mkdir -p "$TMP/skel/tools/codex" && printf 'echo ci\n' > "$TMP/skel/tools/codex/ci.sh" && printf 'echo ci suite\n' > "$TMP/skel/tools/codex/ci.test.sh"
+printf 'skeleton-only tools/codex/*.test.sh\n' >> "$TMP/skel/.skeleton/manifest"
+python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c["modules"]["codex"]["active"].append("tools/codex/ci*"); open(p,"w").write(json.dumps(c))' "$TMP/skel/.skeleton/catalogue.json"
+commit_all "$TMP/skel"
+template_copy() {
+    make_project
+    git -C "$TMP/skel" archive HEAD | tar -xf - -C "$TMP/proj" && commit_all "$TMP/proj"
+}
+template_copy
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" --retire module-codex "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "a template copy with a module off syncs although its skeleton-only suite sits under the module's active pattern" \
+    '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/tools/codex/ci.test.sh" ] && [ ! -e "$TMP/proj/tools/codex/ci.sh" ]'
+template_copy
+printf 'our own\n' > "$TMP/proj/tools/codex/cimine.md" && commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" --retire module-codex "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "…while a project's own file under that pattern still refuses the off (must remain refused)" \
+    '[ $rc -ne 0 ] && grep -q "tools/codex/cimine.md (the project.s own file, under the module.s path) (module codex)" "$TMP/out" && [ -f "$TMP/proj/tools/codex/cimine.md" ]'
+
+# A project that edited a skeleton-only suite of a module and turns the module off: the sync keeps the
+# edited file, and --check, which reads the same manifest, must not call it an active file of the off module.
+template_copy
+printf 'our edit\n' >> "$TMP/proj/tools/codex/ci.test.sh" && commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" --retire module-codex "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "an edited skeleton-only suite under an off module's pattern is kept by the sync" \
+    '[ $rc -eq 0 ] && grep -q "our edit" "$TMP/proj/tools/codex/ci.test.sh" && [ ! -e "$TMP/proj/tools/codex/ci.sh" ]'
+commit_all "$TMP/proj"
+CHECK; rc=$?
+check "…and --check agrees: the kept file is no active file of the off module" \
+    '[ $rc -eq 0 ] && ! grep -q "active file of module" "$TMP/out"'
+
 sync_test_done

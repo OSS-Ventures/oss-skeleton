@@ -197,8 +197,8 @@ Every gate target, in full:
 | Tests    | `make test`                    |
 | Coverage | `make coverage`                |
 | IaC      | `make iac` — `terraform fmt -check -recursive` only, and a missing terraform CLI fails it: a warning exits 0, so CI's job reports green over a check that never ran. `validate` needs `init`, which downloads providers, so it stays out of the gate (§ Infrastructure) |
-| Harness  | `make harness` — the guard suites, filled in already, the doc-link check among them, all at once through `.github/scripts/run-parallel`, the Python the skeleton owns — `.py` files and python-shebang scripts, by its lock, or the manifest in the skeleton itself, never the project's own, a skip line in a project with no lock yet — under ruff's default rules when `ruff` is on `PATH` or `HARNESS_RUFF` names one — CI and the `harness-linux` image install a pinned one there — a skip line when neither, and the skeleton's own pipefail shell scripts, which `.github/scripts/pipefail-pipes` refuses to let feed an early-exit reader (`grep -q`, `head`, `sed …q`, `awk … exit`) through a pipe: the reader's early exit kills the writer with SIGPIPE, and pipefail turns that into a failure that comes and goes with timing; native, and the target CI's `harness` job runs |
-| Harness under Linux | `make harness-linux` — `make harness` natively on a Linux host, and elsewhere in a digest-pinned `ubuntu:24.04` container: Docker required on a Mac, a refusal without it |
+| Harness  | `make harness` — the project check (`PROJECT_CHECK`: `.skeleton/sync --check`, the doc-link check, `docs-check`, `gate-partition` and the config checks) plus the suites a project appended to `HARNESS_SUITES`, filled in already; in the skeleton also its own test suites (`.skeleton/harness-suites.mk`, which no project receives: `docs/sync.md` § A harness suite reads no file the project owns), all at once through `.github/scripts/run-parallel`. In the skeleton only, two more suites of its own list run: `ruff-check` holds the Python the skeleton owns (`.py` files and python-shebang scripts, by the manifest) to ruff's default rules when `ruff` is on `PATH` or `HARNESS_RUFF` names one (CI and the `harness-linux` image install a pinned one, CI only where `.skeleton/harness-suites.mk` exists; a skip line when neither), and `pipefail-pipes` refuses to let the skeleton's pipefail shell scripts feed an early-exit reader (`grep -q`, `head`, `sed …q`, `awk … exit`) through a pipe, since the reader's early exit kills the writer with SIGPIPE and pipefail turns that into a failure that comes and goes with timing. A project runs neither. native, and the target CI's `harness` job runs |
+| Harness under Linux | `make harness-linux` — `make harness` natively on a Linux host, and elsewhere in a digest-pinned `ubuntu:24.04` container: Docker whenever it is available, even with an empty `HARNESS_SUITES`; without it a project whose `HARNESS_SUITES` is empty and whose `harness` is the skeleton's own rule (`make -s harness-native-ok` exits 0) runs the project check natively and the script says so, and any other project gets a refusal |
 | Doc links | `make check-docs` — every relative markdown link resolves, case-checked; anchors are not checked |
 | Action pins | `make check-actions` — every action pinned to a commit SHA with a `# <tag>` comment, the tag resolved when `gh` is logged in and said when it is not |
 | Setup    | `make doctor` — not part of the gate; see § Setup |
@@ -217,10 +217,13 @@ machinery — `all`, `gate-ready`, `doctor`, `help`, `harness`, `harness-linux`,
 the `lot` targets (which refuse while the lots module is off) and the two repository checks — so a
 sync updates it without touching a project command.
 
-**`make all` runs the guard suites under Linux; `make harness` stays native.**
+**`make all` runs the harness under Linux when Docker is available; `make harness` stays native.**
 A suite can pass on a Mac and fail on CI's Ubuntu runner, so on a Mac
-`harness-linux` needs Docker, and without it refuses, naming `make harness` — it
-never falls back to the native run, which would report green over the check that
+`harness-linux` runs the harness in the container whenever Docker works. Without
+Docker it runs the project check natively only for a project with no suite of its
+own (an empty `HARNESS_SUITES`, `harness` being the skeleton's own rule), saying so in
+one line; a project that appended suites gets a refusal naming `make harness` — it
+never falls back to the native run, which would report green over a check that
 did not run (the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md)).
 
 **A silent harness is not a hung one.** One `make harness-linux` on
@@ -271,7 +274,7 @@ readable parallel output on a Mac.
 the pull request is marked ready, is the gate; the native `make harness` is a diagnostic, never
 the gate. `harness` and `harness-linux` need no filling in, so they
 are green from the first copy — the second wherever Docker runs or the host is
-Linux.
+Linux, and natively on any other host for a project with no suite of its own.
 
 **The skeleton's own gate is declared in `.skeleton/self.mk`, in the skeleton only**: `skeleton.mk`
 reads it when `.github/scripts/is-skeleton` answers yes off the origin remote, never off the file's

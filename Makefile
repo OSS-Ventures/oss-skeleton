@@ -7,8 +7,11 @@
 # preventing. A red `make all` on a fresh clone is the correct answer to "is this
 # project's gate ready?".
 #
-# `harness` is the exception and needs nothing filled in: it runs this repo's own
-# guard suites, which travel into every copy, so it is green from day one.
+# `harness` is the exception and needs nothing filled in: it runs the project check
+# (`.skeleton/sync --check`, the doc checks, the config checks), so it is green from
+# day one. The skeleton's own test suites run upstream only; a suite of this project's
+# own goes after the include, `HARNESS_SUITES += "<command>"`
+# (docs/sync.md § A harness suite reads no file the project owns).
 #
 # Replace each `$(call todo,…)` with the real command; the commented lines under
 # each target are examples, one per stack. Delete a target only if the project
@@ -50,10 +53,10 @@ include skeleton.mk
 # attached, so listing both would run it twice. `test` stays for the tight loop
 # of pipeline step 3, where the coverage pass is dead weight.
 #
-# `harness-linux` is the guard suites (`make harness`) run under Linux: natively
-# on a Linux host, in a pinned ubuntu container elsewhere, because the two
-# kernels disagree on limits a guard can hit. The guards are code in this repo
-# too, and they travel into every clone; their suites use mktemp and contend
+# `harness-linux` is `make harness` run under Linux: natively on a Linux host, in a
+# pinned ubuntu container elsewhere, because the two kernels disagree on limits a
+# suite can hit. With no suite of this project's own appended to HARNESS_SUITES it
+# runs the project check right here, with no Docker. Its suites use mktemp and contend
 # for nothing. In gate.yml's make all job it runs nothing: the required
 # `make harness` job already runs them (docs/pipeline.md § Gate).
 PARALLEL = harness-linux lint types coverage iac

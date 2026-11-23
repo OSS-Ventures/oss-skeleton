@@ -214,7 +214,7 @@ cmd_check() {
         case $rc in
             0) ;;
             4) owes_docker=1 ;;
-            1) LINE=$(tag_line no-linux-harness "cannot tell: PARALLEL names no harness-linux, nor harness on Linux, so no guard suite runs under Linux here: add harness-linux to PARALLEL"); return 2 ;;
+            1) LINE=$(tag_line no-linux-harness "cannot tell: PARALLEL names no harness-linux, nor harness on Linux, so no harness runs here, in Docker when it is available or natively for a project with no suite of its own: add harness-linux to PARALLEL"); return 2 ;;
             *) LINE=$(tag_line not-ready "cannot tell: make gate-targets could not read PARALLEL"); return 2 ;;
         esac
     elif [ "$attested" = 1 ]; then
@@ -224,7 +224,7 @@ cmd_check() {
             1) if [ "$nojob" = 1 ]; then
                    LINE="cannot tell: CI has no make all job here and the gate runs no guard suite, so an attestation would stand for nothing: add harness-linux to PARALLEL, or run make all by hand and post nothing"; return 2
                fi
-               LINE="skip: PARALLEL names neither harness nor harness-linux: an attestation would stand for a gate that ran no guard suite, and a green verdict skips CI's make harness job"; return 1 ;;
+               LINE="skip: PARALLEL names neither harness nor harness-linux: an attestation would stand for a gate that ran no harness, and a green verdict skips CI's make harness job"; return 1 ;;
             *) LINE="cannot tell: make gate-targets could not read PARALLEL"; return 2 ;;
         esac
     fi

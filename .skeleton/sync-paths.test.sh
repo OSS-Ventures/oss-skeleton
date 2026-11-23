@@ -47,6 +47,146 @@ rm -rf "$TMP/proj"; cp -R "$TMP/proj.old" "$TMP/proj"; printf 'edited\n' > "$TMP
 SYNC "$TMP/proj"
 check "an edited copy stays (must remain allowed)" 'grep -qx edited "$TMP/proj/docs/hist.md"'
 
+# The lock is the project's text and one parser reads it: a trailing space on the line of a file the
+# skeleton still owns must not make it "no longer owned" in the membership test while the deletion loop,
+# which trims it, goes on to delete a file the sync has just written.
+make_skeleton
+make_project; SYNC "$TMP/proj"; commit_all "$TMP/proj"
+sed 's|^\([^ ]* tools/hook\.sh\)$|\1 |' "$TMP/proj/.skeleton/lock" > "$TMP/lock.sp" && cp "$TMP/lock.sp" "$TMP/proj/.skeleton/lock"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a still-owned, unchanged file whose lock line has a trailing space is kept, not deleted after being written" \
+    '[ $rc -eq 0 ] && grep -q "tools/hook.sh $" "$TMP/lock.sp" && grep -qx "echo hook v1" "$TMP/proj/tools/hook.sh" && grep -q " tools/hook.sh$" "$TMP/proj/.skeleton/lock"'
+
+
+# A whole family of owned files becomes skeleton-only at once (the skeleton's own
+# test suites): a project locked before the change loses each unchanged one, keeps an
+# edited one and says so, is asked for no --retire, and keeps its seeded files byte for byte.
+# reclassified <n>: a skeleton owning tools/t1..n.test.sh, a project synced from it, then the
+# skeleton marks `tools/*.test.sh` skeleton-only. Leaves the project locked at the older commit.
+reclassified() {
+    make_skeleton
+    local i
+    for i in $(seq 1 "$1"); do printf 'suite %s\n' "$i" > "$TMP/skel/tools/t$i.test.sh"; done
+    commit_all "$TMP/skel"
+    make_project; printf 'mine\n' > "$TMP/proj/Makefile"; commit_all "$TMP/proj"
+    SYNC "$TMP/proj"; commit_all "$TMP/proj"
+    printf 'skeleton-only tools/*.test.sh\n' >> "$TMP/skel/.skeleton/manifest"; commit_all "$TMP/skel"
+}
+reclassified 6
+printf 'edited\n' > "$TMP/proj/tools/t3.test.sh"; commit_all "$TMP/proj"
+cp "$TMP/proj/Makefile" "$TMP/mk.before"
+SYNC "$TMP/proj"; rc=$?
+check "a lock written before the family became skeleton-only: the sync succeeds with no --retire asked" \
+    '[ $rc -eq 0 ] && ! grep -q -e "--retire" "$TMP/out"'
+check "every unchanged file of the family is deleted" \
+    '[ ! -e "$TMP/proj/tools/t1.test.sh" ] && [ ! -e "$TMP/proj/tools/t2.test.sh" ] && [ ! -e "$TMP/proj/tools/t6.test.sh" ]'
+check "an edited one is kept, and named (must remain allowed)" \
+    'grep -qx edited "$TMP/proj/tools/t3.test.sh" && grep -qF "tools/t3.test.sh" "$TMP/out"'
+check "one summary line counts the removed files" 'grep -qx "sync: removed 5 skeleton-only file(s) the skeleton no longer ships to projects (.*" "$TMP/out" && [ "$(grep -c "skeleton-only file(s) the skeleton no longer ships" "$TMP/out")" = 1 ]'
+check "the project's seeded file is byte-identical" 'cmp -s "$TMP/proj/Makefile" "$TMP/mk.before"'
+check "and the lock no longer records the family, the edited file included" '! grep -q "t[0-9]*.test.sh" "$TMP/proj/.skeleton/lock"'
+
+# The project's own files that still cite a path this sync removes are named, file and line, in the
+# preview and the real run, one block; a file citing a path that stays is not, and nothing is refused or edited.
+reclassified 3
+printf 'all: guard-tests\n\nguard-tests:\n\tbash tools/t2.test.sh\n' > "$TMP/proj/project.mk"
+printf 'run tools/hook.sh and docs\n' > "$TMP/proj/notes.txt"
+commit_all "$TMP/proj"; cp "$TMP/proj/project.mk" "$TMP/mk.before"
+SYNC --preview "$TMP/proj"; rc=$?
+check "the preview names a project file citing a removed test, with its line" \
+    '[ $rc -eq 0 ] && grep -q "^sync: this project.s own files cite paths this sync removes" "$TMP/out" && grep -qxF "  project.mk:4: tools/t2.test.sh" "$TMP/out"'
+check "…and names no file citing a path that stays (must remain allowed)" '! grep -q "notes.txt" "$TMP/out" && [ "$(grep -c "this project.s own files cite paths" "$TMP/out")" = 1 ] && untouched'
+SYNC "$TMP/proj"; rc=$?
+check "the real run names it too, exits 0 and leaves the file as it was" \
+    '[ $rc -eq 0 ] && grep -qxF "  project.mk:4: tools/t2.test.sh" "$TMP/out" && cmp -s "$TMP/proj/project.mk" "$TMP/mk.before" && [ ! -e "$TMP/proj/tools/t2.test.sh" ]'
+reclassified 3
+printf 'run tools/hook.sh only\n' > "$TMP/proj/project.mk"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a project citing nothing it loses gets no such block (must remain allowed)" '[ $rc -eq 0 ] && ! grep -q "cite paths this sync removes" "$TMP/out"'
+
+# The citation scan reads regular tracked files only: a tracked link to /dev/zero or a FIFO never ends
+# when read, and one to a file outside the repository is not the project's text. Timed, so a hang is a
+# failure and not a stalled suite (rc 124).
+timed_sync() {  # <sync args...>: SYNC under a 60 s bound
+    python3 -c 'import subprocess, sys
+try:
+    r = subprocess.run(sys.argv[1:], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+except subprocess.TimeoutExpired:
+    sys.exit(124)
+sys.stdout.buffer.write(r.stdout)
+sys.exit(r.returncode)' "$TMP/skel/.skeleton/sync" "$@" >"$TMP/out" 2>&1
+}
+reclassified 3
+mkfifo "$TMP/fifo" && printf 'tools/t2.test.sh\n' > "$TMP/outside.txt"
+printf 'guard-tests:\n\tbash tools/t2.test.sh\n' > "$TMP/proj/project.mk"
+ln -s /dev/zero "$TMP/proj/zero-link"; ln -s "$TMP/fifo" "$TMP/proj/fifo-link"; ln -s "$TMP/outside.txt" "$TMP/proj/outside-link"
+commit_all "$TMP/proj"
+timed_sync --preview "$TMP/proj"; rc=$?
+check "the preview finishes with tracked links to /dev/zero, a FIFO and an outside file, and still names the regular file citing a removed test" \
+    '[ $rc -eq 0 ] && grep -qxF "  project.mk:2: tools/t2.test.sh" "$TMP/out" && ! grep -q "zero-link\|fifo-link\|outside-link" "$TMP/out" && ! grep -q "could not complete" "$TMP/out"'
+timed_sync "$TMP/proj"; rc=$?
+check "…and so does the real run, leaving the links alone (must remain allowed)" \
+    '[ $rc -eq 0 ] && grep -qxF "  project.mk:2: tools/t2.test.sh" "$TMP/out" && [ -L "$TMP/proj/zero-link" ] && [ -L "$TMP/proj/outside-link" ]'
+
+# The list follows the lock walk's own decision: a skeleton-only file the project edited is kept, so a
+# reference to it is no reference to a removed path; a file name holding a colon prints whole.
+reclassified 3
+printf 'edited\n' > "$TMP/proj/tools/t3.test.sh"
+printf 'bash tools/t2.test.sh\nbash tools/t3.test.sh\n' > "$TMP/proj/we:ird.mk"
+commit_all "$TMP/proj"
+SYNC --preview "$TMP/proj"; rc=$?
+check "a reference to an edited, so kept, skeleton-only file is not listed; one to a removed file is, under a name holding a colon" \
+    '[ $rc -eq 0 ] && grep -qxF "  we:ird.mk:1: tools/t2.test.sh" "$TMP/out" && ! grep -q "tools/t3.test.sh$" "$TMP/out" && grep -q "check it belongs to may go red" "$TMP/out"'
+SYNC "$TMP/proj"; rc=$?
+check "…and the real run lists the same and keeps the edited file (must remain allowed)" \
+    '[ $rc -eq 0 ] && grep -qxF "  we:ird.mk:1: tools/t2.test.sh" "$TMP/out" && ! grep -q "we:ird.mk:2" "$TMP/out" && grep -qx edited "$TMP/proj/tools/t3.test.sh"'
+
+# AGENTS.md is scanned outside its skeleton block only, line numbers kept: § Project and a tail are the
+# project's, the block is not.
+reclassified 3
+printf '# AGENTS.md\n\n## Project\n\nRun tools/t2.test.sh before pushing.\n\n<!-- skeleton:begin -->\n## Rules\n\nsee tools/t2.test.sh\n<!-- skeleton:end -->\n\ntail: tools/t1.test.sh\n' > "$TMP/proj/AGENTS.md"
+commit_all "$TMP/proj"
+SYNC --preview "$TMP/proj"; rc=$?
+check "AGENTS.md: a § Project line and a tail citing removed suites are named with their own line numbers, the skeleton block's citation is not" \
+    '[ $rc -eq 0 ] && grep -qxF "  AGENTS.md:5: tools/t2.test.sh" "$TMP/out" && grep -qxF "  AGENTS.md:13: tools/t1.test.sh" "$TMP/out" && ! grep -q "AGENTS.md:10:" "$TMP/out"'
+
+# A template copy has no lock: the skeleton's own files in it, owned and about to be overwritten, are not the
+# project's references; its own files still are.
+make_skeleton
+printf 'see tools/t1.test.sh\n' > "$TMP/skel/docs/guide.md"
+printf 'suite\n' > "$TMP/skel/tools/t1.test.sh"
+printf 'skeleton-only tools/*.test.sh\n' >> "$TMP/skel/.skeleton/manifest"; commit_all "$TMP/skel"
+make_project; git -C "$TMP/skel" archive HEAD | tar -xf - -C "$TMP/proj"
+printf 'guard-tests:\n\tbash tools/t1.test.sh\n' > "$TMP/proj/project.mk"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a template copy: the project's own file citing a removed test is named, the skeleton's owned guide is not" \
+    '[ $rc -eq 0 ] && grep -qxF "  project.mk:2: tools/t1.test.sh" "$TMP/out" && ! grep -q "docs/guide.md:" "$TMP/out" && [ ! -e "$TMP/proj/tools/t1.test.sh" ]'
+
+# A template copy holds many skeleton-only files: past the listing limit the sync prints the one summary
+# and no per-file line; a few are still named (the cases above), summary after them.
+make_skeleton
+mkdir -p "$TMP/skel/docs/hist"
+for i in $(seq 1 25); do printf 'h%s\n' "$i" > "$TMP/skel/docs/hist/h$i.md"; done
+printf 'skeleton-only docs/hist/\n' >> "$TMP/skel/.skeleton/manifest"; commit_all "$TMP/skel"
+make_project; mkdir -p "$TMP/proj/docs/hist"; for i in $(seq 1 25); do printf 'h%s\n' "$i" > "$TMP/proj/docs/hist/h$i.md"; done; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a template copy holding 25 skeleton-only files: all removed, one summary line, no per-file line" \
+    '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/docs/hist/h25.md" ] && grep -qx "sync: removed 25 skeleton-only file(s) .*" "$TMP/out" && ! grep -q "removed a skeleton-only file" "$TMP/out"'
+
+# The lock walk is linear in the lock: counted as the sync's own trace lines, never timed.
+# A family of 1, 101 and 201 files (never 0: a manifest glob that matches no file is a refused sync, and
+# a refused one traces nothing comparable): a constant per-file cost makes the 200 added files cost twice
+# what the first 100 do, a nested membership loop makes them cost four times.
+trace_lines() {  # <n>: the xtrace line count of the first sync after n files became skeleton-only, or "failed"
+    reclassified "$1"
+    bash -x "$TMP/skel/.skeleton/sync" "$TMP/proj" 2>"$TMP/trace" >/dev/null || { echo failed; return; }
+    wc -l < "$TMP/trace" | tr -d ' '
+}
+t0=$(trace_lines 1); t1=$(trace_lines 101); t2=$(trace_lines 201)
+check "each of the three traced syncs succeeded ($t0, $t1, $t2)" 'case "$t0$t1$t2" in *failed*|"") false ;; *) true ;; esac'
+check "the lock walk's cost is linear in the reclassified paths: 200 more files cost under 2.1 times what 100 more cost ($t0, $t1, $t2 trace lines for 1, 101, 201)" \
+    '[ $(( (t2 - t0) * 10 )) -lt $(( (t1 - t0) * 21 )) ] && [ "$t1" -gt "$t0" ]'
+
 # A template copy has no lock, but carries the skeleton's own history: byte-equal
 # to the source it goes, an edited copy stays and is said, a project's own file
 # on a skeleton-only path is untouched.
