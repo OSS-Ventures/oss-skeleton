@@ -1037,7 +1037,7 @@ forward_cases() {
   FWDENV=("TMPDIR=$tmp/rw"); fwd "writable TMPDIR, newer" 0 "$c3" "$c2"; fwd "writable TMPDIR, older" 1 "$c2" "$c3"
   FWDENV=(); chmod 700 "$tmp/ro"
 
-  # ---- a partial clone: a commit it lacks is never fetched from the promisor remote ----
+  # ---- a partial clone is refused (exit 2), whatever it holds: git before 2.44 cannot be told not to fetch lazily ----
   rm -rf "$tmp/porigin.git" "$tmp/gpartial" "$tmp/trace"
   git clone -q --bare "$origin" "$tmp/porigin.git" 2> /dev/null
   git -C "$tmp/porigin.git" config uploadpack.allowFilter true
@@ -1046,13 +1046,14 @@ forward_cases() {
   git clone -q --no-checkout --filter=blob:none "file://$tmp/porigin.git" "$tmp/gpartial" 2> /dev/null
   git -C "$tmp/porigin.git" update-ref refs/heads/main "$c3"
   CIDIR=$tmp/gpartial; FWDENV=("GIT_TRACE_PACKET=$tmp/trace")
-  fwd "partial clone, history it has" 0 "$c2" "$c1"
-  [[ ! -s $tmp/trace ]] || fail "forward partial twin: the promisor remote was contacted"
+  fwd "partial clone, even with the history it needs" 2 "$c2" "$c1"; fwdwhy "partial clone" "partial clone"
+  [[ ! -s $tmp/trace ]] || fail "forward partial clone (history present): the promisor remote was contacted"
+  CIDIR=""; fwd "the must-remain-allowed twin: a full clone, unchanged" 0 "$c2" "$c1"; CIDIR=$tmp/gpartial
   # a ref to a commit the clone lacks (written by hand: update-ref would fetch it)
   mkdir -p "$tmp/gpartial/.git/refs/remotes/origin"
   echo "$c3" > "$tmp/gpartial/.git/refs/remotes/origin/main"
   rm -f "$tmp/gpartial/.git/packed-refs"
-  fwd "partial clone, a missing commit is not fetched" 2 "$c3" "$c2"
+  fwd "partial clone, a missing commit is refused and never fetched" 2 "$c3" "$c2"
   [[ ! -s $tmp/trace ]] || fail "forward partial clone: the promisor remote was contacted: $(head -c 300 "$tmp/trace")"
   CIDIR=""; FWDENV=()
 
