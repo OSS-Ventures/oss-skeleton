@@ -104,6 +104,43 @@ printf 'run tools/hook.sh only\n' > "$TMP/proj/project.mk"; commit_all "$TMP/pro
 SYNC "$TMP/proj"; rc=$?
 check "a project citing nothing it loses gets no such block (must remain allowed)" '[ $rc -eq 0 ] && ! grep -q "cite paths this sync removes" "$TMP/out"'
 
+# The citation scan reads regular tracked files only: a tracked link to /dev/zero or a FIFO never ends
+# when read, and one to a file outside the repository is not the project's text. Timed, so a hang is a
+# failure and not a stalled suite (rc 124).
+timed_sync() {  # <sync args...>: SYNC under a 60 s bound
+    python3 -c 'import subprocess, sys
+try:
+    r = subprocess.run(sys.argv[1:], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+except subprocess.TimeoutExpired:
+    sys.exit(124)
+sys.stdout.buffer.write(r.stdout)
+sys.exit(r.returncode)' "$TMP/skel/.skeleton/sync" "$@" >"$TMP/out" 2>&1
+}
+reclassified 3
+mkfifo "$TMP/fifo" && printf 'tools/t2.test.sh\n' > "$TMP/outside.txt"
+printf 'guard-tests:\n\tbash tools/t2.test.sh\n' > "$TMP/proj/project.mk"
+ln -s /dev/zero "$TMP/proj/zero-link"; ln -s "$TMP/fifo" "$TMP/proj/fifo-link"; ln -s "$TMP/outside.txt" "$TMP/proj/outside-link"
+commit_all "$TMP/proj"
+timed_sync --preview "$TMP/proj"; rc=$?
+check "the preview finishes with tracked links to /dev/zero, a FIFO and an outside file, and still names the regular file citing a removed test" \
+    '[ $rc -eq 0 ] && grep -qxF "  project.mk:2: tools/t2.test.sh" "$TMP/out" && ! grep -q "zero-link\|fifo-link\|outside-link" "$TMP/out" && ! grep -q "could not complete" "$TMP/out"'
+timed_sync "$TMP/proj"; rc=$?
+check "…and so does the real run, leaving the links alone (must remain allowed)" \
+    '[ $rc -eq 0 ] && grep -qxF "  project.mk:2: tools/t2.test.sh" "$TMP/out" && [ -L "$TMP/proj/zero-link" ] && [ -L "$TMP/proj/outside-link" ]'
+
+# The list follows the lock walk's own decision: a skeleton-only file the project edited is kept, so a
+# reference to it is no reference to a removed path; a file name holding a colon prints whole.
+reclassified 3
+printf 'edited\n' > "$TMP/proj/tools/t3.test.sh"
+printf 'bash tools/t2.test.sh\nbash tools/t3.test.sh\n' > "$TMP/proj/we:ird.mk"
+commit_all "$TMP/proj"
+SYNC --preview "$TMP/proj"; rc=$?
+check "a reference to an edited, so kept, skeleton-only file is not listed; one to a removed file is, under a name holding a colon" \
+    '[ $rc -eq 0 ] && grep -qxF "  we:ird.mk:1: tools/t2.test.sh" "$TMP/out" && ! grep -q "tools/t3.test.sh$" "$TMP/out" && grep -q "check it belongs to may go red" "$TMP/out"'
+SYNC "$TMP/proj"; rc=$?
+check "…and the real run lists the same and keeps the edited file (must remain allowed)" \
+    '[ $rc -eq 0 ] && grep -qxF "  we:ird.mk:1: tools/t2.test.sh" "$TMP/out" && ! grep -q "we:ird.mk:2" "$TMP/out" && grep -qx edited "$TMP/proj/tools/t3.test.sh"'
+
 # A template copy has no lock: the skeleton's own files in it, owned and about to be overwritten, are not the
 # project's references; its own files still are.
 make_skeleton

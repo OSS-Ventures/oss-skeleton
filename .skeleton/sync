@@ -1239,29 +1239,56 @@ done < "$GEN/skonly-unlocked"
 
 # CITATIONS, named never fixed: the project's own tracked files (a Makefile target running a test the
 # skeleton no longer ships, a workflow, a script, a doc) that still mention a path this sync removes.
-# A removed path is a skeleton-only one the lock records or the preflight above sorted GO; the files
-# scanned are the tracked ones that are neither removed nor the skeleton's own (the lock), AGENTS.md
-# apart (its block is the skeleton's). Nothing is refused or edited: the human reads the list.
+# A removed path is one the lock walk below deletes (a skeleton-only path the lock records and the file
+# still holds the stamped bytes) or the preflight above sorted GO; the files scanned are the tracked
+# regular ones (never a symlink, a FIFO or a device: reading `/dev/zero` through a link never ends) that
+# are neither removed nor the skeleton's own, AGENTS.md apart (its block is the skeleton's). Nothing is
+# refused or edited: the human reads the list. Sets CITED (`<file>TAB<line>:<path>` lines) or CITE_FAILED.
+CITED="" CITE_FAILED=""
 cited_lines() {
+    local was path files=()
     awk '{ p = $0; sub(/^[^ ]+ /, "", p); print p }' "$GEN/oldlock" > "$GEN/lockpaths"
-    { awk 'NR==FNR { l[$0]; next } ($0 in l)' "$GEN/lockpaths" "$GEN/skonly"
-      printf '%s\n' ${SKONLY_GO[@]+"${SKONLY_GO[@]}"}; } | awk 'NF && !seen[$0]++' > "$GEN/removed"
+    awk 'NR==FNR { sk[$0]; next } { p = $0; sub(/^[^ ]+ /, "", p); if (p in sk) print }' "$GEN/skonly" "$GEN/oldlock" > "$GEN/lockskonly"
+    while read -r was path; do
+        [ -n "$path" ] && [ -f "$DST/$path" ] && [ ! -L "$DST/$path" ] && safe_rel "$path" && ! through_symlink "$path" || continue
+        files+=("$path")
+    done < "$GEN/lockskonly"
+    : > "$GEN/removed"
+    if [ ${#files[@]} -gt 0 ]; then
+        stamps_of "$DST" "${files[@]}" > "$GEN/nowstamps"
+        awk 'NR==FNR { w[substr($0, index($0, " ") + 1)] = $1; next } { p = substr($0, index($0, " ") + 1); if (w[p] == $1) print p }' \
+            "$GEN/lockskonly" "$GEN/nowstamps" >> "$GEN/removed"
+    fi
+    printf '%s\n' ${SKONLY_GO[@]+"${SKONLY_GO[@]}"} >> "$GEN/removed"
+    awk 'NF && !seen[$0]++' "$GEN/removed" > "$GEN/removed.u"; mv "$GEN/removed.u" "$GEN/removed"
     [ -s "$GEN/removed" ] || return 0
     # Owned files are the skeleton's whether a lock says so yet or not (a template copy has none): they are
     # about to be overwritten with the skeleton's own text, which is no project reference.
     # The same goes for what the sync generates, merges, withholds for an off module or retires.
     printf '%s\n' ${OWNED[@]+"${OWNED[@]}"} ${RENDERED[@]+"${RENDERED[@]}"} $SETTINGS $CODEX $GITIGNORE \
         ${WITHHELD[@]+"${WITHHELD[@]}"} ${RET_P[@]+"${RET_P[@]}"} ${UPSTREAM_COPIES[@]+"${UPSTREAM_COPIES[@]}"} > "$GEN/ownednow"
-    git -C "$DST" -c core.quotePath=false ls-files | minus_file "$GEN/removed" | minus_file "$GEN/lockpaths" | minus_file "$GEN/ownednow" \
-        | awk -v lock="$LOCK" '$0 != "AGENTS.md" && $0 != lock' > "$GEN/candidates"
+    git -C "$DST" -c core.quotePath=false ls-files -s | awk -F'\t' '{ split($1, m, " "); if (m[1] == "100644" || m[1] == "100755") print $2 }' \
+        | minus_file "$GEN/removed" | minus_file "$GEN/lockpaths" | minus_file "$GEN/ownednow" \
+        | awk -v lock="$LOCK" '$0 != "AGENTS.md" && $0 != lock' > "$GEN/candidates0"
+    : > "$GEN/candidates"
+    while IFS= read -r path; do
+        [ -f "$DST/$path" ] && [ ! -L "$DST/$path" ] && printf '%s\n' "$path" >> "$GEN/candidates"
+    done < "$GEN/candidates0"
     [ -s "$GEN/candidates" ] || return 0
-    (cd "$DST" && tr '\n' '\0' < "$GEN/candidates" | xargs -0 grep -IonHF -f "$GEN/removed" -- 2>/dev/null) | sort -u || true
+    # grep exits 1 for no match and 2 or more for a failure; the wrapper turns only the latter into xargs' own failure.
+    if (cd "$DST" && tr '\n' '\0' < "$GEN/candidates" \
+            | xargs -0 sh -c 'grep -IonH --null -F -f "$0" -- "$@"; rc=$?; [ "$rc" -le 1 ] || exit 255' "$GEN/removed") > "$GEN/cited.raw" 2>/dev/null; then
+        CITED=$(tr '\0' '\t' < "$GEN/cited.raw" | sort -u)
+    else
+        CITE_FAILED=1
+    fi
 }
-CITED=$(cited_lines)
+cited_lines
 print_cited() {
+    [ -z "$CITE_FAILED" ] || echo "sync: the citation scan could not complete, so the project's own files that cite a removed path are not listed (nothing is refused or edited)"
     [ -n "$CITED" ] || return 0
-    echo "sync: this project's own files cite paths this sync removes (named only, nothing is edited: update or delete each reference, or the check it belongs to goes red):"
-    printf '%s\n' "$CITED" | awk '{ rest = $0; sub(/^[^:]*:[^:]*:/, "", rest); split($0, h, ":"); print "  " h[1] ":" h[2] ": " rest }'
+    echo "sync: this project's own files cite paths this sync removes (named only, nothing is edited: update or delete each reference, or the check it belongs to may go red):"
+    printf '%s\n' "$CITED" | awk -F'\t' '{ line = $2; sub(/:.*/, "", line); rest = $2; sub(/^[0-9]+:/, "", rest); print "  " $1 ":" line ": " rest }'
 }
 
 # Settings: rewritten only when the check says an entry is missing, since a
