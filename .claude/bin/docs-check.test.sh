@@ -997,5 +997,31 @@ check "mutant: the Codex adapters not scanned is caught" mutant_killed m5 'SKILL
 check "mutant: the double-quoted decode removed is caught" mutant_killed m8 'json.loads(text)' 'text[1:-1]'
 check "mutant: the length limit raised to 2000 is caught" mutant_killed m7 'DESC_MAX = 1024' 'DESC_MAX = 2000'
 
+# --- a synced project: the skeleton's suites are absent by design ---------------
+echo "docs-check skeleton-only paths in a synced tree:"
+SKMAN=$'skeleton-only *.test.sh\nskeleton-only .skeleton/render-fixtures/\nowned .claude/bin/\n'
+synced() {  # <name> <AGENTS.md> <README text>: a tree with a lock and the manifest
+    tree "$1" "$SCRIPT" "$2" "$3"
+    mkdir -p "$TMP/$1/.skeleton"
+    printf 'source %s\n' "$(printf '0%.0s' $(seq 40))" > "$TMP/$1/.skeleton/lock"
+    printf '%s' "$SKMAN" > "$TMP/$1/.skeleton/manifest"
+}
+synced syn_ok $'# Index\n' $'Run `bash .githooks/protected-branches.test.sh` to check.'
+check "a documented self-test the manifest marks skeleton-only passes in a synced tree" passes syn_ok
+tree syn_nolock "$SCRIPT" $'# Index\n' $'Run `bash .githooks/protected-branches.test.sh` to check.'
+mkdir -p "$TMP/syn_nolock/.skeleton"; printf '%s' "$SKMAN" > "$TMP/syn_nolock/.skeleton/manifest"
+check "…while the same path without a lock still fails (must remain refused)" \
+    fails syn_nolock "documented script does not exist: .githooks/protected-branches.test.sh"
+synced syn_owned $'# Index\n' $'Run `bash .claude/bin/absent-tool` to check.'
+check "…and a missing script the manifest does not mark skeleton-only still fails (must remain refused)" \
+    fails syn_owned "documented script does not exist: .claude/bin/absent-tool"
+synced syn_lenf "$GOODA" 'plain'
+mkdir -p "$TMP/syn_lenf/docs"; printf '## Mirror\n' > "$TMP/syn_lenf/docs/m.md"
+printf '%s\n%s\n' "$LHEAD" "${LROW/tool.sh/.skeleton/render-fixtures/case.json,x.test.sh}" > "$TMP/syn_lenf/.skeleton/rules.tsv"
+check "an enforcement file under a skeleton-only prefix or glob passes in a synced tree" passes syn_lenf
+printf '%s\n%s\n' "$LHEAD" "${LROW/tool.sh/gone.sh}" > "$TMP/syn_lenf/.skeleton/rules.tsv"
+check "…while one the manifest does not name still fails (must remain refused)" \
+    fails syn_lenf "rule alpha: enforcement gone.sh does not exist"
+
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

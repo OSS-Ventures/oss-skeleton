@@ -204,6 +204,28 @@ HAS_MODULES=$(awk -v re="$MODULE_RE" '/^<!-- skeleton:begin/ { inb = 1; next } /
 # A composed tree's selection is asked only when a filtered check needs it.
 FILTERED=; [ -f .skeleton/features ] && [ -z "$HAS_MODULES" ] && FILTERED=1
 
+# A synced tree (one with a lock) never received the skeleton's own suites and
+# fixtures: a documented self-test, a ledger mirror or an enforcement file the
+# manifest marks skeleton-only is absent by design there, and every other
+# missing path still fails. Patterns match as render_features.matches does: a
+# trailing `/` is a prefix, anything else a glob over the whole path.
+SKONLY_PATTERNS=()
+if [ -f .skeleton/lock ] && [ -f .skeleton/manifest ]; then
+    while read -r kind pat; do
+        [ "$kind" = skeleton-only ] && SKONLY_PATTERNS+=("$pat")
+    done < .skeleton/manifest
+fi
+skeleton_only_path() {  # <path>: a skeleton-only line of the manifest matches it
+    local p=$1 pat
+    for pat in ${SKONLY_PATTERNS[@]+"${SKONLY_PATTERNS[@]}"}; do
+        case $pat in
+            */) case $p in "$pat"*) return 0 ;; esac ;;
+            *) case $p in $pat) return 0 ;; esac ;;
+        esac
+    done
+    return 1
+}
+
 # `§ ` plus a letter, and what follows, newlines collapsed first: these docs wrap
 # at ~80 columns, so a pointer is regularly split across a line break and a
 # line-based match reports the first half as dangling. Per file, so a pointer at
@@ -316,6 +338,7 @@ fi
 while IFS= read -r p; do
     [ -n "$p" ] || continue
     if [ ! -f "$p" ]; then
+        skeleton_only_path "$p" && continue
         [ -n "$FILTERED" ] && [ -n "$(printf '%s\n' "$p" | python3 -I .skeleton/features withheld 2>/dev/null)" ] && continue
         echo "  FAIL documented script does not exist: $p"
         FAIL=$((FAIL + 1))
@@ -431,6 +454,7 @@ else
         while IFS= read -r m; do
             mf=${m%% § *}; mh=""; [ "$mf" != "$m" ] && mh=${m#* § }
             in_list "$mf" "$WITHHELD" && continue
+            [ -f "$mf" ] || ! skeleton_only_path "$mf" || continue
             if [ ! -f "$mf" ]; then
                 echo "  FAIL rule $id: mirror $mf does not exist"; FAIL=$((FAIL + 1))
             elif [ -n "$mh" ] && ! heading_in "$mf" "$mh"; then
@@ -441,6 +465,7 @@ else
             IFS=, read -ra ES <<< "$enforcement"
             for e in "${ES[@]}"; do
                 in_list "$e" "$WITHHELD" && continue
+                [ -f "$e" ] || ! skeleton_only_path "$e" || continue
                 if [ ! -f "$e" ]; then
                     echo "  FAIL rule $id: enforcement $e does not exist"; FAIL=$((FAIL + 1))
                 fi
