@@ -274,7 +274,7 @@ readable parallel output on a Mac.
 the pull request is marked ready, is the gate; the native `make harness` is a diagnostic, never
 the gate. `harness` and `harness-linux` need no filling in, so they
 are green from the first copy — the second wherever Docker runs or the host is
-Linux.
+Linux, and natively on any other host for a project with no suite of its own.
 
 **The skeleton's own gate is declared in `.skeleton/self.mk`, in the skeleton only**: `skeleton.mk`
 reads it when `.github/scripts/is-skeleton` answers yes off the origin remote, never off the file's
