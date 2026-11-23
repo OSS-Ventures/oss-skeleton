@@ -230,10 +230,12 @@ closed; in a composed tree it measures the block as it stands. `ROOT_MAX`
 (32 768) bounds the whole root file, and `OUTSIDE_MAX` bounds the bytes outside
 the markers, § Project in a project: it is `ROOT_MAX - BLOCK_MAX` (10 768), the
 room the root file leaves once the block is at its own budget, so no byte of the
-root file is reserved for nobody. The subtraction is spelled once for the sync,
-in `.skeleton/render_docs.py` (`DEFAULT_OUTSIDE_MAX`), and once over `docs-check`'s
-own literals, which the render test pins equal. Each failure names its budget, the bytes and
-the fix. Raising a limit is never the fix: move detail into the docs or skills the
+root file is reserved for nobody. The subtraction is spelled as two named
+mirrors, one per consumer: in `.skeleton/render_docs.py` (`DEFAULT_OUTSIDE_MAX`),
+which the sync reads, and over `docs-check`'s own literals, which it applies on
+every run; the render test pins them equal. Each failure names its budget, the
+bytes and the fix. The root budget is unchanged: this hands the outside budget
+room that no budget used, and raising a limit is otherwise never the fix: move detail into the docs or skills the
 section links. A project that cannot fit yet takes a signed derogation in
 `.skeleton/project.json`, which raises `OUTSIDE_MAX` and `ROOT_MAX`, never
 `BLOCK_MAX`, and is named in every message that uses it (`docs/project-json.md`

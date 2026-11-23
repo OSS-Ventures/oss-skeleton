@@ -518,9 +518,10 @@ check "render_docs: a remediation_owner with a format character is refused" '[ "
 dcx ', "remediation_owner": "Joyd", "expires_on": "2026-12-01"'
 check "render_docs --notice names the expiry and owner when present" \
     'DOCS_CHECK_TESTING=1 DOCS_CHECK_TODAY=2026-10-28 python3 -I "$DOCS" --notice "$TMP/dcx.json" | grep -qF "expires 2026-12-01" && DOCS_CHECK_TESTING=1 DOCS_CHECK_TODAY=2026-10-28 python3 -I "$DOCS" --notice "$TMP/dcx.json" | grep -qF "owner Joyd"'
-# The outside budget is the root budget minus the block's, spelled once in
-# render_docs.py (the owner the sync reads) and once over docs-check's own
-# literals (its fallback): the three literals mirror, the two spellings agree.
+# The outside budget is the root budget minus the block's, spelled as two named
+# mirrors, one per consumer: render_docs.py's (the sync reads it) and docs-check's
+# own over its literals (it applies it on every run): the three literals mirror,
+# the two spellings agree.
 check "render_docs.py's budgets mirror docs-check's ROOT_MAX, BLOCK_MAX and derived OUTSIDE_MAX" \
     'grep -qx "ROOT_MAX=32768" "$ROOT/.claude/bin/docs-check" && grep -qx "BLOCK_MAX=22000" "$ROOT/.claude/bin/docs-check" \
      && grep -qx "OUTSIDE_MAX=\$((ROOT_MAX - BLOCK_MAX))" "$ROOT/.claude/bin/docs-check" \
@@ -535,7 +536,9 @@ for outside in 10767 8000; do
     sed "s/\"outside_max\": 98304/\"outside_max\": $outside/" "$TMP/docs.json" > "$TMP/docs-low.json"
     python3 -I "$DOCS" --limits "$TMP/docs-low.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
     check "render_docs --limits: a docs_check outside_max of $outside, under the 10768 default, is refused naming the floor" \
-        '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "docs_check.outside_max: '$outside' is outside 10768..1048576" "$TMP/err"'
+        '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "docs_check.outside_max: '$outside' is outside 10768..1048576" "$TMP/err" \
+         && grep -qF "the default rose from 8000 to 10768 when the outside budget became ROOT_MAX minus BLOCK_MAX" "$TMP/err" \
+         && grep -qF "the sync refuses before writing anything" "$TMP/err"'
 done
 sed 's/"outside_max": 98304/"outside_max": 10768/' "$TMP/docs.json" > "$TMP/docs-low.json"
 python3 -I "$DOCS" --limits "$TMP/docs-low.json" >"$TMP/out" 2>"$TMP/err"; rc=$?

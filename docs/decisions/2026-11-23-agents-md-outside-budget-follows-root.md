@@ -12,10 +12,11 @@ number nothing justified.
 - **`OUTSIDE_MAX` is `ROOT_MAX - BLOCK_MAX`**, 10768 at today's values: a block at
   its budget leaves exactly the outside budget, and the sum can no longer
   exceed the root budget unnoticed.
-- **One owner of the subtraction for the sync**: `.skeleton/render_docs.py`
-  (`DEFAULT_OUTSIDE_MAX`), which already owns the cap reading and the defaults
-  `docs-check` and the sync read through `--limits`. `docs-check` spells the
-  same expression over its own literals for the case where the reader fails;
+- **Two named mirrors of the subtraction, one per consumer**:
+  `.skeleton/render_docs.py` (`DEFAULT_OUTSIDE_MAX`), which the sync reads
+  through `--defaults` and which already owns the cap reading and the defaults
+  behind `--limits`, and `docs-check`'s own expression over its literals, which
+  it applies on every run (it calls the reader only to raise a ceiling).
   `render.test.sh` pins the three literals equal and the two differences equal.
 - **The sync asks the owner, never a sed.** It read the ceilings off `docs-check`
   by matching `^OUTSIDE_MAX=[0-9]`; once the constant is an expression that
@@ -23,7 +24,11 @@ number nothing justified.
   calls `render_docs.py --defaults`, and says so when that does not answer.
 - **A `docs_check` derogation under the new default is invalid**: `outside_max`
   from 8000 to 10767 is refused by the floor the reader already enforces
-  (a derogation raises, never lowers). No known project holds a block.
+  (a derogation raises, never lowers); the message says the default rose from
+  8000, and the sync, which validates the config at its preflight, refuses
+  before writing anything. No known project holds a block.
+- **The root budget is unchanged.** This hands the outside budget the
+  room that no budget used; it is not a raised limit.
 
 ## Alternatives rejected
 

@@ -91,6 +91,10 @@ BLOCK_MAX = 22000
 # What a project writes outside the markers: the rest of the root budget once the
 # block is at its own. The one place this subtraction is spelled for the sync.
 DEFAULT_OUTSIDE_MAX = DEFAULT_ROOT_MAX - BLOCK_MAX
+# Said with the outside floor: a block signed under the old default of 8000 reads as invalid.
+OUTSIDE_HINT = (" (the default rose from 8000 to %d when the outside budget became ROOT_MAX minus BLOCK_MAX: "
+                "raise outside_max to at least %d or delete the block; the sync refuses before writing anything)"
+                % (DEFAULT_OUTSIDE_MAX, DEFAULT_OUTSIDE_MAX))
 # One mebibyte: far past any AGENTS.md worth loading, small enough that a typo is caught.
 CEILING_LIMIT = 1048576
 REASON_MAX = 300
@@ -105,12 +109,12 @@ INT64_MAX = 2 ** 63 - 1
 EXIT_OK, EXIT_ERROR = 0, 2
 
 
-def _ceiling(value, floor, path, where):
+def _ceiling(value, floor, path, where, hint=""):
     if type(value) is not int:
         _fail(path, where, "must be an integer")
     if not floor <= value <= CEILING_LIMIT:
-        _fail(path, where, "%d is outside %d..%d: a derogation raises docs-check's default of %d, never lowers it"
-              % (value, floor, CEILING_LIMIT, floor))
+        _fail(path, where, "%d is outside %d..%d: a derogation raises docs-check's default of %d, never lowers it%s"
+              % (value, floor, CEILING_LIMIT, floor, hint))
     return value
 
 
@@ -148,7 +152,7 @@ def validate_docs_check(block, path):
         if key not in block:
             _fail(path, BLOCK, "`%s` is required: a derogation names both ceilings, why, who and when" % key)
     root_max = _ceiling(block["root_max"], DEFAULT_ROOT_MAX, path, BLOCK + ".root_max")
-    outside_max = _ceiling(block["outside_max"], DEFAULT_OUTSIDE_MAX, path, BLOCK + ".outside_max")
+    outside_max = _ceiling(block["outside_max"], DEFAULT_OUTSIDE_MAX, path, BLOCK + ".outside_max", OUTSIDE_HINT)
     if outside_max > root_max:
         _fail(path, BLOCK + ".outside_max", "%d is over `root_max` %d: the bytes outside the markers are part "
                                             "of the root file" % (outside_max, root_max))

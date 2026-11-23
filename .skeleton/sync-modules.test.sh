@@ -319,7 +319,7 @@ cp "$ROOT"/.skeleton/render_*.py "$TMP/skel/.skeleton/" && commit_all "$TMP/skel
 # derog_project <§ Project bytes> <docs_check json, or empty for no project.json>
 derog_project() {
     make_project
-    { printf '# AGENTS.md\n\n## Project\n\n'; head -c "$1" /dev/zero | tr '\0' x; printf '\n\n<!-- skeleton:begin -->\n<!-- skeleton:end -->\n'; } \
+    { printf '# AGENTS.md\n\n## Project\n\n'; [ "$1" -eq 0 ] || head -c "$1" /dev/zero | tr '\0' x; printf '\n\n<!-- skeleton:begin -->\n<!-- skeleton:end -->\n'; } \
         > "$TMP/proj/AGENTS.md"
     if [ -n "$2" ]; then
         mkdir -p "$TMP/proj/.skeleton"
@@ -410,7 +410,22 @@ derog_project 300 "$(dcj 32768 10768)"
 check "…while a regular project.json there is read, drawing no line (must remain allowed)" \
     '! grep -q "docs_check\|bytes outside the skeleton block" "$TMP/out"'
 rm -rf "$TMP/skelnf"
+# A skeleton that ships docs-check but whose owner of the budgets is broken or
+# absent says so, and never draws no line: the silent vanish the owner replaced.
+derog_project 10800 ''
+cp "$TMP/skel/.skeleton/render_docs.py" "$TMP/render_docs.real"
+printf 'import sys\nsys.exit(1)\n' > "$TMP/skel/.skeleton/render_docs.py" && commit_all "$TMP/skel"
+"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "an owner that does not answer --defaults draws the loud budgets line, not nothing" \
+    'grep -q "would fail docs-check: the AGENTS.md budgets cannot be said: .skeleton/render_docs.py --defaults does not answer" "$TMP/out"'
+cp "$TMP/render_docs.real" "$TMP/skel/.skeleton/render_docs.py" && commit_all "$TMP/skel"
+"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "…while the real owner prints no such line (must remain allowed), and the over-budget line is back" \
+    '! grep -q "budgets cannot be said" "$TMP/out" && grep -q "bytes outside the skeleton block .*over the 10768 docs-check allows" "$TMP/out"'
 git -C "$TMP/skel" rm -q .skeleton/render .skeleton/render_*.py && commit_all "$TMP/skel"
+"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "an absent owner says it is missing, with no empty colon" \
+    'grep -q "the AGENTS.md budgets cannot be said: .skeleton/render_docs.py is missing from the skeleton this sync ships$" "$TMP/out"'
 git -C "$TMP/skel" rm -q .claude/bin/docs-check && commit_all "$TMP/skel"
 
 # Turning codex off in a project that had it on.

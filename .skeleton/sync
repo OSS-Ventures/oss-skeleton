@@ -425,8 +425,11 @@ say_budgets() {  # <lead> <outside> <total>
     local omax rmax limits notice err defaults owho='docs-check allows' rwho='Codex reads of it'
     [ -f "$TREE/.claude/bin/docs-check" ] || return 0
     err=$(mktemp)
-    if [ ! -f "$TREE/.skeleton/render_docs.py" ] \
-        || ! defaults=$(python3 -I "$TREE/.skeleton/render_docs.py" --defaults 2>"$err") \
+    if [ ! -f "$TREE/.skeleton/render_docs.py" ]; then
+        echo "$1the AGENTS.md budgets cannot be said: .skeleton/render_docs.py is missing from the skeleton this sync ships"
+        rm -f "$err"; return 0
+    fi
+    if ! defaults=$(python3 -I "$TREE/.skeleton/render_docs.py" --defaults 2>"$err") \
         || [[ ! "$defaults" =~ ^ROOT_MAX=([0-9]+)\ OUTSIDE_MAX=([0-9]+)$ ]]; then
         echo "$1the AGENTS.md budgets cannot be said: .skeleton/render_docs.py --defaults does not answer in the skeleton this sync ships: $(tr '\n' ' ' < "$err")"
         rm -f "$err"; return 0

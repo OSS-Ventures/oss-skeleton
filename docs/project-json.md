@@ -1201,7 +1201,9 @@ those two in `.skeleton/project.json`:
   and a value under the default is refused, so a derogation cannot lower a
   ceiling either. The outside default is `ROOT_MAX - BLOCK_MAX`, so an
   `outside_max` from 8000 to 10767, valid when the default was 8000, is now
-  refused: raise it to at least the default, or delete the block.
+  refused, saying the default rose from 8000 when the outside budget became
+  `ROOT_MAX - BLOCK_MAX`: raise it to at least the default, or delete the block.
+  The sync reads the block at its preflight and refuses before writing anything.
 - **Codex truncates past `project_doc_max_bytes`** (32768 unless
   `.codex/config.toml` raises it), dropping the tail of the file silently.
   `docs-check` fails a `root_max` above it, so raise `project_doc_max_bytes` to
