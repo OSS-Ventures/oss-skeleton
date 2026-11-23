@@ -47,6 +47,45 @@ rm -rf "$TMP/proj"; cp -R "$TMP/proj.old" "$TMP/proj"; printf 'edited\n' > "$TMP
 SYNC "$TMP/proj"
 check "an edited copy stays (must remain allowed)" 'grep -qx edited "$TMP/proj/docs/hist.md"'
 
+# A whole family of owned files becomes skeleton-only at once (the skeleton's own
+# test suites): a project locked before the change loses each unchanged one, keeps an
+# edited one and says so, is asked for no --retire, and keeps its seeded files byte for byte.
+# reclassified <n>: a skeleton owning tools/t1..n.test.sh, a project synced from it, then the
+# skeleton marks `tools/*.test.sh` skeleton-only. Leaves the project locked at the older commit.
+reclassified() {
+    make_skeleton
+    local i
+    for i in $(seq 1 "$1"); do printf 'suite %s\n' "$i" > "$TMP/skel/tools/t$i.test.sh"; done
+    commit_all "$TMP/skel"
+    make_project; printf 'mine\n' > "$TMP/proj/Makefile"; commit_all "$TMP/proj"
+    SYNC "$TMP/proj"; commit_all "$TMP/proj"
+    printf 'skeleton-only tools/*.test.sh\n' >> "$TMP/skel/.skeleton/manifest"; commit_all "$TMP/skel"
+}
+reclassified 6
+printf 'edited\n' > "$TMP/proj/tools/t3.test.sh"; commit_all "$TMP/proj"
+cp "$TMP/proj/Makefile" "$TMP/mk.before"
+SYNC "$TMP/proj"; rc=$?
+check "a lock written before the family became skeleton-only: the sync succeeds with no --retire asked" \
+    '[ $rc -eq 0 ] && ! grep -q -e "--retire" "$TMP/out"'
+check "every unchanged file of the family is deleted" \
+    '[ ! -e "$TMP/proj/tools/t1.test.sh" ] && [ ! -e "$TMP/proj/tools/t2.test.sh" ] && [ ! -e "$TMP/proj/tools/t6.test.sh" ]'
+check "an edited one is kept, and named (must remain allowed)" \
+    'grep -qx edited "$TMP/proj/tools/t3.test.sh" && grep -qF "tools/t3.test.sh" "$TMP/out"'
+check "one summary line counts the removed files" 'grep -qx "sync: removed 5 file(s) the skeleton no longer ships to projects (.*" "$TMP/out" && [ "$(grep -c "removed [0-9]* file(s) the skeleton no longer ships" "$TMP/out")" = 1 ]'
+check "the project's seeded file is byte-identical" 'cmp -s "$TMP/proj/Makefile" "$TMP/mk.before"'
+check "and the lock no longer records the family, the edited file included" '! grep -q "t[0-9]*.test.sh" "$TMP/proj/.skeleton/lock"'
+
+# The lock walk is linear in the lock: counted as the sync's own trace lines, never timed.
+# A family of 0, 100 and 200 files: a constant per-file cost makes 200 files cost twice what
+# 100 do, a nested membership loop makes them cost four times.
+trace_lines() {  # <n>: the xtrace line count of the first sync after n files became skeleton-only
+    reclassified "$1"
+    bash -x "$TMP/skel/.skeleton/sync" "$TMP/proj" 2>&1 >/dev/null | wc -l | tr -d ' '
+}
+t0=$(trace_lines 0); t1=$(trace_lines 100); t2=$(trace_lines 200)
+check "the lock walk's cost is linear in the reclassified paths: 200 files cost under 2.1 times what 100 cost ($t0, $t1, $t2 trace lines for 0, 100, 200)" \
+    '[ $(( (t2 - t0) * 10 )) -lt $(( (t1 - t0) * 21 )) ] && [ "$t1" -gt "$t0" ]'
+
 # A template copy has no lock, but carries the skeleton's own history: byte-equal
 # to the source it goes, an edited copy stays and is said, a project's own file
 # on a skeleton-only path is untouched.

@@ -735,11 +735,15 @@ while IFS= read -r f; do UNIQ+=("$f"); done < <(uniq_paths ${SKONLY[@]+"${SKONLY
 SKONLY=(${UNIQ[@]+"${UNIQ[@]}"})
 # A skeleton-only path never ships, whatever an owned or seeded pattern also
 # matches: the broader pattern would otherwise put the skeleton's history back.
+# One awk over the list, never a loop over it per path: the skeleton-only list
+# holds the skeleton's whole test tree, so a nested loop is quadratic in it.
+minus_file() { awk 'NR==FNR { drop[$0]; next } !($0 in drop)' "$1" -; }  # stdin lines not among the lines of <file>
+printf '%s\n' ${SKONLY[@]+"${SKONLY[@]}"} > "$GEN/skonly"
 FILTERED=()
-for f in ${OWNED[@]+"${OWNED[@]}"}; do in_list "$f" ${SKONLY[@]+"${SKONLY[@]}"} || FILTERED+=("$f"); done
+while IFS= read -r f; do [ -z "$f" ] || FILTERED+=("$f"); done < <(printf '%s\n' ${OWNED[@]+"${OWNED[@]}"} | minus_file "$GEN/skonly")
 OWNED=(${FILTERED[@]+"${FILTERED[@]}"})
 FILTERED=()
-for f in ${SEEDED[@]+"${SEEDED[@]}"}; do in_list "$f" ${SKONLY[@]+"${SKONLY[@]}"} || FILTERED+=("$f"); done
+while IFS= read -r f; do [ -z "$f" ] || FILTERED+=("$f"); done < <(printf '%s\n' ${SEEDED[@]+"${SEEDED[@]}"} | minus_file "$GEN/skonly")
 SEEDED=(${FILTERED[@]+"${FILTERED[@]}"})
 
 is_seeded() { in_list "$1" ${SEEDED[@]+"${SEEDED[@]}"}; }
@@ -1013,6 +1017,15 @@ lock_stamp_of() {  # <path> → its stamp in the previous lock, or nothing
     return 0
 }
 
+# The previous lock's `<stamp> <path>` lines whose path is not a line of <file>:
+# one awk, never a membership loop per lock line (the lock holds every file the
+# skeleton owned, thousands of them).
+lock_lines_not_in() {
+    awk 'NR==FNR { keep[$0]; next } { p = $0; sub(/^[^ ]+ /, "", p); if (!(p in keep)) print }' "$1" <(printf '%s\n' "$OLD_LOCK")
+}
+# <path> is a line of <file>: a grep, not a loop over a list held in memory.
+in_list_file() { grep -qxF -- "$1" "$2"; }
+
 # A filled project.json installs a step on at least one job that runs make all,
 # as the skeleton's renderer reads it (gate_leg_steps, which make doctor shares).
 is_configured() {  # <project.json>, already validated
@@ -1161,17 +1174,22 @@ done
 # SKELETON-ONLY PREFLIGHT, computed once for the preview and the real sync. A
 # skeleton-only path the target holds as a tracked regular file, that no lock
 # records and the ledger does not retire as seeded: GO when it holds bytes any
-# skeleton commit shipped, KEEP when it is the project's own. A synced project
-# holds none, so it pays one `[ -f ]` per path.
+# skeleton commit shipped, KEEP when it is the project's own. The paths a lock
+# records are dropped first, in one awk, so a project locked before a path
+# became skeleton-only (the lock walk below deletes it) costs the checks below
+# nothing, and the rest pays one `[ -f ]` per path.
 SKONLY_GO=() SKONLY_KEEP=()
-for path in ${SKONLY[@]+"${SKONLY[@]}"}; do
+printf '%s\n' "$OLD_LOCK" > "$GEN/oldlock"
+awk 'NR==FNR { p = $0; sub(/^[^ ]+ /, "", p); locked[p]; next } !($0 in locked)' "$GEN/oldlock" "$GEN/skonly" > "$GEN/skonly-unlocked"
+while IFS= read -r path; do
+    [ -n "$path" ] || continue
     [ -f "$DST/$path" ] || continue
     safe_rel "$path" && ! through_symlink "$path" || continue
     git -C "$DST" --literal-pathspecs ls-files --error-unmatch -- "$path" >/dev/null 2>&1 || continue
     [ -n "$(lock_stamp_of "$path")" ] && continue   # the lock walk's own parse: one reading of a lock line
     ledger_seeded "$path" && continue
     if skeleton_bytes "$path"; then SKONLY_GO+=("$path"); else SKONLY_KEEP+=("$path"); fi
-done
+done < "$GEN/skonly-unlocked"
 
 # Settings: rewritten only when the check says an entry is missing, since a
 # merge normalises the formatting of a file that needed nothing.
@@ -1467,13 +1485,13 @@ if [ "$PREVIEW" -eq 1 ]; then
         ledger_present "${RET_P[$i]}" && in_list "${RET_G[$i]}" ${RETIRE[@]+"${RETIRE[@]}"} \
             && echo "  would retire: ${RET_P[$i]} (group ${RET_G[$i]}, ${RET_K[$i]}; deleted only if unchanged, never if seeded)"
     done
+    printf '%s\n' ${OWNED[@]+"${OWNED[@]}"} ${RENDERED[@]+"${RENDERED[@]}"} ${UPSTREAM_COPIES[@]+"${UPSTREAM_COPIES[@]}"} > "$GEN/still-owned"
     while read -r was path; do
         [ -n "$path" ] && [ "$path" != "AGENTS.md#skeleton" ] && [ "$path" != "$FEATURES_LOCK_PATH" ] || continue
-        in_list "$path" ${OWNED[@]+"${OWNED[@]}"} ${RENDERED[@]+"${RENDERED[@]}"} ${UPSTREAM_COPIES[@]+"${UPSTREAM_COPIES[@]}"} && continue
         is_seeded "$path" && continue; is_generated "$path" && continue
         in_list "$path" ${WITHHELD[@]+"${WITHHELD[@]}"} && continue
         [ -f "$DST/$path" ] && echo "  would delete: $path (no longer shipped; only if unchanged since the last sync)"
-    done <<< "$OLD_LOCK"
+    done < <(lock_lines_not_in "$GEN/still-owned")
     for path in ${SKONLY_GO[@]+"${SKONLY_GO[@]}"}; do
         echo "  would delete: $path (skeleton-only, never shipped to projects)"
     done
@@ -1618,9 +1636,10 @@ fi
 # if it is still the bytes the skeleton put there; an edit may be the only copy.
 kept=()
 SKONLY_REMOVED=0
+SKONLY_REMOVED_N=0
+printf '%s\n' ${NEW_OWNED[@]+"${NEW_OWNED[@]}"} > "$GEN/new-owned"
 while read -r was path; do
     [ -n "$path" ] && [ "$path" != "AGENTS.md#skeleton" ] && [ "$path" != "$FEATURES_LOCK_PATH" ] || continue
-    in_list "$path" ${NEW_OWNED[@]+"${NEW_OWNED[@]}"} && continue
     # Seeded or merged now: the project's, not retired.
     is_seeded "$path" && continue
     is_generated "$path" && continue
@@ -1649,11 +1668,11 @@ while read -r was path; do
     now=$(stamp "$DST/$path")
     if [ "$now" = "$was" ]; then
         rm "$DST/$path"
-        in_list "$path" ${SKONLY[@]+"${SKONLY[@]}"} && SKONLY_REMOVED=1
+        in_list_file "$path" "$GEN/skonly" && { SKONLY_REMOVED=1; SKONLY_REMOVED_N=$((SKONLY_REMOVED_N + 1)); }
     else
         kept+=("$path")
     fi
-done <<< "$OLD_LOCK"
+done < <(lock_lines_not_in "$GEN/new-owned")
 # A skeleton-only path a template copy carries: no lock records it, so the
 # lock loop above never saw it. The preflight sorted them: bytes any skeleton
 # commit shipped (the synced one, an earlier one touching the path, the lock's)
@@ -1674,6 +1693,10 @@ done
 # A withheld file of a module turned off that no lock recorded: deleted with
 # the module's --retire, having been proved a skeleton commit's bytes above.
 for p in ${MODULE_DELETE[@]+"${MODULE_DELETE[@]}"}; do rm "$DST/$p"; done
+# One line for the removals, whatever their number: a first sync on the version
+# that stopped shipping the skeleton's own test suites removes about a thousand.
+SKONLY_TOTAL=$((SKONLY_REMOVED_N + ${#SKONLY_GO[@]}))
+[ "$SKONLY_TOTAL" -eq 0 ] || echo "sync: removed $SKONLY_TOTAL file(s) the skeleton no longer ships to projects (its own test suites and fixtures, which run upstream only: docs/sync.md § A harness suite reads no file the project owns)"
 [ "$SKONLY_REMOVED" -eq 0 ] || echo "sync: check this project's own files for references to the removed paths (an old README linking the removed decisions file, say)"
 # A retired rendered path the lock never recorded (a template copy): the banner
 # alone says it is machine output.
