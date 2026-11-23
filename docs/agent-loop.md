@@ -409,11 +409,12 @@ the lane's group is `agent-lane`.
    still holds entries while `.maestro.yml` is absent or the unfilled template, and
    a `·` once it is filled. No conversion is automatic.
 2. **`../oss-skeleton/.skeleton/sync .`** refuses, writing nothing, while the
-   project holds a retired path, and prints the flag it wants.
+   project holds a retired path, and prints the flag it wants. A v1
+   `.skeleton/project.json` is refused first, before anything is written: make
+   its hand edit (`docs/project-json.md` § Earlier schemas, refused), then sync again.
    **`… sync --retire agent-lane .`** then deletes the owned and rendered files it
    can prove unchanged (the lane's scripts and suites, `agent-resync.yml`, the
-   rendered `agent-implement.yml`), migrates `.skeleton/project.json` from schema
-   v1 to v3 (`docs/project-json.md` § Earlier schemas, migrated), re-renders `gate.yml`, and
+   rendered `agent-implement.yml`), re-renders `gate.yml`, and
    lists the seeded leftovers: the three list files above, `agent-openrouter-models`,
    `agent-review-classes` and `agent-warmup.yml`.
 3. **Delete the seeded leftovers by hand.** `make harness` stays red

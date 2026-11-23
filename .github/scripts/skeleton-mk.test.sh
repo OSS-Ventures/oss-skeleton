@@ -409,6 +409,22 @@ for bad in '' '{' '{"version": 3}' '[]'; do
     check "…nor for a project.json that is ${bad:-missing}, which make harness reports instead" \
         '! grep -q "$TOOLCHAIN_MSG" <<<"$out"'
 done
+# doctor and a refused project.json: the renderer's own words in one ✗ line, the exit 1; a v3 file, none.
+V2_DOCTOR_MSG='`version` 2 predates schema 3: set `version` to 3; nothing else changes'
+printf '{"version": 2, "toolchain": {"profiles": {"base": [{"name": "x", "run": ["true"]}]}}}\n' > "$TMP/filled/.skeleton/project.json"
+inner "$TMP/filled" doctor
+check "make doctor prints a v2 project.json's refusal as a ✗ line and fails" \
+    '[ "$rc" != 0 ] && grep -qF "✗ render: .skeleton/project.json: version: $V2_DOCTOR_MSG" <<<"$out"'
+check "…and the same words as render validate" \
+    '[ "$(cd "$TMP/filled" && .skeleton/render validate --config .skeleton/project.json 2>&1)" = "render: .skeleton/project.json: version: $V2_DOCTOR_MSG" ]'
+printf '{"version": 1, "toolchain": {"profiles": {"base": []}}, "command_permissions": {}}\n' > "$TMP/filled/.skeleton/project.json"
+inner "$TMP/filled" doctor
+check "…a v1 file's, with its four keys" '[ "$rc" != 0 ] && grep -qF "✗ render:" <<<"$out" && grep -qF "delete \`command_permissions\` and the profiles" <<<"$out"'
+inner "$TMP/filled" skeleton-render
+check "make skeleton-render says the same and exits non-zero" '[ "$rc" != 0 ] && grep -qF "delete \`command_permissions\` and the profiles" <<<"$out"'
+printf '{"version": 3, "toolchain": {"profiles": {"base": [{"name": "x", "run": ["true"]}]}}}\n' > "$TMP/filled/.skeleton/project.json"
+inner "$TMP/filled" doctor
+check "…while a v3 file prints no schema line (must remain allowed)" '! grep -q "✗ render:" <<<"$out"'
 printf '%s\n' "$EMPTY_CONFIG" > "$TMP/unfilled/.skeleton/project.json"
 inner "$TMP/unfilled" doctor
 check "…nor while the gate is still unfilled" '! grep -q "$TOOLCHAIN_MSG" <<<"$out"'

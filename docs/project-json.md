@@ -18,35 +18,25 @@ which re-renders and compares, and the next sync would overwrite it anyway.
 `.skeleton/` is in the write boundary's deny core, so a Maestro run never edits
 the config the workflow is rendered from.
 
-### Earlier schemas, migrated
+### Earlier schemas, refused
 
-Schema v1 also carried the retired agent lane's keys: the `implementer`,
-`opencode` and `referee` profiles and `command_permissions`. The renderer
-refuses a v1 file (`version` 1 is the retired lane's schema) and a v2 file
-(`version` 2 predates `runs_on`, `shards`, `gate`, `preview`, `action_pins`, `docs_check`, `delivery` and `release_tags`), and the sync migrates both
-instead of leaving that to the project:
+A `version` 1 or 2 file is refused wherever the config is read (`render`, its
+`validate` and `migrate`, `make skeleton-render`, `make doctor`, the sync, its
+preview and `--check`, `--adopt-rendered`), by one check in the renderer, before
+anything is written. The message is the hand edit; no skeleton commit has to be
+hopped through:
 
-- **What it strips** is exactly those four keys, whatever they hold, and it sets
-  `version` to 3. `base` and `gate` stay as they were; the remainder must
-  validate as v3, so a malformed `base` or `gate` is refused, and a v1 `final`
-  or `fallback` profile or an unknown key still is. A v2 file loses nothing:
-  only `version` becomes 3.
-- **A v1 or v2 file that holds `runs_on`, `shards`, `gate`, `preview`, `action_pins`, `docs_check`, `delivery` or `release_tags` is refused**, since those
-  keys exist only from v3: set `version` to 3 by hand to use them.
-- **It is shown, never silent.** The rewrite is a generated write like the
-  merged settings: it is made before the first write, refused through a symlink,
-  rolled back on a failed move, and appears in the `git status` the sync prints
-  and in a report line naming each removed key (a v2 file's line says only
-  the version changed). The file is re-serialised with
-  two-space indent, so a hand-formatted one shows a whole-file diff. The file is
-  seeded (from `.skeleton/seeded/project.json`, the file a new project receives, not
-  this skeleton's own), so it is never in the lock.
-- **A v3 file comes back byte for byte** and prints nothing, so the migration
-  runs on every sync as a no-op once the project is on v3; a v3 file that does
-  not validate is refused.
-- **By hand**: `.skeleton/render migrate --config .skeleton/project.json` prints
-  the migrated file on stdout and the removed keys on stderr, one `removed
-  <json path>` line each, and exits 2 on a file it cannot migrate.
+- **v2**: set `version` to 3. Nothing else changes: v3 only adds optional keys.
+- **v1**: delete `command_permissions` and the profiles `implementer`,
+  `opencode` and `referee` from `toolchain.profiles` (the retired agent lane's
+  keys), then set `version` to 3. A `final` or `fallback` profile or an unknown
+  key is refused by name either way.
+- **Any other value** (`"2"`, `2.0`, `true`, `0`, `4`) is "`version` must be the
+  integer 3".
+- **A v3 file comes back byte for byte** from
+  `.skeleton/render migrate --config .skeleton/project.json`, which is the
+  sync's v3 validator, with an empty stderr; one that does not validate exits 2.
+  `make doctor` prints the refusal as a `✗` line and fails.
 
 ## `project.json`, field by field
 
@@ -56,7 +46,7 @@ described in its own rows below the profiles.
 
 | Key | Type | Required | Renders into | Meaning |
 | --- | ---- | -------- | ------------ | ------- |
-| `version` | integer, `3` | yes | nothing | `SCHEMA_VERSION`; a v1 or v2 file is migrated by the sync (§ Earlier schemas, migrated), any other value is refused |
+| `version` | integer, `3` | yes | nothing | `SCHEMA_VERSION`; a v1 or v2 file is refused with its hand edit (§ Earlier schemas, refused), any other value is refused |
 | `runs_on` | string | no | every job's `runs-on:` of `gate.yml`, but the small jobs `gate.small_runs_on` may move | one of `RUNS_ON_LABELS` (`ubuntu-latest`, `ubuntu-24.04`, `ubuntu-22.04`, `ubuntu-24.04-arm`) and nothing else: GitHub-hosted labels only, so a pull request's code never reaches a self-hosted host. Absent, `DEFAULT_RUNS_ON` (`ubuntu-latest`) |
 | `shards` | list of objects | no | `gate.yml`'s `gate-shard` matrix | one matrix leg per shard, at least one and at most `MAX_SHARDS`; absent, the one `gate` job runs `make all`. § Runners and shards |
 | `shards[].name` | string | yes | the leg's name and `matrix.shard` | matches `SHARD_NAME_RE`, unique among the shards |
