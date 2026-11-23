@@ -47,12 +47,12 @@
 # TAG_HARNESS, TAG_MAKE_ALL, TAG_PINS; for green alone GITHUB_REPOSITORY (else the origin URL), GITHUB_RUN_ID (a run
 # it excludes) and GH_TOKEN (else gh's login). No other variable is read, and none of them is fetched over a network:
 # the job's own checkout (fetch-depth: 0) is the fetch of main this reads.
-# Exit: 0 means yes; 1 means everything else, a usage error included, except that `newest` alone has two non-yes
-# answers: exit 1: no green tag among the nearest 20 (nothing to deploy), no release_tags block on origin/main (the
+# Exit: 0 means yes; 1 means everything else, a usage error included, except that `newest` and `forward` have two non-yes
+# answers (for `forward`, see its paragraph; for `newest`): exit 1: no green tag among the nearest 20 (nothing to deploy), no release_tags block on origin/main (the
 # module turned off), a kind origin/main's declaration does not accept, or a usage error; exit 2, nothing on stdout: a
 # nearer tag or the means of listing the tags could not be read (a failed call, an invalid or unreadable declaration
 # on origin/main, origin/main moved since the checkout fetched it: a retry clears it); a deploy must fail, not skip.
-# `forward` has exit 2 too, for a different cause (see its paragraph). `green` never exits 2. Each cause goes to stderr as
+# `green` never exits 2. Each cause goes to stderr as
 # `::error::<cause>`, or as `  note: <cause>` while QUIET is non-empty. A pushed name appears in a message only
 # after it is classified. Any doubt is a no. Needs bash, git, jq and python3, plus make for verdict.
 set -uo pipefail
@@ -438,7 +438,8 @@ cmd_newest() {
 # chain_pos <sha>: its line in CHAIN (1 is main's tip); exit 1 when it is not on the chain.
 chain_pos() {
   local p
-  p=$(grep -nFx -- "$1" <<< "$CHAIN" | sed -n '1s/:.*//p')
+  # A process substitution, not a here-string: bash 3.2 backs a here-string with a temporary file.
+  p=$(grep -nFx -- "$1" < <(printf '%s\n' "$CHAIN") | sed -n '1s/:.*//p')
   [[ -n $p ]] && echo "$p"
 }
 

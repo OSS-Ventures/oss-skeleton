@@ -970,11 +970,12 @@ newest_cases() {
 
 # fwd <name> <exit> <sha> <serving> [more args]: `forward` in the work tree (or $CIDIR), no token: the exact exit, an
 # empty stdout and no gh call. The cause stays in $tmp/gerr.
+FWDENV=()
 fwd() {
   local n=$1 want=$2 rc
   shift 2
   : > "$tmp/ghlog"
-  cienv "${BASE[@]}" -- forward "$@" > "$tmp/gout" 2> "$tmp/gerr"; rc=$?
+  cienv "${BASE[@]}" ${FWDENV[@]+"${FWDENV[@]}"} -- forward "$@" > "$tmp/gout" 2> "$tmp/gerr"; rc=$?
   [[ $rc -eq $want ]] || fail "forward $n: expected exit $want (got $rc): $(cat "$tmp/gerr")"
   [[ ! -s $tmp/gout ]] || fail "forward $n: stdout not empty: $(cat "$tmp/gout")"
   nocalls "forward $n"
@@ -990,9 +991,9 @@ forward_cases() {
   # ---- older is refused, equal and newer pass ----
   fwd "c2 over c3" 1 "$c2" "$c3"; fwdwhy "c2 over c3" "older"
   fwd "c3 over c2" 0 "$c3" "$c2"
-  fwd "c1 over c3 (two behind)" 1 "$c1" "$c3"
+  fwd "c1 over c3 (two behind)" 1 "$c1" "$c3"; fwdwhy "c1 over c3" "older"
   fwd "c3 over c3 (equal)" 0 "$c3" "$c3"
-  fwd "c2 over m1 (behind a merge)" 1 "$c2" "$m1"
+  fwd "c2 over m1 (behind a merge)" 1 "$c2" "$m1"; fwdwhy "c2 over m1" "older"
   fwd "m1 over c2" 0 "$m1" "$c2"
   fwd "c3 over m1" 0 "$c3" "$m1"
 
@@ -1028,6 +1029,13 @@ forward_cases() {
   fwd "in service newer than the fetch" 2 "$c2" "$c3"
   fwd "same ref, c2 over c1" 0 "$c2" "$c1"
   g update-ref refs/remotes/origin/main "$c3"
+
+  # ---- no writable temporary directory (bash 3.2 backs a here-string with a temp file) ----
+  mkdir -p "$tmp/ro" "$tmp/rw"; chmod 500 "$tmp/ro"
+  FWDENV=("TMPDIR=$tmp/ro"); fwd "unwritable TMPDIR, newer" 0 "$c3" "$c2"; fwd "unwritable TMPDIR, older" 1 "$c2" "$c3"
+  FWDENV=("TMPDIR=/nonexistent"); fwd "TMPDIR=/nonexistent, newer" 0 "$c3" "$c2"; fwd "TMPDIR=/nonexistent, older" 1 "$c2" "$c3"
+  FWDENV=("TMPDIR=$tmp/rw"); fwd "writable TMPDIR, newer" 0 "$c3" "$c2"; fwd "writable TMPDIR, older" 1 "$c2" "$c3"
+  FWDENV=(); chmod 700 "$tmp/ro"
 
   # ---- arguments ----
   fwd "no argument" 1
