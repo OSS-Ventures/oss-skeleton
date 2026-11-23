@@ -1,66 +1,99 @@
 #!/bin/bash
-# project.json schema migration — one part of the self-check for .skeleton/sync; the helpers are in sync.test.lib.sh.
+# project.json schema refusal — one part of the self-check for .skeleton/sync; the helpers are in sync.test.lib.sh.
 # Run: bash .skeleton/sync-migrate.test.sh
 
 source "$(dirname "${BASH_SOURCE[0]}")/sync.test.lib.sh"
 
-echo "skeleton sync (project.json schema migration)"
+echo "skeleton sync (project.json schema refusal)"
 
-# --- project.json schema v1 and v2 are migrated to v3, as a generated write --------
-# The lane's keys go, the rest is the project's. The migration is the
-# renderer's (`render migrate`), generated before any write and staged like the
-# other generated files.
+
+# --- project.json schema v1 and v2 are refused before any write -----------------------
+# The renderer refuses them (`render migrate`, the sync's v3 validator, through `_check_version`); the sync
+# wraps its message and writes nothing. The hand edit is in the message, so the file is the project's to fix.
 V1_LANE='{"version": 1, "toolchain": {"profiles": {"base": [{"name": "Install", "run": ["make deps"]}], "implementer": [{"run": ["x"]}], "opencode": [], "referee": []}}, "command_permissions": {"test": ["make test"]}}'
+V2_FILLED='{"version": 2, "toolchain": {"profiles": {"base": [{"name": "Install", "run": ["make deps"]}]}}}'
+V2_EDITED='{"version": 2, "toolchain": {"profiles": {"base": [{"name": "Our own install", "run": ["make ours"]}]}}}'
+V2_MSG='`version` 2 predates schema 3: set `version` to 3; nothing else changes'
+V1_MSG='delete the top-level `command_permissions`, and the profiles `implementer`, `opencode` and `referee` from `toolchain.profiles`, then set `version` to 3'
+REFUSED='is refused by the schema; nothing was written'
+# refused_project <name> <json> — a project holding that file, committed.
+refused_project() {
+    make_gen_skeleton; make_project
+    mkdir -p "$TMP/proj/.skeleton" && printf '%s\n' "$2" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
+}
+refused_project v1 "$V1_LANE"
+SYNC "$TMP/proj"; rc=$?
+check "a sync of a project holding a v1 file is refused with the hand edit, naming no skeleton commit" \
+    '[ $rc -ne 0 ] && grep -qF "$REFUSED" "$TMP/out" && grep -qF "$V1_MSG" "$TMP/out" && ! grep -q "[0-9a-f]\{40\}" "$TMP/out"'
+check "…and nothing was written, the file untouched" \
+    'untouched && [ ! -e "$TMP/proj/wf" ] && [ ! -e "$TMP/proj/.skeleton/lock" ] && grep -q "\"version\": 1" "$TMP/proj/.skeleton/project.json"'
+SYNC --preview "$TMP/proj"; rc=$?
+check "…and so is its preview, with the same words" '[ $rc -ne 0 ] && grep -qF "$V1_MSG" "$TMP/out" && untouched'
+refused_project v2 "$V2_FILLED"
+SYNC "$TMP/proj"; rc=$?
+check "a sync of a project holding a v2 file is refused with the one-line hand edit" \
+    '[ $rc -ne 0 ] && grep -qF "$REFUSED" "$TMP/out" && grep -qF "$V2_MSG" "$TMP/out" && untouched && [ ! -e "$TMP/proj/wf" ]'
+refused_project v2shards '{"version": 2, "toolchain": {"profiles": {"base": []}}, "shards": [{"name": "a", "targets": ["lint"]}]}'
+SYNC "$TMP/proj"; rc=$?
+check "a v2 file already holding shards gets the version refusal alone, not an unknown-key message, and nothing is written" \
+    '[ $rc -ne 0 ] && grep -qF "$V2_MSG" "$TMP/out" && ! grep -q "unknown key" "$TMP/out" && untouched && [ ! -e "$TMP/proj/wf" ]'
+refused_project v3shards '{"version": 3, "toolchain": {"profiles": {"base": []}}, "shards": [{"name": "a", "targets": ["lint"]}]}'
+SYNC "$TMP/proj"; rc=$?
+check "…while the same file at version 3 syncs (must remain allowed)" '[ $rc -eq 0 ] && [ -f "$TMP/proj/wf/a.yml" ]'
+refused_project v4 '{"version": 4, "toolchain": {"profiles": {"base": []}}}'
+SYNC "$TMP/proj"; rc=$?
+check "a version other than 3 keeps the plain integer message" \
+    '[ $rc -ne 0 ] && grep -qF "must be the integer 3" "$TMP/out" && ! grep -q "predates" "$TMP/out" && untouched'
+refused_project extra '{"version": 3, "toolchain": {"profiles": {"base": []}}, "extra": 1}'
+SYNC "$TMP/proj"; rc=$?
+check "a v3 file with an unknown top-level key is refused, naming it" \
+    '[ $rc -ne 0 ] && grep -qF "$REFUSED" "$TMP/out" && grep -q "extra" "$TMP/out"'
+check "and nothing was written, the file untouched" '[ -z "$(git -C "$TMP/proj" status --porcelain)" ] && [ ! -e "$TMP/proj/wf" ]'
+
+# The sync names a retired group before it reads the config: a v1 project holding one is told the group first,
+# and `--retire` then meets the v1 refusal. Nothing is written either way.
+make_gen_skeleton
+printf 'owned tools/old.sh\n' >> "$TMP/skel/.skeleton/manifest"; printf 'a\n' > "$TMP/skel/tools/old.sh"; commit_all "$TMP/skel"
+make_project; SYNC "$TMP/proj"; commit_all "$TMP/proj"
+git -C "$TMP/skel" rm -q tools/old.sh
+sed -i.bak '/tools\/old.sh/d' "$TMP/skel/.skeleton/manifest" && rm "$TMP/skel/.skeleton/manifest.bak"
+printf '# header\n\ng owned tools/old.sh\n' > "$TMP/skel/.skeleton/retired"; commit_all "$TMP/skel"
+printf '%s\n' "$V1_LANE" > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a v1 project holding a retired group is told the group first, with its flag, nothing written" \
+    '[ $rc -ne 0 ] && grep -q "g: tools/old.sh" "$TMP/out" && grep -q -- "--retire g" "$TMP/out" && ! grep -qF "$V1_MSG" "$TMP/out" && untouched'
+SYNC --retire g "$TMP/proj"; rc=$?
+check "…and with --retire the same project meets the v1 refusal, nothing written" \
+    '[ $rc -ne 0 ] && grep -qF "$V1_MSG" "$TMP/out" && untouched && [ -f "$TMP/proj/tools/old.sh" ]'
+
+# --check names a v2 file the same way and writes nothing; a v3 project is green.
 make_gen_skeleton; make_project
-printf '%s\n' "$FILLED_JSON" > "$TMP/v3-equivalent.json"
-mkdir -p "$TMP/proj/.skeleton" && printf '%s\n' "$V1_LANE" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
-SYNC "$TMP/proj"; rc=$?
-check "a v1 project.json with the lane's keys is migrated by a sync" \
-    '[ $rc -eq 0 ] && grep -q "\"version\": 3" "$TMP/proj/.skeleton/project.json" && ! grep -q "command_permissions\|implementer\|opencode\|referee" "$TMP/proj/.skeleton/project.json"'
-check "git status shows the rewritten file as modified" \
-    'git -C "$TMP/proj" status --short | grep -q "^ M .skeleton/project.json$"'
-check "the report names the rewrite and each of the four removed keys" \
-    'grep -q "sync: .skeleton/project.json: schema v1 rewritten to v3" "$TMP/out" && grep -q "removed command_permissions" "$TMP/out" && grep -q "removed toolchain.profiles.implementer" "$TMP/out" && grep -q "removed toolchain.profiles.opencode" "$TMP/out" && grep -q "removed toolchain.profiles.referee" "$TMP/out"'
-rm -rf "$TMP/eq-out"; mkdir -p "$TMP/eq-out"
-"$TMP/skel/.skeleton/render" --template-dir "$TMP/skel/.skeleton/templates" --config "$TMP/v3-equivalent.json" --output-dir "$TMP/eq-out"
-check "the rendered output is what the v3 equivalent renders" 'cmp -s "$TMP/eq-out/wf/a.yml" "$TMP/proj/wf/a.yml"'
+mkdir -p "$TMP/proj/.skeleton" && printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
 CHECK; rc=$?
-check "--check is green after the migration" '[ $rc -eq 0 ]'
-commit_all "$TMP/proj"
-SYNC "$TMP/proj"; rc=$?
-check "a second sync prints no migration line and changes nothing" \
-    '[ $rc -eq 0 ] && ! grep -q "schema v1 rewritten" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
-printf '%s\n' "$V1_LANE" > "$TMP/proj/.skeleton/project.json"
+check "--check is green on a v3 project (must remain allowed)" '[ $rc -eq 0 ]'
+printf '%s\n' "$V2_FILLED" > "$TMP/proj/.skeleton/project.json"
 CHECK; rc=$?
-check "a v1 file restored by hand makes --check fail, naming project.json" \
-    '[ $rc -ne 0 ] && grep -q "project.json" "$TMP/out"'
+check "--check on a project whose file went back to v2 fails with the same text" \
+    '[ $rc -ne 0 ] && grep -qF "$V2_MSG" "$TMP/out" && [ "$(git -C "$TMP/proj" status --porcelain)" = " M .skeleton/project.json" ]'
 git -C "$TMP/proj" checkout -q -- .skeleton/project.json
 
-make_gen_skeleton; make_project
-mkdir -p "$TMP/proj/.skeleton" && printf '%s\n' '{"version": 1, "toolchain": {"profiles": {"base": []}}, "extra": 1}' > "$TMP/proj/.skeleton/project.json"
-commit_all "$TMP/proj"
+# A template copy whose project.json the project edited is kept as its own, and so refused at v2; an untouched
+# file of an older skeleton commit is the skeleton's, and the seed replaces it before the refusal could speak.
+make_gen_skeleton
+printf '%s\n' "$V2_FILLED" > "$TMP/skel/.skeleton/project.json"; commit_all "$TMP/skel"
+rm -rf "$TMP/proj"; mkdir -p "$TMP/proj"
+git -C "$TMP/skel" archive HEAD | tar -xf - -C "$TMP/proj"; git_q "$TMP/proj" init -q; commit_all "$TMP/proj"
+printf '%s\n' "$PH_JSON" > "$TMP/skel/.skeleton/project.json"; commit_all "$TMP/skel"
 SYNC "$TMP/proj"; rc=$?
-check "a v1 file with an unknown top-level key is refused, naming it" \
-    '[ $rc -ne 0 ] && grep -q "not valid schema v1, v2 or v3" "$TMP/out" && grep -q "extra" "$TMP/out"'
-check "and nothing was written, the file untouched" \
-    '[ -z "$(git -C "$TMP/proj" status --porcelain)" ] && [ ! -e "$TMP/proj/wf" ] && grep -q "\"version\": 1" "$TMP/proj/.skeleton/project.json"'
-
-# A v2 file becomes v3 whole: only the version changes, and the report says so.
-V2_FILLED='{"version": 2, "toolchain": {"profiles": {"base": [{"name": "Install", "run": ["make deps"]}]}}}'
-make_gen_skeleton; make_project
-mkdir -p "$TMP/proj/.skeleton" && printf '%s\n' "$V2_FILLED" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
+check "an untouched older skeleton v2 file in a template copy is replaced by the seed, exit 0 (must remain allowed)" \
+    '[ $rc -eq 0 ] && cmp -s "$TMP/skel/.skeleton/seeded/project.json" "$TMP/proj/.skeleton/project.json" && grep -q "replaced by the seed" "$TMP/out"'
+rm -rf "$TMP/proj"; mkdir -p "$TMP/proj"
+git -C "$TMP/skel" archive HEAD | tar -xf - -C "$TMP/proj"; git_q "$TMP/proj" init -q
+printf '%s\n' "$V2_EDITED" > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
 SYNC "$TMP/proj"; rc=$?
-check "a v2 project.json is migrated to v3 by a sync, base and gate untouched" \
-    '[ $rc -eq 0 ] && grep -q "\"version\": 3" "$TMP/proj/.skeleton/project.json" && grep -q "make deps" "$TMP/proj/.skeleton/project.json" && ! grep -q "\"version\": 2" "$TMP/proj/.skeleton/project.json"'
-check "the report says v2 was rewritten to v3, only the version changed, and names the new optional keys" \
-    'grep -q "sync: .skeleton/project.json: schema v2 rewritten to v3 — only the version changed" "$TMP/out" && grep -q "runs_on and shards" "$TMP/out" && ! grep -q "removed " "$TMP/out"'
-check "the rendered output is what the v3 equivalent renders" 'cmp -s "$TMP/eq-out/wf/a.yml" "$TMP/proj/wf/a.yml"'
-CHECK; rc=$?
-check "--check is green after the v2 migration" '[ $rc -eq 0 ]'
-commit_all "$TMP/proj"
-SYNC "$TMP/proj"; rc=$?
-check "a second sync prints no migration line and changes nothing" \
-    '[ $rc -eq 0 ] && ! grep -q "schema v. rewritten" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+check "a template copy whose v2 project.json the project edited is refused with the hand edit, nothing written" \
+    '[ $rc -ne 0 ] && grep -qF "$V2_MSG" "$TMP/out" && untouched && [ ! -e "$TMP/proj/.skeleton/lock" ]'
 
 # A v3 file with shards and a runner is the project's: never rewritten, byte for byte.
 V3_SHARDED='{"version": 3, "runs_on": "ubuntu-24.04", "toolchain": {"profiles": {"base": [{"name": "Install", "run": ["make deps"]}]}}, "shards": [{"name": "a", "targets": ["lint"]}]}'
@@ -73,11 +106,6 @@ mkdir -p "$TMP/v3-out"; printf '%s\n' "$V3_SHARDED" > "$TMP/v3-sharded.json"
 "$TMP/skel/.skeleton/render" --template-dir "$TMP/skel/.skeleton/templates" --config "$TMP/v3-sharded.json" --output-dir "$TMP/v3-out"
 check "…and renders what that v3 file renders" 'cmp -s "$TMP/v3-out/wf/a.yml" "$TMP/proj/wf/a.yml"'
 make_gen_skeleton; make_project
-mkdir -p "$TMP/proj/.skeleton" && printf '%s\n' '{"version": 2, "toolchain": {"profiles": {"base": []}}, "shards": [{"name": "a", "targets": ["lint"]}]}' > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
-SYNC "$TMP/proj"; rc=$?
-check "a v2 file already holding shards is refused, naming the key, and nothing is written" \
-    '[ $rc -ne 0 ] && grep -q "shards" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ] && [ ! -e "$TMP/proj/wf" ]'
-make_gen_skeleton; make_project
 mkdir -p "$TMP/proj/.skeleton" && printf '%s\n' '{"version": 3, "toolchain": {"profiles": {"base": []}}, "shards": [{"name": "a", "targets": ["all"]}]}' > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
 SYNC "$TMP/proj"; rc=$?
 check "a v3 file with a shard naming all is refused, nothing written" \
@@ -87,25 +115,30 @@ make_gen_skeleton; make_project
 mkdir -p "$TMP/proj/wf" "$TMP/proj/.skeleton" && printf 'name: a\nsteps: our own toolchain\n' > "$TMP/proj/wf/a.yml"
 printf '%s\n' "$V1_LANE" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
 "$TMP/skel/.skeleton/sync" --adopt-rendered "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
-check "--adopt-rendered with a v1 file migrates it, then adopts what the migrated file renders" \
-    '[ $rc -eq 0 ] && grep -q "make deps" "$TMP/proj/wf/a.yml" && grep -q "\"version\": 3" "$TMP/proj/.skeleton/project.json" && grep -q "schema v1 rewritten" "$TMP/out" && grep -qxF "sync: wf/a.yml: hand-kept, replaced by what .skeleton/project.json renders" "$TMP/out"'
+check "--adopt-rendered with a v1 file is refused before adopting anything, with the hand edit" \
+    '[ $rc -ne 0 ] && grep -qF "$V1_MSG" "$TMP/out" && untouched && grep -q "our own toolchain" "$TMP/proj/wf/a.yml"'
+printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --adopt-rendered "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "…while --adopt-rendered with a v3 file adopts what it renders (must remain allowed)" \
+    '[ $rc -eq 0 ] && grep -q "make deps" "$TMP/proj/wf/a.yml" && grep -qxF "sync: wf/a.yml: hand-kept, replaced by what .skeleton/project.json renders" "$TMP/out"'
+
 
 make_gen_skeleton; make_project
 SYNC "$TMP/proj"; rc=$?
-check "an absent project.json is seeded as v3, with no migration line" \
-    '[ $rc -eq 0 ] && grep -q "\"version\": 3" "$TMP/proj/.skeleton/project.json" && ! grep -q "schema v. rewritten" "$TMP/out"'
+check "an absent project.json is seeded as v3," \
+    '[ $rc -eq 0 ] && grep -q "\"version\": 3" "$TMP/proj/.skeleton/project.json"'
 commit_all "$TMP/proj"
 printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json" && RERENDER && commit_all "$TMP/proj"
 SYNC "$TMP/proj"; rc=$?
 check "a v3 project syncs with no project.json line and no change to it" \
-    '[ $rc -eq 0 ] && ! grep -q "schema v. rewritten" "$TMP/out" && ! grep -q "project.json" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain -- .skeleton/project.json)" ]'
+    '[ $rc -eq 0 ] && ! grep -q "project.json" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain -- .skeleton/project.json)" ]'
 
 make_gen_skeleton; make_project
-mkdir -p "$TMP/proj/.skeleton" "$TMP/elsewhere-pj" && printf '%s\n' "$V1_LANE" > "$TMP/elsewhere-pj/project.json"
+mkdir -p "$TMP/proj/.skeleton" "$TMP/elsewhere-pj" && printf '%s\n' "$FILLED_JSON" > "$TMP/elsewhere-pj/project.json"
 ln -s ../../elsewhere-pj/project.json "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
 SYNC "$TMP/proj"; rc=$?
-check "a symlinked v1 project.json is refused before the migration writes, the target untouched" \
-    '[ $rc -ne 0 ] && grep -q symlink "$TMP/out" && grep -q "\"version\": 1" "$TMP/elsewhere-pj/project.json"'
+check "a symlinked project.json is refused before anything is written, the target untouched" \
+    '[ $rc -ne 0 ] && grep -q symlink "$TMP/out" && [ "$(cat "$TMP/elsewhere-pj/project.json")" = "$FILLED_JSON" ]'
 
 # A move failing half-way: the moves already made are undone, nothing is left.
 make_gen_skeleton; make_project
@@ -211,7 +244,7 @@ make_features_skeleton; make_project
 mkdir -p "$TMP/proj/.skeleton"; write_block "$TMP/proj/.skeleton/project.json" ""; commit_all "$TMP/proj"
 SYNC "$TMP/proj"; rc=$?
 check "a block that answered every module but the newest stops the sync on that module question" \
-    '[ $rc -ne 0 ] && grep -q "have no answer" "$TMP/out" && grep -qF "$LAST (new)" "$TMP/out" && grep -qF "[nouveau] $LAST" "$TMP/out" && ! grep -q "not valid schema" "$TMP/out"'
+    '[ $rc -ne 0 ] && grep -q "have no answer" "$TMP/out" && grep -qF "$LAST (new)" "$TMP/out" && grep -qF "[nouveau] $LAST" "$TMP/out" && ! grep -q "refused by the schema" "$TMP/out"'
 check "and that sync wrote nothing" 'untouched && [ ! -e "$TMP/proj/wf" ]'
 SYNC --preview --features-from "$TMP/all-answers.json" "$TMP/proj"; rc=$?
 check "a preview with answers over every module lists what the sync would write" \
@@ -227,12 +260,25 @@ sys.exit(0 if json.load(open(sys.argv[2]))[\"features\"] == want else 1)" "$CAT_
 CHECK; rc=$?
 check "--check is clean after that sync" '[ $rc -eq 0 ]'
 
+# The preview says whether the seed is used apart from whether the file is written: a project's own v3 file that
+# the module answers rewrite is written, and the seed is not used, as the real sync does.
+make_features_skeleton
+rm -rf "$TMP/proj"; mkdir -p "$TMP/proj"
+git -C "$TMP/skel" archive HEAD | tar -xf - -C "$TMP/proj"; git_q "$TMP/proj" init -q
+printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+SYNC --preview --features-from "$TMP/all-answers.json" "$TMP/proj"; rc=$?
+check "the preview of a project-owned file the module answers rewrite says it would write it, not keep it, and that the seed is not used" \
+    '[ $rc -eq 0 ] && grep -q "would write: .skeleton/project.json (the module answers recorded)" "$TMP/out" && ! grep -q "would keep: .skeleton/project.json" "$TMP/out" && grep -q "note: .skeleton/project.json is the project.s own.*the seed is not used" "$TMP/out" && untouched'
+SYNC --features-from "$TMP/all-answers.json" "$TMP/proj"; rc=$?
+check "…as the real sync does: the answers recorded, the project's own steps kept, the seed not used" \
+    '[ $rc -eq 0 ] && grep -q "make deps" "$TMP/proj/.skeleton/project.json" && grep -q "\"features\"" "$TMP/proj/.skeleton/project.json" && grep -q "kept .skeleton/project.json as the project.s own (the seed was not used" "$TMP/out"'
+
 # What stays refused: an unknown module beside the partial block.
 make_features_skeleton; make_project
 mkdir -p "$TMP/proj/.skeleton"; write_block "$TMP/proj/.skeleton/project.json" 'b["zzz"] = {"on": True, "rev": 1}'; commit_all "$TMP/proj"
 SYNC "$TMP/proj"; rc=$?
-check "a block naming an unknown module is still refused as an invalid schema, and nothing is written" \
-    '[ $rc -ne 0 ] && grep -q "not valid schema v1, v2 or v3" "$TMP/out" && grep -q "unknown module" "$TMP/out" && untouched'
+check "a block naming an unknown module is still refused by the schema, and nothing is written" \
+    '[ $rc -ne 0 ] && grep -q "is refused by the schema" "$TMP/out" && grep -q "unknown module" "$TMP/out" && untouched'
 
 # A module turned off while the config still holds the block it owns: refused before any write, by the sync and by its preview.
 RT_PROJECT='{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"workflow": ".github/workflows/gate.yml", "kinds": ["production"], "required_jobs": ["tag verdict"]}}'
@@ -273,8 +319,8 @@ check "…and sync --check says the same" '[ $rc -ne 0 ] && grep -qF "remove the
 check "standalone render migrate refuses the stored off answer beside the block, as render validate does" \
     '[ $rc -ne 0 ] && grep -qF "answer \`release-tags\` on" "$TMP/out"'
 SYNC "$TMP/proj"; rc=$?
-check "the plain sync, with no answers to apply, refuses it at the migration step, writing nothing" \
-    '[ $rc -ne 0 ] && grep -qF "is not valid schema" "$TMP/out" && grep -qF "answer \`release-tags\` on" "$TMP/out" && untouched'
+check "the plain sync, with no answers to apply, refuses it at the validation step, writing nothing" \
+    '[ $rc -ne 0 ] && grep -qF "is refused by the schema" "$TMP/out" && grep -qF "answer \`release-tags\` on" "$TMP/out" && untouched'
 SYNC --features-from "$TMP/tags-on.json" "$TMP/proj"; rc=$?
 check "a stored off answer beside the block, answered on in the same sync, goes through (remedy one)" \
     '[ $rc -eq 0 ] && grep -q "\"release-tags\": {" "$TMP/proj/.skeleton/project.json" && python3 -I -c "import json,sys; sys.exit(not json.load(open(sys.argv[1]))[\"features\"][\"release-tags\"][\"on\"])" "$TMP/proj/.skeleton/project.json"'

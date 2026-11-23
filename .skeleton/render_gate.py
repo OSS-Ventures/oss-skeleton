@@ -52,7 +52,6 @@ SHARD_REQUIRED_KEYS = ("name", "targets")
 SHARD_PROFILE = "profile"
 SHARD_KEYS = SHARD_REQUIRED_KEYS + (SHARD_PROFILE,)
 GATE_BLOCK = "gate"
-V3_TOP_KEYS = ("runs_on", "shards", GATE_BLOCK)
 # One matrix leg per shard, and GitHub refuses a matrix of more than 256: held well under it.
 MAX_SHARDS = 64
 # The `gate` block's switches, each `false` when absent, so a project that sets none keeps its bytes.

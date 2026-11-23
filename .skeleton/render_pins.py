@@ -25,7 +25,6 @@ import argparse
 import datetime
 import importlib.machinery
 import importlib.util
-import json
 import os
 import re
 import sys
@@ -35,8 +34,9 @@ _fail = _check_text = _require_object = _require_list = _refuse_unknown = None
 
 def bind(host):
     """Take the renderer's shared helpers; called once, before `validate_action_pins`."""
-    global _fail, _check_text, _require_object, _require_list, _refuse_unknown
+    global _fail, _check_text, _require_object, _require_list, _refuse_unknown, _check_version
     _fail = host["_fail"]
+    _check_version = host["_check_version"]
     _check_text = host["check_text"]
     _require_object = host["_require_object"]
     _require_list = host["_require_list"]
@@ -49,7 +49,6 @@ ENTRY_KEYS = ("org", "accepted_by", "accepted_on", "reason")
 # A GitHub owner name: alphanumerics and hyphens, not starting with a hyphen, at most 39 characters.
 ORG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
-REQUIRED_VERSION = 3
 EXIT_OK, EXIT_ERROR = 0, 2
 
 
@@ -134,10 +133,7 @@ def accepted_orgs(render, path):
     _require_object(data, path, "(top level)")
     if BLOCK not in data:
         return ()
-    version = data.get("version")
-    if type(version) is not int or version != REQUIRED_VERSION:
-        _fail(path, BLOCK, "`%s` needs `version` %d, and this file is version %s: run the skeleton's "
-                           "`.skeleton/sync` first" % (BLOCK, REQUIRED_VERSION, json.dumps(version)))
+    _check_version(data, path)
     return validate_action_pins(data[BLOCK], path)
 
 
