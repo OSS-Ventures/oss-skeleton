@@ -290,7 +290,7 @@ it printed, coverage included; never report a gate you did not run.
 
 **`PARALLEL` is the project's whole say over `make all`**: plain target names, at least one, never `all`, none that contends for a real resource; what the gate needs goes in `PARALLEL`, never in an extension of `all`.
 
-**`make all` runs the harness in Docker when available, else natively for a project with no suite of its own, else it refuses.** Native `make harness` is a diagnostic, never the gate; where `make all` cannot run, CI is, at ready.
+**`make all` runs the harness natively on Linux, else in Docker, else natively for a project with no suite of its own, else refuses.** Native `make harness` is a diagnostic, never the gate; where it cannot run, CI is, at ready.
 The `land` skill says how. <!-- module:pipeline -->
 
 **CI calls `make all` too**, never a re-listing of its steps, and hands the guard suites to its required `make harness` job; shards partition `PARALLEL` exactly (`docs/project-json.md` § Runners and shards). It does not live in a Git hook: if discipline fails, the fix is a CI job that blocks the merge.
