@@ -94,6 +94,11 @@ def guarded(doc, jid):
     return bool(needs) and all(guarded(doc, n) for n in needs)
 
 
+def opted_out_of(config):
+    block = config["release_tags"]
+    return bool(block and block["skip_on_demand_flake_check"])
+
+
 def granted_of(config):
     block = config["release_tags"]
     return bool(block and block["on_demand_packages_token"])
@@ -296,11 +301,16 @@ FLAKE_RUN_PARTS = ("make -s flake-ready", 'make flake-check SKELETON_FLAKE_BASE=
                    "flake check skipped")
 
 
+OPTOUT_NOTICE = "flake check not run on demand: release_tags.skip_on_demand_flake_check (.skeleton/project.json); the local gate runs it"
+
+
 def flake_problems(jobs, config):
     """The gate job (the first leg alone under shards) re-runs the tests the pull request adds or changes before its gate
     run, on a full-history checkout, skipping only when flake-ready refuses; its failure fails the job post waits on."""
     jid = "gate-shard" if config["shards"] else "gate"
     st = steps(jobs[jid])
+    if opted_out_of(config):  # gate-on-demand-optout.test.sh holds that render's flake rules
+        return []
     flakes = [i for i, s in enumerate(st) if "make flake-check" in str(s.get("run", ""))]
     if len(flakes) != 1:
         return ["job %s does not run the flake check in exactly one step" % jid]
@@ -335,7 +345,7 @@ def candidate_problems(jid, job, packages_granted=False):
         at = 1
     else:
         runs = [i for i, s in enumerate(st) if s.get("run") in ("make all", "make gate-shard") or COVER_ENV in (s.get("env") or {})
-                or "make flake-check" in str(s.get("run", ""))]
+                or "make flake-check" in str(s.get("run", "")) or OPTOUT_NOTICE in str(s.get("run", ""))]
         at = runs[0] - 1 if runs else 1
     verify = st[at] if 0 <= at < len(st) else {}
     if '"$(git rev-parse HEAD)" != "$TESTED_SHA"' not in verify.get("run", "") or (verify.get("env") or {}) != {"TESTED_SHA": "${{ needs.resolve.outputs.sha }}"}:
