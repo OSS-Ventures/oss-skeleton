@@ -1591,7 +1591,7 @@ loader.exec_module(mod)
 used = set()
 # Only the on-demand slots may be exercised by a real template (gate-on-demand.yml has no fixture twin);
 # every other slot must appear in a fixture template.
-REAL_OK = re.compile(r"on-demand-gate-head|toolchain-on-demand|on-demand-gate-run|on-demand-aggregate|on-demand-packages-skip|on-demand-fetch-depth")
+REAL_OK = re.compile(r"on-demand-gate-head|toolchain-on-demand|on-demand-gate-run|on-demand-aggregate|on-demand-packages-skip")
 for roots, only in ((sys.argv[2:4], None), (sys.argv[4:], REAL_OK)):
     for d, _, files in (entry for root in roots for entry in os.walk(root)):
         for f in files:

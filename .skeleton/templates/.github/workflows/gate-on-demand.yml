@@ -91,7 +91,7 @@ jobs:
         with:
           ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
-          # oss-skeleton:insert on-demand-fetch-depth
+          fetch-depth: 0
       - id: targets
         name: Is the gate filled in?
         run: |

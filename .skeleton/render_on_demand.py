@@ -50,10 +50,6 @@ def toolchain_lines(config):
     return _HOST["gate_toolchain_lines"](config, _HOST["ROLE_IF"]["gate"], token=_granted(config))
 
 
-def fetch_depth_lines(config):  # the full history only the flake step's merge-base needs
-    return () if _HOST["TAGS"].skip_on_demand_flake_check(config) else ("fetch-depth: 0",)
-
-
 def _flake_lines(config, condition):
     """`make flake-check` on HEAD's merge-base with the default branch, skipped with a notice when flake-ready refuses; with the opt-out, one step saying none ran."""
     if _HOST["TAGS"].skip_on_demand_flake_check(config):

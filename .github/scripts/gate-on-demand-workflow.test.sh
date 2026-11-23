@@ -304,29 +304,13 @@ FLAKE_RUN_PARTS = ("make -s flake-ready", 'make flake-check SKELETON_FLAKE_BASE=
 OPTOUT_NOTICE = "flake check not run on demand: release_tags.skip_on_demand_flake_check (.skeleton/project.json); the local gate runs it"
 
 
-def optout_problems(jid, st, config):
-    """release_tags.skip_on_demand_flake_check: no step runs a test, one step says so, and the checkout is the shallow one."""
-    out = []
-    if any("flake-check" in str(s.get("run", "")) or "flake-ready" in str(s.get("run", "")) for s in st):
-        out.append("job %s runs the flake check although the project opted out" % jid)
-    notices = [s for s in st if OPTOUT_NOTICE in str(s.get("run", ""))]
-    want = READY + (" && matrix.shard == '%s'" % config["shards"][0][0] if config["shards"] else "")
-    if any(s.get("name") == "Flake check" for s in st) or [s.get("name") for s in notices] != ["Flake check not run"]:
-        out.append("the opted-out gate job has a step named `Flake check`, or its notice step is not named `Flake check not run`")
-    if len(notices) != 1 or notices[0].get("if") != want:
-        out.append("the opt-out is not announced by exactly one step, on the flake check's condition")
-    if "fetch-depth" in (st[0].get("with") or {}):
-        out.append("the opted-out gate job's checkout still takes the full history")
-    return out
-
-
 def flake_problems(jobs, config):
     """The gate job (the first leg alone under shards) re-runs the tests the pull request adds or changes before its gate
     run, on a full-history checkout, skipping only when flake-ready refuses; its failure fails the job post waits on."""
     jid = "gate-shard" if config["shards"] else "gate"
     st = steps(jobs[jid])
-    if opted_out_of(config):
-        return optout_problems(jid, st, config)
+    if opted_out_of(config):  # gate-on-demand-optout.test.sh holds that render's flake rules
+        return []
     flakes = [i for i, s in enumerate(st) if "make flake-check" in str(s.get("run", ""))]
     if len(flakes) != 1:
         return ["job %s does not run the flake check in exactly one step" % jid]
@@ -784,48 +768,6 @@ code, out_text, log, _ = run_flake(flake_body, STUB_FLAKY="1")
 check(code != 0 and len(log) == 1, "a flake check that fails fails the step, so the job post waits on is not success")
 code, out_text, log, _ = run_flake(flake_body, STUB_NOT_READY="flake check not ready: placeholder")
 check(code == 0 and log == [] and "flake check skipped" in out_text, "a flake-ready that refuses skips the flake check with a notice and passes the step (never a failure)")
-
-print("release_tags.skip_on_demand_flake_check: the on-demand run says it ran no flake check")
-OPTOUTS = (("unsharded", "on-demand-no-flake", "release-tags-tags-only"), ("sharded", "on-demand-no-flake-shards", "release-tags-tags-only-shards"))
-for label, name, twin in OPTOUTS:
-    path, twin_path = FX / "configs" / (name + ".json"), FX / "configs" / (twin + ".json")
-    config, text, twin_text = render.load_config(str(path)), render_with(path), render_with(twin_path)
-    gate_id = "gate-shard" if config["shards"] else "gate"
-    gate_steps = yaml.safe_load(text)["jobs"][gate_id]["steps"]
-    check(opted_out_of(config) and not problems(text, config), "%s: the opted-out render holds every rule: %s" % (label, "; ".join(problems(text, config))))
-    check(not any("flake-check" in str(s.get("run", "")) for s in gate_steps), "%s: no step runs make flake-check" % label)
-    check(not any(st.get("name") == "Flake check" for st in gate_steps) and [st.get("name") for st in gate_steps if OPTOUT_NOTICE in str(st.get("run", ""))] == ["Flake check not run"],
-          "%s: no step is named exactly `Flake check`; the notice step is `Flake check not run`" % label)
-    check(text.count(OPTOUT_NOTICE) == 1 and "fetch-depth" not in text, "%s: the notice is said once and the checkout is not deepened" % label)
-    check(not opted_out_of(render.load_config(str(twin_path))) and "Flake check" in twin_text and "fetch-depth: 0" in twin_text and OPTOUT_NOTICE not in twin_text,
-          "%s: the same project without the key still runs the flake check on a full-history checkout (must remain allowed)" % label)
-    check(text.replace(OPTOUT_NOTICE, "").count("make all" if not config["shards"] else "make gate-shard") == twin_text.count("make all" if not config["shards"] else "make gate-shard"),
-          "%s: the gate run itself is untouched" % label)
-    with tempfile.TemporaryDirectory() as tmp:
-        explicit = json.loads(twin_path.read_text())
-        explicit["release_tags"]["skip_on_demand_flake_check"] = False
-        explicit_path = Path(tmp) / "explicit.json"
-        explicit_path.write_text(json.dumps(explicit))
-        check(render_with(explicit_path) == twin_text, "%s: an explicit false renders byte-for-byte what an absent key renders (must remain allowed)" % label)
-    if config["shards"]:
-        first = config["shards"][0][0]
-        check(("matrix.shard == '%s'" % first) in twin_text and twin_text.count("name: Flake check\n") == 1, "sharded, no key: the flake step is still on the first leg alone (must remain allowed)")
-shape = OPTOUTS[0]
-both_text = render_with(FX / "configs" / (shape[1] + ".json"))
-both_config = render.load_config(str(FX / "configs" / (shape[1] + ".json")))
-for label, old, new, want in (
-        ("the notice dropped", OPTOUT_NOTICE, "nothing to say", "exactly one step"),
-        ("a flake check kept beside the opt-out", "      - if: steps.targets.outputs.filled == 'true'\n        name: Flake check not run\n",
-         "      - if: steps.targets.outputs.filled == 'true'\n        run: make flake-check\n      - if: steps.targets.outputs.filled == 'true'\n        name: Flake check not run\n", "runs the flake check"),
-        ("a full-history checkout kept", "          persist-credentials: false\n      - id: targets", "          persist-credentials: false\n          fetch-depth: 0\n      - id: targets", "full history")):
-    mutated = both_text.replace(old, new, 1)
-    found = problems(mutated, both_config)
-    check(mutated != both_text and any(want in f for f in found), "opt-out mutant, %s, is refused (%s)" % (label, "; ".join(found) or "passed"))
-
-print("without the key, the render is the bytes the workflow had before it existed (goldens rendered by the previous commit's renderer)")
-for name in ("release-tags-tags-only", "release-tags-tags-only-shards", "on-demand-token", "on-demand-token-shards"):
-    golden = (FX / "expected-on-demand" / (name + ".yml")).read_text(encoding="utf-8")
-    check(render_with(FX / "configs" / (name + ".json")) == golden, "%s: the render equals its golden byte for byte (must remain allowed)" % name)
 
 print("the pins this file copies")
 check(PINNED_CHECKOUT in TEMPLATE_TEXT, "the template pins the checkout of gate.yml's template")
