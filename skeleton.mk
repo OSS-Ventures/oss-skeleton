@@ -251,7 +251,7 @@ DOCTOR_ECC = [ -d "$$HOME/.claude/rules/ecc" ] || echo "· ECC not installed —
 # one that does not read is docs-check's to fail, so doctor says nothing of it.
 # printf, not echo: a sh whose echo expands backslashes would rewrite the reason.
 # A project.json the renderer refuses (a v1 or v2 file with its hand edit, any other invalid file), in the renderer's own words.
-DOCTOR_SCHEMA = if [ -f .skeleton/project.json ] && [ -x .skeleton/render ]; then schema_err=$$(.skeleton/render validate --config .skeleton/project.json 2>&1) || { echo "✗ $$schema_err"; fail=1; }; fi;
+DOCTOR_SCHEMA = if [ -f .skeleton/project.json ] && [ -x .skeleton/render ]; then schema_err=$$(.skeleton/render validate --config .skeleton/project.json 2>&1) || { printf '%s\n' "✗ $$schema_err"; fail=1; }; fi;
 DOCTOR_DOCS_CEILINGS = docs_notice=$$(python3 -I .skeleton/render_docs.py --notice .skeleton/project.json 2>/dev/null) || docs_notice=; [ -z "$$docs_notice" ] || printf '· %s\n' "$$docs_notice";
 # A selection that reads but does not hold together — a missing dependency, a
 # revision ahead of the catalogue — is a ✗ with features check's last line.

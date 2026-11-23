@@ -146,7 +146,7 @@ add("with-key-case-duplicate", B2 + ".with: " + CASE_RULE % ("Node-Version", "no
     with_base(uses_step(**{"with": {"node-version": "22", "node_version": "20"}})))
 add("with-on-run-step", 'toolchain.profiles.base[2]: unknown key `with`', with_base(run_step(**{"with": {"a": "b"}})), with_base(run_step()))
 add("run-step-sha", 'toolchain.profiles.base[2]: unknown key `sha`', with_base(run_step(sha=SHA)), with_base(run_step()))
-add("version-1", "version: `version` 1 is the retired lane's schema: delete `command_permissions` and the profiles `implementer`, `opencode` and `referee` from `toolchain.profiles`, then set `version` to 3",
+add("version-1", "version: `version` 1 is the retired lane's schema: delete the top-level `command_permissions`, and the profiles `implementer`, `opencode` and `referee` from `toolchain.profiles`, then set `version` to 3",
     dict(base(), version=1), base())
 add("version-2", "version: `version` 2 predates schema 3: set `version` to 3; nothing else changes",
     dict(base(), version=2), base())

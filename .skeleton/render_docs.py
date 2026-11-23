@@ -54,7 +54,6 @@ import argparse
 import datetime
 import importlib.machinery
 import importlib.util
-import json
 import os
 import re
 import sys
@@ -65,8 +64,9 @@ _fail = _check_text = _require_object = _refuse_unknown = None
 
 def bind(host):
     """Take the renderer's shared helpers; called once, before `validate_docs_check`."""
-    global _fail, _check_text, _require_object, _refuse_unknown
+    global _fail, _check_text, _require_object, _refuse_unknown, _check_version
     _fail = host["_fail"]
+    _check_version = host["_check_version"]
     _check_text = host["check_text"]
     _require_object = host["_require_object"]
     _refuse_unknown = host["_refuse_unknown"]
@@ -86,7 +86,6 @@ CEILING_LIMIT = 1048576
 REASON_MAX = 300
 ACCEPTED_BY_MAX = 100
 DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
-REQUIRED_VERSION = 3
 CODEX_DEFAULT_DOC_MAX = 32768
 CODEX_KEY_RE = re.compile(r"\s*project_doc_max_bytes\s*=")
 TABLE_RE = re.compile(r"\s*\[")
@@ -215,10 +214,7 @@ def derogation(render, path):
     _require_object(data, path, "(top level)")
     if BLOCK not in data:
         return None
-    version = data.get("version")
-    if type(version) is not int or version != REQUIRED_VERSION:
-        _fail(path, BLOCK, "`%s` needs `version` %d, and this file is version %s: run the skeleton's "
-                           "`.skeleton/sync` first" % (BLOCK, REQUIRED_VERSION, json.dumps(version)))
+    _check_version(data, path)
     return refuse_expired(validate_docs_check(data[BLOCK], path), path)
 
 

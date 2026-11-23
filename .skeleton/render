@@ -724,9 +724,9 @@ def _check_version(data, path):
         _fail(path, "version", "`version` 2 predates schema %d: set `version` to %d; nothing else changes"
                                % (SCHEMA_VERSION, SCHEMA_VERSION))
     if type(version) is int and version == 1:
-        _fail(path, "version", "`version` 1 is the retired lane's schema: delete `command_permissions` and the "
-                               "profiles `implementer`, `opencode` and `referee` from `toolchain.profiles`, "
-                               "then set `version` to %d" % SCHEMA_VERSION)
+        _fail(path, "version", "`version` 1 is the retired lane's schema: delete the top-level "
+                               "`command_permissions`, and the profiles `implementer`, `opencode` and `referee` "
+                               "from `toolchain.profiles`, then set `version` to %d" % SCHEMA_VERSION)
     if type(version) is not int or version != SCHEMA_VERSION:
         _fail(path, "version", "`version` must be the integer %d" % SCHEMA_VERSION)
 

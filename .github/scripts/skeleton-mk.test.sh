@@ -419,9 +419,19 @@ check "…and the same words as render validate" \
     '[ "$(cd "$TMP/filled" && .skeleton/render validate --config .skeleton/project.json 2>&1)" = "render: .skeleton/project.json: version: $V2_DOCTOR_MSG" ]'
 printf '{"version": 1, "toolchain": {"profiles": {"base": []}}, "command_permissions": {}}\n' > "$TMP/filled/.skeleton/project.json"
 inner "$TMP/filled" doctor
-check "…a v1 file's, with its four keys" '[ "$rc" != 0 ] && grep -qF "✗ render:" <<<"$out" && grep -qF "delete \`command_permissions\` and the profiles" <<<"$out"'
+check "…a v1 file's, with its four keys" '[ "$rc" != 0 ] && grep -qF "✗ render:" <<<"$out" && grep -qF "delete the top-level \`command_permissions\`, and the profiles" <<<"$out"'
 inner "$TMP/filled" skeleton-render
-check "make skeleton-render says the same and exits non-zero" '[ "$rc" != 0 ] && grep -qF "delete \`command_permissions\` and the profiles" <<<"$out"'
+check "make skeleton-render says the same and exits non-zero" '[ "$rc" != 0 ] && grep -qF "delete the top-level \`command_permissions\`, and the profiles" <<<"$out"'
+printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "a\\\\cb": 1}\n' > "$TMP/filled/.skeleton/project.json"
+inner "$TMP/filled" doctor
+check "…and a diagnostic holding a backslash-c is printed whole, never cut by echo" '[ "$rc" != 0 ] && grep -qF "unknown key \`a\\cb\`" <<<"$out"'
+# doctor stops at need_features while a features block sits in a v2 file: the reason it prints is the hand edit.
+printf '{"version": 2, "toolchain": {"profiles": {"base": []}}, "features": {"core": {"on": true, "rev": 1}}}\n' > "$TMP/filled/.skeleton/project.json"
+cp "$ROOT/.skeleton/features" "$ROOT/.skeleton/catalogue.json" "$TMP/filled/.skeleton/"
+inner "$TMP/filled" doctor
+check "make doctor on a v2 file holding features says the hand edit, not to run the sync, and fails" \
+    '[ "$rc" != 0 ] && grep -qF "set \`version\` to 3; nothing else changes" <<<"$out" && ! grep -q "run the skeleton\|first" <<<"$out"'
+rm -f "$TMP/filled/.skeleton/features" "$TMP/filled/.skeleton/catalogue.json"
 printf '{"version": 3, "toolchain": {"profiles": {"base": [{"name": "x", "run": ["true"]}]}}}\n' > "$TMP/filled/.skeleton/project.json"
 inner "$TMP/filled" doctor
 check "…while a v3 file prints no schema line (must remain allowed)" '! grep -q "✗ render:" <<<"$out"'

@@ -14,7 +14,7 @@ V1_LANE='{"version": 1, "toolchain": {"profiles": {"base": [{"name": "Install", 
 V2_FILLED='{"version": 2, "toolchain": {"profiles": {"base": [{"name": "Install", "run": ["make deps"]}]}}}'
 V2_EDITED='{"version": 2, "toolchain": {"profiles": {"base": [{"name": "Our own install", "run": ["make ours"]}]}}}'
 V2_MSG='`version` 2 predates schema 3: set `version` to 3; nothing else changes'
-V1_MSG='delete `command_permissions` and the profiles `implementer`, `opencode` and `referee` from `toolchain.profiles`, then set `version` to 3'
+V1_MSG='delete the top-level `command_permissions`, and the profiles `implementer`, `opencode` and `referee` from `toolchain.profiles`, then set `version` to 3'
 REFUSED='is refused by the schema; nothing was written'
 # refused_project <name> <json> — a project holding that file, committed.
 refused_project() {
@@ -49,6 +49,22 @@ SYNC "$TMP/proj"; rc=$?
 check "a v3 file with an unknown top-level key is refused, naming it" \
     '[ $rc -ne 0 ] && grep -qF "$REFUSED" "$TMP/out" && grep -q "extra" "$TMP/out"'
 check "and nothing was written, the file untouched" '[ -z "$(git -C "$TMP/proj" status --porcelain)" ] && [ ! -e "$TMP/proj/wf" ]'
+
+# The sync names a retired group before it reads the config: a v1 project holding one is told the group first,
+# and `--retire` then meets the v1 refusal. Nothing is written either way.
+make_gen_skeleton
+printf 'owned tools/old.sh\n' >> "$TMP/skel/.skeleton/manifest"; printf 'a\n' > "$TMP/skel/tools/old.sh"; commit_all "$TMP/skel"
+make_project; SYNC "$TMP/proj"; commit_all "$TMP/proj"
+git -C "$TMP/skel" rm -q tools/old.sh
+sed -i.bak '/tools\/old.sh/d' "$TMP/skel/.skeleton/manifest" && rm "$TMP/skel/.skeleton/manifest.bak"
+printf '# header\n\ng owned tools/old.sh\n' > "$TMP/skel/.skeleton/retired"; commit_all "$TMP/skel"
+printf '%s\n' "$V1_LANE" > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a v1 project holding a retired group is told the group first, with its flag, nothing written" \
+    '[ $rc -ne 0 ] && grep -q "g: tools/old.sh" "$TMP/out" && grep -q -- "--retire g" "$TMP/out" && ! grep -qF "$V1_MSG" "$TMP/out" && untouched'
+SYNC --retire g "$TMP/proj"; rc=$?
+check "…and with --retire the same project meets the v1 refusal, nothing written" \
+    '[ $rc -ne 0 ] && grep -qF "$V1_MSG" "$TMP/out" && untouched && [ -f "$TMP/proj/tools/old.sh" ]'
 
 # --check names a v2 file the same way and writes nothing; a v3 project is green.
 make_gen_skeleton; make_project

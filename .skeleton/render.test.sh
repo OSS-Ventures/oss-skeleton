@@ -345,7 +345,7 @@ check "render_pins --orgs: a bad block fails, naming the JSON path, the refusal 
 sed 's/"version": 3/"version": 2/' "$TMP/pins.json" > "$TMP/pins-v2.json"
 python3 -I "$PINS" --orgs "$TMP/pins-v2.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_pins --orgs: a version 2 file carrying the block fails" \
-    '[ "$rc" -ne 0 ] && [ ! -s "$TMP/out" ] && grep -qF "action_pins" "$TMP/err" && grep -qF "version 2" "$TMP/err"'
+    '[ "$rc" -ne 0 ] && [ ! -s "$TMP/out" ] && grep -qF "set \`version\` to 3; nothing else changes" "$TMP/err" && ! grep -q "run the skeleton\|\.skeleton/sync" "$TMP/err"'
 printf '{"version": 2, "toolchain": {"profiles": {"base": []}}}\n' > "$TMP/pins-v2-none.json"
 python3 -I "$PINS" --orgs "$TMP/pins-v2-none.json" >"$TMP/out" 2>&1; rc=$?
 check "render_pins --orgs: a version 2 file with no block prints nothing, exit 0 (the rest is render's)" \
@@ -393,7 +393,7 @@ done
 sed 's/"version": 3/"version": 2/' "$TMP/docs.json" > "$TMP/docs-v2.json"
 python3 -I "$DOCS" --limits "$TMP/docs-v2.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_docs --limits: a version 2 file carrying the block fails" \
-    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "docs_check" "$TMP/err" && grep -qF "version 2" "$TMP/err"'
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "set \`version\` to 3; nothing else changes" "$TMP/err" && ! grep -q "run the skeleton\|\.skeleton/sync" "$TMP/err"'
 python3 -I "$DOCS" --limits "$TMP/pins-v2-none.json" >"$TMP/out" 2>&1; rc=$?
 check "render_docs --limits: a version 2 file with no block prints the defaults (the rest is render's)" \
     '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=8000" ]'
@@ -450,7 +450,7 @@ check "render_delivery --limits: a file that does not parse fails, naming it" \
 sed 's/"version": 3/"version": 2/' "$TMP/delivery-full.json" > "$TMP/delivery-v2.json"
 python3 -I "$DELIVERY" --limits "$TMP/delivery-v2.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_delivery --limits: a version 2 file carrying the block fails" \
-    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "delivery" "$TMP/err" && grep -qF "version 2" "$TMP/err"'
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "set \`version\` to 3; nothing else changes" "$TMP/err" && ! grep -q "run the skeleton\|\.skeleton/sync" "$TMP/err"'
 python3 -I "$DELIVERY" --limits "$TMP/pins-v2-none.json" >"$TMP/out" 2>&1; rc=$?
 check "render_delivery --limits: a version 2 file with no block prints the defaults" \
     '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$DEFAULT_LIMITS" ]'
@@ -879,7 +879,7 @@ check "migrate: a v3 file holding a valid delivery block comes back byte for byt
 migrate_case v3badshard '{"version": 3, "toolchain": {"profiles": {"base": []}}, "shards": [{"name": "a", "targets": ["all"]}]}'
 check "migrate: a v3 file that does not validate exits 2, nothing passed through" '[ "$rc" -eq 2 ] && grep -qF "shards[0].targets[0]" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case cache '{"version": 3, "toolchain": {"profiles": {"base": [], "gate": [{"uses": "actions/cache", "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020", "tag": "v4"}]}}}'
-check "migrate: a gate profile with actions/cache exits 2, naming the JSON path: the migration never lets a cache through" \
+check "migrate: a gate profile with actions/cache exits 2, naming the JSON path: a cache is refused whatever the version" \
     '[ "$rc" -eq 2 ] && grep -qF "toolchain.profiles.gate[0].uses" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case final '{"version": 3, "toolchain": {"profiles": {"base": [], "final": []}}}'
 check "migrate: a file with a final profile exits 2" '[ "$rc" -eq 2 ] && grep -qF "toolchain.profiles" "$TMP/merr" && grep -qF "final" "$TMP/merr"'
@@ -903,7 +903,7 @@ check "migrate: a config that does not exist exits 2" '[ "$rc" -eq 2 ]'
 # An earlier schema is refused by one owner (_check_version), before any other rule speaks: the same words from
 # `render migrate`, `render validate` and a render, whatever else the file holds.
 V2_MSG='`version` 2 predates schema 3: set `version` to 3; nothing else changes'
-V1_MSG='`version` 1 is the retired lane'"'"'s schema: delete `command_permissions` and the profiles `implementer`, `opencode` and `referee` from `toolchain.profiles`, then set `version` to 3'
+V1_MSG='`version` 1 is the retired lane'"'"'s schema: delete the top-level `command_permissions`, and the profiles `implementer`, `opencode` and `referee` from `toolchain.profiles`, then set `version` to 3'
 migrate_case v2 '{"version": 2, "toolchain": {"profiles": {"base": []}}}'
 check "migrate: a v2 file is refused (exit 2) with the one hand edit, nothing on stdout" \
     '[ "$rc" -eq 2 ] && grep -qF "$V2_MSG" "$TMP/merr" && [ ! -s "$TMP/mout" ]'

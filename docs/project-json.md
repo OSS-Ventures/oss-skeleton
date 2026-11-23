@@ -27,9 +27,9 @@ anything is written. The message is the hand edit; no skeleton commit has to be
 hopped through:
 
 - **v2**: set `version` to 3. Nothing else changes: v3 only adds optional keys.
-- **v1**: delete `command_permissions` and the profiles `implementer`,
-  `opencode` and `referee` from `toolchain.profiles` (the retired agent lane's
-  keys), then set `version` to 3. A `final` or `fallback` profile or an unknown
+- **v1**: delete the top-level `command_permissions`, and the profiles
+  `implementer`, `opencode` and `referee` from `toolchain.profiles` (the retired
+  agent lane's keys), then set `version` to 3. A `final` or `fallback` profile or an unknown
   key is refused by name either way.
 - **Any other value** (`"2"`, `2.0`, `true`, `0`, `4`) is "`version` must be the
   integer 3".

@@ -408,10 +408,12 @@ the lane's group is `agent-lane`.
    `make doctor` prints a `✗` for an allowed-paths or integrator-paths list that
    still holds entries while `.maestro.yml` is absent or the unfilled template, and
    a `·` once it is filled. No conversion is automatic.
+   **1b. Edit a v1 `.skeleton/project.json` by hand** (`docs/project-json.md` §
+   Earlier schemas, refused) before any sync. The sync names the retired groups
+   first, so a plain sync does not mention the file; `sync --retire agent-lane .`
+   then refuses a v1 file, writing nothing, until the edit is made.
 2. **`../oss-skeleton/.skeleton/sync .`** refuses, writing nothing, while the
-   project holds a retired path, and prints the flag it wants. A v1
-   `.skeleton/project.json` is refused first, before anything is written: make
-   its hand edit (`docs/project-json.md` § Earlier schemas, refused), then sync again.
+   project holds a retired path, and prints the flag it wants.
    **`… sync --retire agent-lane .`** then deletes the owned and rendered files it
    can prove unchanged (the lane's scripts and suites, `agent-resync.yml`, the
    rendered `agent-implement.yml`), re-renders `gate.yml`, and
