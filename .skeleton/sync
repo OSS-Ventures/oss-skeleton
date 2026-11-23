@@ -1247,7 +1247,10 @@ cited_lines() {
     { awk 'NR==FNR { l[$0]; next } ($0 in l)' "$GEN/lockpaths" "$GEN/skonly"
       printf '%s\n' ${SKONLY_GO[@]+"${SKONLY_GO[@]}"}; } | awk 'NF && !seen[$0]++' > "$GEN/removed"
     [ -s "$GEN/removed" ] || return 0
-    git -C "$DST" -c core.quotePath=false ls-files | minus_file "$GEN/removed" | minus_file "$GEN/lockpaths" \
+    # Owned files are the skeleton's whether a lock says so yet or not (a template copy has none): they are
+    # about to be overwritten with the skeleton's own text, which is no project reference.
+    printf '%s\n' ${OWNED[@]+"${OWNED[@]}"} > "$GEN/ownednow"
+    git -C "$DST" -c core.quotePath=false ls-files | minus_file "$GEN/removed" | minus_file "$GEN/lockpaths" | minus_file "$GEN/ownednow" \
         | awk -v lock="$LOCK" '$0 != "AGENTS.md" && $0 != lock' > "$GEN/candidates"
     [ -s "$GEN/candidates" ] || return 0
     (cd "$DST" && tr '\n' '\0' < "$GEN/candidates" | xargs -0 grep -IonHF -f "$GEN/removed" -- 2>/dev/null) | sort -u || true

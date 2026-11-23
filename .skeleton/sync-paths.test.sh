@@ -104,6 +104,18 @@ printf 'run tools/hook.sh only\n' > "$TMP/proj/project.mk"; commit_all "$TMP/pro
 SYNC "$TMP/proj"; rc=$?
 check "a project citing nothing it loses gets no such block (must remain allowed)" '[ $rc -eq 0 ] && ! grep -q "cite paths this sync removes" "$TMP/out"'
 
+# A template copy has no lock: the skeleton's own files in it, owned and about to be overwritten, are not the
+# project's references; its own files still are.
+make_skeleton
+printf 'see tools/t1.test.sh\n' > "$TMP/skel/docs/guide.md"
+printf 'suite\n' > "$TMP/skel/tools/t1.test.sh"
+printf 'skeleton-only tools/*.test.sh\n' >> "$TMP/skel/.skeleton/manifest"; commit_all "$TMP/skel"
+make_project; git -C "$TMP/skel" archive HEAD | tar -xf - -C "$TMP/proj"
+printf 'guard-tests:\n\tbash tools/t1.test.sh\n' > "$TMP/proj/project.mk"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a template copy: the project's own file citing a removed test is named, the skeleton's owned guide is not" \
+    '[ $rc -eq 0 ] && grep -qxF "  project.mk:2: tools/t1.test.sh" "$TMP/out" && ! grep -q "docs/guide.md:" "$TMP/out" && [ ! -e "$TMP/proj/tools/t1.test.sh" ]'
+
 # A template copy holds many skeleton-only files: past the listing limit the sync prints the one summary
 # and no per-file line; a few are still named (the cases above), summary after them.
 make_skeleton
