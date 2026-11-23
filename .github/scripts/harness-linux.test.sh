@@ -6,8 +6,9 @@
 #
 # The kernel is injected through HARNESS_LINUX_UNAME, the script's one test
 # seam: a Linux host runs the native harness and never Docker; any other host
-# runs it in the container, and refuses — never falls back to the native run —
-# when Docker is missing or its daemon does not answer.
+# runs it in the container whenever Docker works, an empty suite list included,
+# and without Docker runs it here only for a project with no suite of its own
+# (harness-native-ok), else refuses — never falls back to the native run.
 #
 # A copy of the script is driven from a fixture repository, so the checkout
 # it resolves, its linked worktree and its image tag are known to the test
@@ -129,7 +130,7 @@ run Darwin "$MAIN"; rc=$?
 [ "$rc" != 0 ] && grep -q "docker is not installed" "$TMP/out" && grep -q '`make harness`' "$TMP/out" \
     && [ ! -s "$TMP/make.log" ]
 check $? "no docker refuses, naming the native \`make harness\`, and never falls back to it (rc $rc)"
-grep -q "diagnostic, never the gate: never report it as one" "$TMP/out" && ! grep -q "do not commit on it" "$TMP/out" && ! grep -q "or run the native suites" "$TMP/out"
+grep -q "never the gate: never report it as one" "$TMP/out" && ! grep -q "do not commit on it" "$TMP/out" && ! grep -q "or run the native suites" "$TMP/out"
 check $? "the refusal names the native run as a diagnostic, never as an alternative gate"
 
 fake_docker 1 0
@@ -137,7 +138,7 @@ run Darwin "$MAIN"; rc=$?
 [ "$rc" != 0 ] && grep -q "daemon is not reachable" "$TMP/out" && grep -q '`make harness`' "$TMP/out" \
     && [ -z "$(runline)" ] && ! grep -q '^build ' "$TMP/docker.log" && [ ! -s "$TMP/make.log" ]
 check $? "an unreachable daemon refuses, naming \`make harness\`, and runs neither a container nor make (rc $rc)"
-grep -q "diagnostic, never the gate: never report it as one" "$TMP/out"
+grep -q "never the gate: never report it as one" "$TMP/out"
 check $? "the daemon refusal also says the native run is no gate"
 
 # --- any other host: the container ------------------------------------------
@@ -244,32 +245,37 @@ runcheck Darwin; rc=$?
 [ "$rc" = 0 ] && [ "$(cat "$TMP/docker.log")" = info ] && [ ! -s "$TMP/make.log" ]
 check $? "check off Linux with a reachable daemon passes, and builds and runs nothing (rc $rc)"
 
-# --- a project with no suite to run: any host runs make harness natively ------
+# --- Docker when it is available, this machine otherwise (a project with no suite of its own) ---
 
 fake_make 0
-rm -f "$BIN/docker"
+fake_docker 0 0
 set_native_ok 0
 run Darwin "$MAIN"; rc=$?
-[ "$rc" = 0 ] && grep -qxF -e "-C $MAIN harness | cwd=$MAIN" "$TMP/make.log" && grep -q "no suite of this project needs Linux" "$TMP/out"
-check $? "off Linux with no Docker and an empty suite list: make harness runs here, said in one line (rc $rc)"
+[ "$rc" = 0 ] && grep -q "^build " "$TMP/docker.log" && [ -n "$(runline)" ] && [ ! -s "$TMP/make.log" ] && ! grep -q "this project has no suite" "$TMP/out"
+check $? "off Linux with Docker up and an empty suite list: the container runs it, never this machine (rc $rc)"
+
+rm -f "$BIN/docker"
+run Darwin "$MAIN"; rc=$?
+[ "$rc" = 0 ] && grep -qxF -e "-C $MAIN harness | cwd=$MAIN" "$TMP/make.log" && grep -q "this project has no suite of its own to run" "$TMP/out" && grep -q "docker is not installed" "$TMP/out"
+check $? "off Linux with no Docker and an empty suite list: make harness runs here, saying why (rc $rc)"
 [ "$(grep -c . "$TMP/out")" = 1 ]
 check $? "…and that is the only line the script adds"
 
-fake_docker 0 0
+fake_docker 1 0
 run Darwin "$MAIN"; rc=$?
-[ "$rc" = 0 ] && [ ! -s "$TMP/docker.log" ] && grep -q "harness | cwd=$MAIN" "$TMP/make.log"
-check $? "an empty suite list never starts Docker, even where Docker works (rc $rc)"
+[ "$rc" = 0 ] && grep -q "daemon is not reachable" "$TMP/out" && grep -q "harness | cwd=$MAIN" "$TMP/make.log" && [ -z "$(runline)" ]
+check $? "an unreachable daemon is no Docker either: the empty list runs here (rc $rc)"
 
 rm -f "$BIN/docker"
 set_native_ok 1
 run Darwin "$MAIN"; rc=$?
 [ "$rc" != 0 ] && grep -q "docker is not installed" "$TMP/out" && [ ! -s "$TMP/make.log" ]
-check $? "a suite left to run still refuses without Docker (must remain refused) (rc $rc)"
+check $? "no Docker and a suite left to run still refuses, running nothing (must remain refused) (rc $rc)"
 
 set_native_ok 2
 run Darwin "$MAIN"; rc=$?
 [ "$rc" != 0 ] && grep -q "docker is not installed" "$TMP/out" && [ ! -s "$TMP/make.log" ]
-check $? "a make that errors on the question takes the Docker path, never the native run (rc $rc)"
+check $? "a make that errors on the question refuses without Docker, never the native run (rc $rc)"
 
 fake_docker 0 0
 run Darwin "$MAIN"; rc=$?
@@ -278,6 +284,11 @@ check $? "…and with Docker it builds and runs the container as before (rc $rc)
 set_native_ok 1
 
 fake_make 0
+fake_docker 0 0
+set_native_ok 1
+runcheck Darwin; rc=$?
+[ "$rc" = 0 ] && [ ! -s "$TMP/make.log" ]
+check $? "check with Docker up passes whatever the list holds (rc $rc)"
 rm -f "$BIN/docker"
 set_native_ok 0
 runcheck Darwin; rc=$?
@@ -290,7 +301,7 @@ check $? "check with a suite left to run and no Docker fails, naming why (must r
 set_native_ok 2
 runcheck Darwin; rc=$?
 [ "$rc" = 1 ] && grep -q "docker is not installed" "$TMP/out"
-check $? "check with a make that errors takes the Docker path: fails without Docker (rc $rc)"
+check $? "check with a make that errors and no Docker fails (must remain refused) (rc $rc)"
 set_native_ok 1
 
 : >"$TMP/docker.log"

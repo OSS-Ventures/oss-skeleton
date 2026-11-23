@@ -22,15 +22,17 @@
 # global config marks every directory safe, since the mount's owner is
 # whatever the host reports.
 #
-# A project with no suite of its own to run (`make -s harness-native-ok` exits 0:
-# its HARNESS_SUITES is empty, the skeleton's suites staying upstream) needs no
-# Linux at all: its `make harness` is the project check, which behaves the same
-# on any kernel, so the run and `check` use this machine and say so in one line.
-# Any other answer, a make that errors included, is the Docker path below.
+# Docker whenever it is available, this machine otherwise: off Linux with a reachable
+# daemon the harness runs in the container, an empty HARNESS_SUITES included. Without
+# Docker, a project with no suite of its own to run (`make -s harness-native-ok` exits
+# 0: its HARNESS_SUITES is empty and `harness` is the skeleton's own rule, the
+# skeleton's suites staying upstream) runs its `make harness`, the project check,
+# natively and says so in one line. Any other answer, a make that errors included,
+# is the refusal below: a project's own suites are never run on this machine's kernel.
 #
 # `harness-linux check` answers whether the gate's harness can run on this
-# host, building and running nothing: exit 0 on Linux or with a reachable
-# Docker daemon, else 1 with the reason. make doctor asks it, so the detection
+# host, building and running nothing: exit 0 on Linux, with a reachable Docker
+# daemon, or for a project whose harness may run natively, else 1 with the reason. make doctor asks it, so the detection
 # is spelled once, here.
 #
 # HARNESS_LINUX_UNAME stands in for `uname -s`: the test seam that lets
@@ -61,9 +63,9 @@ case "${1-}" in
     "") ;;
     check)
         [ "$KERNEL" = Linux ] && exit 0
-        native_ok && exit 0
         problem=$(docker_problem)
         [ -z "$problem" ] && exit 0
+        native_ok && exit 0
         echo "harness-linux: $problem" >&2
         exit 1
         ;;
@@ -79,20 +81,19 @@ if [ "$KERNEL" = Linux ]; then
     exec make -C "$ROOT" harness
 fi
 
-if native_ok; then
-    echo "harness-linux: no suite of this project needs Linux (HARNESS_SUITES is empty): running make harness on this $KERNEL host"
-    exec make -C "$ROOT" harness
-fi
-
 refuse() {
     echo "harness-linux: $1" >&2
-    echo "harness-linux: on a $KERNEL host the harness runs under Linux in Docker and never falls back to" >&2
-    echo "harness-linux: this machine's kernel; start Docker. The native \`make harness\` is a diagnostic, never the gate: never report it as one." >&2
+    echo "harness-linux: on a $KERNEL host a harness with suites of the project's own runs under Linux in Docker and never falls back to" >&2
+    echo "harness-linux: this machine's kernel; start Docker. The native \`make harness\` is a diagnostic for such a project, never the gate: never report it as one." >&2
     exit 1
 }
 
 problem=$(docker_problem)
-[ -z "$problem" ] || refuse "$problem"
+if [ -n "$problem" ]; then
+    native_ok || refuse "$problem"
+    echo "harness-linux: $problem; this project has no suite of its own to run (HARNESS_SUITES is empty), so make harness runs on this $KERNEL host"
+    exec make -C "$ROOT" harness
+fi
 
 COMMON=$(cd "$ROOT" && cd "$(git rev-parse --git-common-dir)" && pwd -P)
 
