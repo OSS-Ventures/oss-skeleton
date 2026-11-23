@@ -1069,6 +1069,19 @@ hung hung_recipe $'harness::\n\t@echo mine\n'
 check "harness-native-ok: non-zero when the project adds a double-colon recipe to harness (must remain refused)" '[ "$rc" != 0 ] && [ "$rc" != 124 ]'
 hung hung_override $'harness:\n\t@echo mine\n'
 check "harness-native-ok: non-zero when the project replaces the harness recipe (must remain refused)" '[ "$rc" != 0 ] && [ "$rc" != 124 ]'
+# A HARNESS_SUITES assigned before the include is wiped by skeleton.mk: refused, never a green harness over a
+# suite that never ran. After the include, from the command line or from the environment it stays allowed.
+mkdir -p "$TMP/before_inc" && cp "$ROOT/skeleton.mk" "$TMP/before_inc/" && printf 'HARNESS_SUITES += "bash tests/mine.sh"\ninclude skeleton.mk\nPARALLEL = a\n' > "$TMP/before_inc/Makefile"
+inner "$TMP/before_inc" -s harness-native-ok
+check "a HARNESS_SUITES assigned before the include is refused, naming the fix (must remain refused)" '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "HARNESS_SUITES is set before .include skeleton.mk." <<<"$out"'
+inner "$TMP/before_inc" -s harness HARNESS_RUN="$TMP/launch/count"
+check "…and make harness launches nothing then" '[ "$rc" != 0 ] && ! grep -q "bash tests/mine.sh" <<<"$out"'
+INNER_ENV=(HARNESS_SUITES='"bash tests/env.sh"')
+inner "$TMP/nosuites" -s harness HARNESS_RUN="$TMP/launch/count"
+INNER_ENV=()
+check "a HARNESS_SUITES in the environment is no assignment of the Makefile: it parses (must remain allowed)" '[ "$rc" = 0 ]'
+inner "$TMP/nosuites" -s harness-native-ok HARNESS_SUITES=
+check "…as does one on the command line (must remain allowed)" '[ "$rc" = 0 ]'
 hung hung_other $'other:\n\t@true\n'
 check "harness-native-ok: exit 0 when the project only defines other targets (must remain allowed)" '[ "$rc" = 0 ] && [ -z "$out" ]'
 inner "$TMP/listing" -s harness-native-ok

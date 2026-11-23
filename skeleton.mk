@@ -353,6 +353,9 @@ PROJECT_CHECK = \
 # skeleton holds (manifest: skeleton-only): a project's list stays empty, and it
 # may append its own after the include, `HARNESS_SUITES += "<command>"`
 # (docs/sync.md § A harness suite reads no file the project owns).
+# An assignment placed before the include of this file is wiped by the line below: its suite would
+# never run, and harness-native-ok would call the harness native over it. Refuse it loudly.
+$(if $(filter file,$(origin HARNESS_SUITES)),$(error HARNESS_SUITES is set before `include skeleton.mk` and is reset there, so that suite would never run: put `HARNESS_SUITES += "<command>"` after the include))
 HARNESS_SUITES =
 HARNESS_SLOW_FIRST =
 # Optional in a project, which never holds it; required in the skeleton itself, where a
