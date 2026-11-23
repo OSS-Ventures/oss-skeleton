@@ -1082,6 +1082,14 @@ INNER_ENV=()
 check "a HARNESS_SUITES in the environment is no assignment of the Makefile: it parses (must remain allowed)" '[ "$rc" = 0 ]'
 inner "$TMP/nosuites" -s harness-native-ok HARNESS_SUITES=
 check "…as does one on the command line (must remain allowed)" '[ "$rc" = 0 ]'
+hung hung_target_suites $'harness: HARNESS_SUITES += "echo X"\n'
+check "harness-native-ok: non-zero when a target-specific HARNESS_SUITES adds a suite to harness (must remain refused)" '[ "$rc" != 0 ] && [ "$rc" != 124 ]'
+hung hung_check_added $'PROJECT_CHECK += "echo Y"\n'
+check "harness-native-ok: non-zero when the project adds to PROJECT_CHECK (must remain refused)" '[ "$rc" != 0 ] && [ "$rc" != 124 ]'
+hung hung_run $'HARNESS_RUN = echo\n'
+check "harness-native-ok: non-zero when the project replaces the launcher HARNESS_RUN (must remain refused)" '[ "$rc" != 0 ] && [ "$rc" != 124 ]'
+hung hung_jobs $'harness: HARNESS_JOBS = 4\n'
+check "harness-native-ok: exit 0 when the project only caps the jobs of harness (must remain allowed)" '[ "$rc" = 0 ] && [ -z "$out" ]'
 hung hung_other $'other:\n\t@true\n'
 check "harness-native-ok: exit 0 when the project only defines other targets (must remain allowed)" '[ "$rc" = 0 ] && [ -z "$out" ]'
 inner "$TMP/listing" -s harness-native-ok

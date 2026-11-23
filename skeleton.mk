@@ -6,6 +6,9 @@
 
 .PHONY: all gate-shard gate-targets help doctor gate-ready flake-ready flake-check whole-gate-env harness harness-native-ok harness-docs harness-linux skeleton-render skeleton-update skeleton-update-prepare lot lot-list lot-remove agents-eval artifact-port-browser check-docs check-actions catalogue-profiles
 
+# The path this file was included by: the probe below runs it alone.
+SKELETON_MK := $(lastword $(MAKEFILE_LIST))
+
 todo = @printf '\033[31mmake %s is not configured yet.\033[0m\nFill it in: %s\nSee AGENTS.md § Gate.\n' "$@" "$(1)" >&2; exit 1
 
 # The skeleton's own gate. In oss-skeleton itself (read off its origin remote by
@@ -406,10 +409,13 @@ else
 	@$(if $(FEATURES_PRESENT),list=$$(python3 -I $(FEATURES_CLI) suites -- $(PROJECT_CHECK) $(HARNESS_SUITES)) || exit 1; eval "set -- $$list",set -- $(PROJECT_CHECK) $(HARNESS_SUITES)); $(HARNESS_REORDER); RUN_PARALLEL_JOBS=$(HARNESS_JOBS) $(HARNESS_RUN) "$$@"
 endif
 
-# Asks make's own rule database whether `harness` is exactly the skeleton's rule: no prerequisite, no
-# double-colon rule and a recipe from a skeleton.mk. A project that hangs its own suites on the target
-# (`harness: my-suite`) or replaces its recipe keeps the Docker path, as does an answer this cannot read.
-HARNESS_NATIVE_PROBE = LC_ALL=C $(MAKE) -pq : 2>/dev/null | awk '/^harness::/ { bad = 1 } /^harness:/ { inh = 1; p = $$0; sub(/^harness:[ \t]*/, "", p); if (p != "") bad = 1; next } inh && /execute [(]from/ { if ($$0 ~ /from .[^ ,]*skeleton[.]mk/) seen = 1; else bad = 1; inh = 0 } /^$$/ { inh = 0 } END { exit (bad || !seen) }'
+# Whether `harness` would run exactly what the skeleton's own rule runs: the project's `make -n harness` and
+# the skeleton's alone (`-f skeleton.mk`, no Makefile of the project) must print the same command. The command
+# expands PROJECT_CHECK, HARNESS_SUITES, HARNESS_RUN, HARNESS_REORDER, HARNESS_SLOW_FIRST, FEATURES_CLI and
+# every prerequisite's recipe, whether they are set in a file, per target (`harness: HARNESS_SUITES += x`) or
+# replaced, so any of them differing keeps the Docker path, as does an answer this cannot read.
+# HARNESS_JOBS is a speed knob, pinned equal on both sides.
+HARNESS_NATIVE_PROBE = a="$$(LC_ALL=C $(MAKE) --no-print-directory -n harness HARNESS_JOBS=1 2>&1)" && b="$$(LC_ALL=C $(MAKE) --no-print-directory -n -f $(SKELETON_MK) harness HARNESS_JOBS=1 2>&1)" && [ -n "$$b" ] && [ "$$a" = "$$b" ]
 
 ## harness-native-ok: exits 0, printing nothing, when HARNESS_SUITES is empty, so `make harness` has
 ## no suite that needs Linux, and nothing hangs on the `harness` target beside the skeleton's own recipe,
