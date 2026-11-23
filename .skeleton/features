@@ -482,10 +482,10 @@ def cmd_apply(args, catalogue):
     if problems:
         raise Refusal(problems)
     try:
-        RENDER.validate_config({key: value for key, value in data.items() if key != F.BLOCK}, args.config)
+        updated = dict(data, **{F.BLOCK: block})
+        RENDER.validate_config(updated, args.config)
     except RENDER.RenderError as err:
         raise Refusal(text=str(err))
-    updated = dict(data, **{F.BLOCK: block})
     _write_atomically(args.config, json.dumps(updated, ensure_ascii=False, indent=2) + "\n")
 
 

@@ -980,6 +980,22 @@ for rule, key, reason, gate in TAGS_ONLY_BESIDE:
            dict(rt(skip_default_branch_push=True, skip_pull_requests=True), gate=gate),
            dict(rt(skip_default_branch_push=True, skip_pull_requests=False), gate=gate))
 
+# A `release_tags` block renders a call to ci-tag, which the release-tags module's off answer withholds.
+TAGS_SLUG = "release-tags"
+TAGS_REV = CATALOGUE[TAGS_SLUG]["rev"]
+def tags_answer(on, **top):
+    c = ft(**{TAGS_SLUG: {"on": on, "rev": TAGS_REV}})
+    c.update(top)
+    return c
+TAGS_BLOCK = rt()["release_tags"]
+TAGS_OFF_REFUSED = "features.release-tags: `release-tags` is answered off but a `release_tags` block is declared"
+TAGS_OFF_BAD = tags_answer(False, release_tags=TAGS_BLOCK)
+rt_add("module-off", TAGS_OFF_REFUSED, TAGS_OFF_BAD, tags_answer(True, release_tags=TAGS_BLOCK))
+rt_add("module-off-no-block", TAGS_OFF_REFUSED, TAGS_OFF_BAD, tags_answer(False))
+rt_add("module-off-preview-block", TAGS_OFF_REFUSED, TAGS_OFF_BAD, tags_answer(False, preview=pv()["preview"]))
+rt_add("module-unanswered", TAGS_OFF_REFUSED, TAGS_OFF_BAD, dict(ft(**{TAGS_SLUG: None}), release_tags=TAGS_BLOCK))
+rt_add("no-features-key", TAGS_OFF_REFUSED, TAGS_OFF_BAD, rt())
+
 # release_tags.on_demand_packages_token: the key needs the tags-only mode and a step carrying `packages_token`.
 def rt_packages(**kw):
     c = with_base(run_step(packages_token=True))

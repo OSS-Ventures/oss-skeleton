@@ -234,4 +234,46 @@ SYNC "$TMP/proj"; rc=$?
 check "a block naming an unknown module is still refused as an invalid schema, and nothing is written" \
     '[ $rc -ne 0 ] && grep -q "not valid schema v1, v2 or v3" "$TMP/out" && grep -q "unknown module" "$TMP/out" && untouched'
 
+# A module turned off while the config still holds the block it owns: refused before any write, by the sync and by its preview.
+RT_PROJECT='{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"workflow": ".github/workflows/gate.yml", "kinds": ["production"], "required_jobs": ["tag verdict"]}}'
+write_tags_answers() {  # <file> <true|false> — every module on, release-tags as asked
+    python3 -I -c 'import json,sys; print(json.dumps({s: s != "release-tags" or sys.argv[3] == "true" for s in json.load(open(sys.argv[1]))["modules"]}))' "$CAT_REAL" "$1" "$2" > "$1"
+}
+write_tags_answers "$TMP/tags-off.json" false; write_tags_answers "$TMP/tags-on.json" true
+tags_project() {  # <the project.json text>
+    make_features_skeleton; make_project
+    mkdir -p "$TMP/proj/.skeleton" && printf '%s\n' "$1" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
+}
+tags_project "$RT_PROJECT"
+SYNC --features-from "$TMP/tags-off.json" --retire module-release-tags "$TMP/proj"; rc=$?
+check "release-tags answered off beside a release_tags block refuses the sync, naming both remedies, and writes nothing" \
+    '[ $rc -ne 0 ] && grep -qF "answer \`release-tags\` on" "$TMP/out" && grep -qF "remove the \`release_tags\` block" "$TMP/out" && untouched'
+SYNC --preview --features-from "$TMP/tags-off.json" --retire module-release-tags "$TMP/proj"; rc=$?
+check "…and so does its preview, with the same words" \
+    '[ $rc -ne 0 ] && grep -qF "answer \`release-tags\` on" "$TMP/out" && untouched'
+SYNC --features-from "$TMP/tags-on.json" "$TMP/proj"; rc=$?
+check "release-tags answered on beside a release_tags block goes through (must remain allowed)" '[ $rc -eq 0 ] && grep -q release_tags "$TMP/proj/.skeleton/project.json"'
+commit_all "$TMP/proj"
+SYNC --features-from "$TMP/tags-on.json" "$TMP/proj"; rc=$?
+check "…and a locked project that already answers on syncs again (must remain allowed)" '[ $rc -eq 0 ] && [ -f "$TMP/proj/.skeleton/lock" ]'
+commit_all "$TMP/proj"
+SYNC --features-from "$TMP/tags-off.json" --retire module-release-tags "$TMP/proj"; rc=$?
+check "a stored on answer, the block and answers turning it off refuse the sync before any write" \
+    '[ $rc -ne 0 ] && grep -qF "answer \`release-tags\` on" "$TMP/out" && untouched'
+# Hand edit after a sync: the stored answer flipped off beside the block, no sync, then the render path and --check.
+python3 -I -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c["features"]["release-tags"]["on"]=False; open(p,"w").write(json.dumps(c, indent=2)+"\n")' "$TMP/proj/.skeleton/project.json"
+commit_all "$TMP/proj"
+cp "$TMP/proj/wf/a.yml" "$TMP/gate-before.yml" 2>/dev/null
+(cd "$TMP/proj" && .skeleton/render --template-dir .skeleton/templates --config .skeleton/project.json --output-dir . >"$TMP/out" 2>&1); rc=$?
+check "the render path refuses a stored off answer beside a hand-added block, writing nothing" \
+    '[ $rc -ne 0 ] && grep -qF "answer \`release-tags\` on" "$TMP/out" && untouched'
+CHECK; rc=$?
+check "…and sync --check says the same" '[ $rc -ne 0 ] && grep -qF "remove the \`release_tags\` block" "$TMP/out"'
+SYNC --features-from "$TMP/tags-on.json" "$TMP/proj"; rc=$?
+check "a stored off answer beside the block, answered on in the same sync, goes through (remedy one)" \
+    '[ $rc -eq 0 ] && grep -q "\"release-tags\": {" "$TMP/proj/.skeleton/project.json" && python3 -I -c "import json,sys; sys.exit(not json.load(open(sys.argv[1]))[\"features\"][\"release-tags\"][\"on\"])" "$TMP/proj/.skeleton/project.json"'
+tags_project "$PH_JSON"
+SYNC --features-from "$TMP/tags-off.json" --retire module-release-tags "$TMP/proj"; rc=$?
+check "release-tags answered off with no release_tags block goes through (must remain allowed)" '[ $rc -eq 0 ]'
+
 sync_test_done

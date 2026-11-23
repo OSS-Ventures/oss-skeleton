@@ -742,8 +742,8 @@ def _check_version(data, path):
         _fail(path, "version", "`version` must be the integer %d" % SCHEMA_VERSION)
 
 
-def validate_config(data, path):
-    """Schema v3, as the header states it; returns the read-only profiles, runner, shards and gate switches.
+def validate_config(data, path, module_answers=True):
+    """Schema v3, as the header states it (`module_answers` False leaves the module answers beside their blocks to the caller); returns the read-only profiles, runner, shards and gate switches.
 
     The optional `preview`, `action_pins`, `docs_check`, `delivery`, `features` and `release_tags` blocks are validated by
     render_preview.py, render_pins.py, render_docs.py, render_delivery.py, render_features.py and render_tags.py and never rendered."""
@@ -777,6 +777,8 @@ def validate_config(data, path):
         DELIVERY.validate_delivery(data[DELIVERY.BLOCK], path)
     if FEATURES.BLOCK in data:
         FEATURES.validate_features(data[FEATURES.BLOCK], path)
+        if module_answers:
+            _refuse_tags_beside_module_off(data, path)
     packages_token = any(step.get("packages_token") for steps in profiles.values() for step in steps)
     release_tags = (TAGS.validate_release_tags(data[TAGS.BLOCK], path, switches, packages_token)
                     if TAGS.BLOCK in data else None)
@@ -785,6 +787,23 @@ def validate_config(data, path):
                                    "shard_profiles": shard_profiles,
                                    "gate": types.MappingProxyType(dict(switches)), "packages_token": packages_token,
                                    "release_tags": release_tags})
+
+
+# The one module that owns a config key whose render calls its own files: `ci-tag` in gate.yml. `preview` and `delivery`
+# are never rendered, so their blocks beside their module off stay valid.
+TAGS_MODULE = "release-tags"
+
+
+def _refuse_tags_beside_module_off(data, path):
+    """A `release_tags` block renders a call to `.github/scripts/ci-tag`, which the module's `off` answer withholds."""
+    answer = data[FEATURES.BLOCK].get(TAGS_MODULE)
+    if TAGS.BLOCK not in data or not isinstance(answer, dict) or answer.get("on") is not False:
+        return
+    _fail(path, "%s.%s" % (FEATURES.BLOCK, TAGS_MODULE),
+          "`%s` is answered off but a `%s` block is declared, and its render calls `.github/scripts/ci-tag`, which the off "
+          "answer withholds: answer `%s` on, or remove the `%s` block and render again. A copy never synced that "
+          "holds the skeleton's own block: update the skeleton checkout and sync again, so the seed replaces the file"
+          % (TAGS_MODULE, TAGS.BLOCK, TAGS_MODULE, TAGS.BLOCK))
 
 
 def _refuse_unnamed_profiles(profiles, shard_profiles, path):
@@ -1067,7 +1086,8 @@ def migrate_config(path):
     raw, data = read_config(path)
     version = _file_version(data)
     if version not in (RETIRED_SCHEMA_VERSION, PREVIOUS_SCHEMA_VERSION):
-        validate_config(data, path)
+        # The sync's answers may still change a module's answer: the render and `features apply` judge it after.
+        validate_config(data, path, module_answers=False)
         return raw, []
     for key in V3_TOP_KEYS:
         if key in data:
