@@ -403,10 +403,16 @@ else
 	@$(if $(FEATURES_PRESENT),list=$$(python3 -I $(FEATURES_CLI) suites -- $(PROJECT_CHECK) $(HARNESS_SUITES)) || exit 1; eval "set -- $$list",set -- $(PROJECT_CHECK) $(HARNESS_SUITES)); $(HARNESS_REORDER); RUN_PARALLEL_JOBS=$(HARNESS_JOBS) $(HARNESS_RUN) "$$@"
 endif
 
+# Asks make's own rule database whether `harness` is exactly the skeleton's rule: no prerequisite, no
+# double-colon rule and a recipe from a skeleton.mk. A project that hangs its own suites on the target
+# (`harness: my-suite`) or replaces its recipe keeps the Docker path, as does an answer this cannot read.
+HARNESS_NATIVE_PROBE = LC_ALL=C $(MAKE) -pq : 2>/dev/null | awk '/^harness::/ { bad = 1 } /^harness:/ { inh = 1; p = $$0; sub(/^harness:[ \t]*/, "", p); if (p != "") bad = 1; next } inh && /execute [(]from/ { if ($$0 ~ /from .[^ ,]*skeleton[.]mk/) seen = 1; else bad = 1; inh = 0 } /^$$/ { inh = 0 } END { exit (bad || !seen) }'
+
 ## harness-native-ok: exits 0, printing nothing, when HARNESS_SUITES is empty, so `make harness` has
-## no suite that needs Linux and harness-linux runs it here; non-zero otherwise (read with `make -s`)
+## no suite that needs Linux, and nothing hangs on the `harness` target beside the skeleton's own recipe,
+## so harness-linux runs it here; non-zero otherwise (read with `make -s`)
 harness-native-ok:
-	@$(if $(strip $(HARNESS_SUITES)),false,true)
+	@$(if $(strip $(HARNESS_SUITES)),false,$(HARNESS_NATIVE_PROBE))
 
 ## harness-docs: the doc checks alone — what gate.yml's harness job runs when gate.route_harness finds
 ## a change that touches no harness input but a doc (docs/project-json.md § Routing the harness)

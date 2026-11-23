@@ -1053,6 +1053,20 @@ inner "$TMP/nosuites" -s harness-native-ok
 check "harness-native-ok: exit 0 and no output with an empty HARNESS_SUITES" '[ "$rc" = 0 ] && [ -z "$out" ]'
 inner "$TMP/ownsuite" -s harness-native-ok
 check "harness-native-ok: non-zero when the project appended a suite (must remain refused)" '[ "$rc" != 0 ] && [ "$rc" != 124 ]'
+# Something else hung on the harness target: a prerequisite, a recipe of the project's own or a
+# double-colon rule keeps the Docker path although HARNESS_SUITES is empty.
+hung() {  # <name> <Makefile text after the include>
+    mkdir -p "$TMP/$1" && cp "$ROOT/skeleton.mk" "$TMP/$1/" && printf 'include skeleton.mk\nPARALLEL = a\n%s' "$2" > "$TMP/$1/Makefile"
+    inner "$TMP/$1" -s harness-native-ok
+}
+hung hung_prereq $'harness: mine\nmine:\n\t@true\n'
+check "harness-native-ok: non-zero when the project hangs a prerequisite on harness (must remain refused)" '[ "$rc" != 0 ] && [ "$rc" != 124 ]'
+hung hung_recipe $'harness::\n\t@echo mine\n'
+check "harness-native-ok: non-zero when the project adds a double-colon recipe to harness (must remain refused)" '[ "$rc" != 0 ] && [ "$rc" != 124 ]'
+hung hung_override $'harness:\n\t@echo mine\n'
+check "harness-native-ok: non-zero when the project replaces the harness recipe (must remain refused)" '[ "$rc" != 0 ] && [ "$rc" != 124 ]'
+hung hung_other $'other:\n\t@true\n'
+check "harness-native-ok: exit 0 when the project only defines other targets (must remain allowed)" '[ "$rc" = 0 ] && [ -z "$out" ]'
 inner "$TMP/listing" -s harness-native-ok
 check "harness-native-ok: non-zero when the skeleton's suites file is present (must remain refused)" '[ "$rc" != 0 ] && [ "$rc" != 124 ]'
 inner "$TMP/nosuites" -s artifact-port-browser
