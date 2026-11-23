@@ -536,3 +536,5 @@ release-tags-skip-prs-beside-cache	release_tags.skip_pull_requests: refused besi
 release-tags-on-demand-token-not-bool	release_tags.on_demand_packages_token: must be `true` or `false`
 release-tags-on-demand-token-without-skip-prs	release_tags.on_demand_packages_token: needs `skip_pull_requests`: only the on-demand gate run takes the token
 release-tags-on-demand-token-without-step	release_tags.on_demand_packages_token: needs a toolchain step with `packages_token`: there is no token to hand over
+release-tags-skip-on-demand-flake-not-bool	release_tags.skip_on_demand_flake_check: must be `true` or `false`
+release-tags-skip-on-demand-flake-without-skip-prs	release_tags.skip_on_demand_flake_check: needs `skip_pull_requests`: only the on-demand gate run is left out

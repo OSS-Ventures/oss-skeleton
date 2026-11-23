@@ -31,6 +31,7 @@ HARNESS_SUITES += \
 	"bash .github/scripts/ci-timings.test.sh" \
 	"bash .github/scripts/workflows.test.sh" \
 	"bash .github/scripts/gate-on-demand-workflow.test.sh" \
+	"bash .github/scripts/gate-on-demand-optout.test.sh" \
 	"bash .github/scripts/preview-workflows.test.sh" \
 	"bash .github/scripts/preview-lifecycle.test.sh" \
 	"bash .github/scripts/preview-terraform.test.sh" \
