@@ -47,6 +47,17 @@ rm -rf "$TMP/proj"; cp -R "$TMP/proj.old" "$TMP/proj"; printf 'edited\n' > "$TMP
 SYNC "$TMP/proj"
 check "an edited copy stays (must remain allowed)" 'grep -qx edited "$TMP/proj/docs/hist.md"'
 
+# The lock is the project's text and one parser reads it: a trailing space on the line of a file the
+# skeleton still owns must not make it "no longer owned" in the membership test while the deletion loop,
+# which trims it, goes on to delete a file the sync has just written.
+make_skeleton
+make_project; SYNC "$TMP/proj"; commit_all "$TMP/proj"
+sed 's|^\([^ ]* tools/hook\.sh\)$|\1 |' "$TMP/proj/.skeleton/lock" > "$TMP/lock.sp" && cp "$TMP/lock.sp" "$TMP/proj/.skeleton/lock"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a still-owned, unchanged file whose lock line has a trailing space is kept, not deleted after being written" \
+    '[ $rc -eq 0 ] && grep -q "tools/hook.sh $" "$TMP/lock.sp" && grep -qx "echo hook v1" "$TMP/proj/tools/hook.sh" && grep -q " tools/hook.sh$" "$TMP/proj/.skeleton/lock"'
+
+
 # A whole family of owned files becomes skeleton-only at once (the skeleton's own
 # test suites): a project locked before the change loses each unchanged one, keeps an
 # edited one and says so, is asked for no --retire, and keeps its seeded files byte for byte.

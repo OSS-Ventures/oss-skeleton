@@ -233,6 +233,12 @@ block_stamp() { block "$1" | sha256 || die "could not hash the block of $1"; }
 
 # `<stamp> <path>` lines of a lock, skipping the header and the source line.
 lock_entries() { [ -f "$1" ] && grep -v -e '^#' -e '^source ' "$1" || true; }
+# One reading of a lock line, whoever consumes it: `<stamp> <path>`, the path with its leading and trailing
+# blanks trimmed as `read -r stamp path` trims them, a line with no path dropped. The membership tests (awk)
+# and the walks (read) then agree on every path, a trailing space included.
+normalize_lock() {
+    awk '{ sub(/^[ \t]+/, ""); rest = $0; sub(/^[^ \t]+[ \t]+/, "", rest); if (rest == $0) next; sub(/[ \t]+$/, "", rest); if (rest != "") print $1 " " rest }'
+}
 
 # A lock path is the project's committed text: act only on a plain relative one.
 safe_rel() {
@@ -815,7 +821,7 @@ for f in $CODEX; do UPSTREAM_COPIES+=("$UPSTREAM/$f"); done
 through_symlink "$LOCK" && die "$LOCK: a symlink sits on its path in the target — the sync would write outside the repository; replace the link first"
 { ! present "$LOCK" || [ -f "$DST/$LOCK" ]; } \
     || die "$LOCK: something other than a file sits at this path — move it, then sync again"
-OLD_LOCK=$(lock_entries "$DST/$LOCK")
+OLD_LOCK=$(lock_entries "$DST/$LOCK" | normalize_lock)
 # No lock yet: a first sync, which ends by naming the steps a sync cannot take. A lock is what
 # `make doctor` and .skeleton/features call one: a regular file with a `source <40 hex>` line, so
 # an empty or source-less file is no lock here either.
