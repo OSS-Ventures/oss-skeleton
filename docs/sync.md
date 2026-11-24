@@ -43,7 +43,7 @@ path).
 
 In order. A template copy runs step 1 first: right after `AGENTS.md` § Setup's
 `core.hooksPath`, before it fills in or renders `project.json`, because a copy
-that renders its workflow before syncing meets the migration guard once the
+that renders its workflow before syncing meets the adoption guard once the
 template has moved, and only `--adopt-rendered` passes that guard, which
 `/skeleton-sync` never does. It then skips steps 2, 5 and 6: its `Makefile`
 already includes `skeleton.mk` and defines `PARALLEL`, and `AGENTS.md` § Setup's

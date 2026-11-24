@@ -215,7 +215,8 @@ the key existed, and so does every project naming none.
 - **`make doctor` notes a job that installs nothing**: the single `make all`
   job, or a leg whose `base`, own profile and `gate` are all empty. It reads
   the legs as the renderer does (`gate_leg_steps`), as `.skeleton/sync` does
-  to tell a filled `project.json` from a placeholder.
+  to tell a filled `project.json` from a placeholder. It says nothing in the
+  skeleton itself, whose gate is `harness-linux` through `.skeleton/self.mk`.
 - **`workflows.test.sh` compares each leg with its own profile**: it reads the
   project's profiles and shards and checks that the steps each leg runs, read
   off their conditions, are `base`, its profile, then `gate`, `if` included,

@@ -699,6 +699,13 @@ check "make help lists a target that has a ## line, with its description" \
 check "…and omits a target that has none (must remain allowed to exist)" '! grep -q "undocumented" <<<"$out"'
 check "…and lists skeleton.mk's own documented targets" 'grep -qE "^doctor " <<<"$out"'
 check "…and a dotted target name, which the gate accepts too" 'grep -qE "^build\.web_2 +a dotted one" <<<"$out"'
+check "…and lists doctor and harness-docs, the setup and doc targets a project runs" 'grep -qE "^doctor " <<<"$out" && grep -qE "^harness-docs " <<<"$out"'
+check "…but not the plumbing CI and local-gate call, nor the skeleton-only targets, in a project" \
+    '! grep -qE "^(whole-gate-env|gate-targets|gate-shard|flake-ready|harness-native-ok|skeleton-update-prepare|catalogue-profiles|artifact-port-browser) " <<<"$out"'
+INNER_ENV=(SKELETON_GATE_OUT="$TMP/helped/targets")
+inner "$TMP/helped" -s gate-targets
+INNER_ENV=()
+check "…and a plumbing target left out of help still runs (must remain allowed)" '[ "$rc" = 0 ] && [ "$(cat "$TMP/helped/targets")" = a ]'
 
 # DOCTOR_HOOK is never exported: a project's failing hook must not reach any
 # other recipe — make harness runs this suite's own doctor fixtures.
@@ -1741,6 +1748,32 @@ INNER_ENV=(SKELETON_GATE_OUT="$TMP/self_skel/attest")
 inner "$TMP/self_skel" -s whole-gate-env
 INNER_ENV=()
 check "the skeleton: the gate is still attestable (override is the skeleton's own)" '[ "$(cat "$TMP/self_skel/attest")" = y ]'
+# The shipped self.mk is the skeleton's alone: a template copy's own file is ignored (and may be edited or
+# deleted there), so only the upstream checkout asserts on it.
+if bash "$HERE/is-skeleton" "$ROOT"; then
+    cp "$ROOT/.skeleton/self.mk" "$TMP/self_skel/.skeleton/self.mk"
+    inner "$TMP/self_skel" -s help
+    check "the skeleton: make help lists the skeleton-only targets, which only its self.mk documents" \
+        'grep -qE "^catalogue-profiles " <<<"$out" && grep -qE "^artifact-port-browser " <<<"$out"'
+fi
+printf 'override PARALLEL = harness-linux\n' > "$TMP/self_skel/.skeleton/self.mk"
+fixture self_tc_copy "include skeleton.mk
+PARALLEL = a
+a:
+	@true
+"
+mkdir -p "$TMP/self_tc_copy/.skeleton"
+printf 'override PARALLEL = harness-linux\n' > "$TMP/self_tc_copy/.skeleton/self.mk"
+git -C "$TMP/self_tc_copy" init -q
+git -C "$TMP/self_tc_copy" remote add origin git@github.com:SomeOrg/some-project.git
+for d in self_skel self_tc_copy; do
+    cp "$ROOT/.skeleton/render" "$ROOT"/.skeleton/render_*.py "$TMP/$d/.skeleton/"
+    printf '%s\n' "$EMPTY_CONFIG" > "$TMP/$d/.skeleton/project.json"
+done
+inner "$TMP/self_skel" doctor
+check "the skeleton: make doctor does not say its gate has no toolchain (harness-linux is its gate)" '! grep -q "$TOOLCHAIN_MSG" <<<"$out"'
+inner "$TMP/self_tc_copy" doctor
+check "a template copy is not the skeleton: make doctor keeps the toolchain note (must remain allowed)" 'grep -q "^· .*$TOOLCHAIN_MSG" <<<"$out"'
 inner "$TMP/self_skel" -s gate-ready PARALLEL=lint
 check "the skeleton: a command-line PARALLEL is not honoured as the gate" '[ "$rc" = 0 ]'
 INNER_ENV=(SKELETON_GATE_OUT="$TMP/self_skel/attest2")
