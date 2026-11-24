@@ -433,7 +433,8 @@ def cmd_pending(args, catalogue):
 def _question_rows(args, catalogue):
     if not os.path.isdir(args.project):
         raise Refusal(text="%s: not a directory" % args.project)
-    block = read_block(args.config or os.path.join(args.project, DEFAULT_CONFIG))
+    args.config = args.config or os.path.join(args.project, DEFAULT_CONFIG)  # report() names the file it read
+    block = read_block(args.config)
     problems = [p for p in F.shape_problems(block, catalogue)] if block is not None else []
     if problems:
         raise Refusal(problems)

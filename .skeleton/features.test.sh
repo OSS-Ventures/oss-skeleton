@@ -231,6 +231,12 @@ config '{"version": 3, "toolchain": {"profiles": {"base": []}}, "features": {"al
 feat check --config "$CFG"
 check "a refusal that names no file of its own is still prefixed with the config (must remain allowed)" \
     'grep -qF "features: $CFG: features.alpha: " "$TMP/err" || grep -q "^features: $CFG: " "$TMP/err"'
+# `questions` infers the config path itself: the refusal must still name that file, never crash on a missing one.
+mkdir -p "$TMP/qproj/.skeleton"
+printf '%s\n' '{"version": 2, "toolchain": {"profiles": {"base": []}}, "features": {}}' > "$TMP/qproj/.skeleton/project.json"
+feat questions --project "$TMP/qproj"
+check "questions without --config refuses an older schema naming the inferred file, no traceback" \
+    '[ "$rc" -eq 1 ] && ! grep -q Traceback "$TMP/err" && grep -qF "$TMP/qproj/.skeleton/project.json" "$TMP/err"'
 printf '{"version": 3,' > "$CFG"
 feat check --config "$CFG"
 check "check refuses a project.json that does not parse, naming it" '[ "$rc" -eq 1 ] && grep -qF "invalid JSON" "$TMP/err"'
