@@ -11,14 +11,14 @@ non-empty `## Completeness check` and a `## Tasks` list Maestro can read in full
 maxChildren lots. Any other issue is audited alone: as its own integrator (spec-audit --standalone) when it has
 no parent issue or a closed one, and as an epic's lot when its parent is open or cannot be read. Every body audited — the issue, and an epic's
 open lots — must open with the plain French recap (recap.py: the epic profile for an epic, naming each of its
-lots, the issue profile otherwise); one in the old English-then-French format is accepted with a warning. spec-audit reads the commit --ref names
+lots, the issue profile otherwise); one in the old English-then-French format has no recap and is recap-missing. spec-audit reads the commit --ref names
 (default HEAD) of the current checkout, so run this from the default branch as Maestro will build it.
 
 One line per refusal on stderr, `spec-check: #<n>: <code>: <message>`, the codes being CODES in
 agent-issue-brief; a warning is `spec-check: #<n>: warning <code>: <message>` and never changes the exit
 code: spec-audit's, a lot that overlaps another open `lot` issue (information: the resync owns that
 conflict), a human or blocked lot whose `### Blocked by` is free text, an audited body with an open
-`## Questions` section, a body in the old format, a unit outside the project's delivery limits (unit-below-floor, unit-above-ceiling,
+`## Questions` section, a unit outside the project's delivery limits (unit-below-floor, unit-above-ceiling,
 step-above-ceiling), a `delivery` block that does not validate. Exit 0 no refusal, 1 refused, 2 usage or environment (`spec-check:
 <environment code>: <message>`). When the commit holds `.skeleton/project-spec-check`, each open lot audited is also
 run through it (project_check). Stdlib only."""
@@ -348,16 +348,12 @@ def blocker_cycles(lots):
 
 
 def recap_findings(number, body, profile, lots=()):
-    """(refusals, warnings), each (number, code, message), from the recap validator, its owner: a body
-    with no recap is recap-missing, a broken one recap-malformed, and one in the old English-then-French
-    format is accepted with a warning."""
+    """Refusals, each (number, code, message), from the recap validator, its owner: a body
+    with no recap is recap-missing (the old English-then-French format included), a broken one recap-malformed."""
     verdict = recap.validate(body, profile, lots)
-    if verdict.legacy:
-        return [], [(number, *brief.warning("recap-legacy", "the body predates the recap format (it has a "
-                                            "`## 🇫🇷 Français` heading); accepted"))]
     return [(number, *(brief.problem("recap-missing", message) if code == recap.MISSING
                        else brief.problem("recap-malformed", message)))
-            for code, message in verdict.problems], []
+            for code, message in verdict.problems]
 
 
 def recap_checks(number, body, lots, hints):
@@ -365,11 +361,10 @@ def recap_checks(number, body, lots, hints):
     its `## Tasks` names, closed ones included."""
     if number in lots:
         return recap_findings(number, body, "issue")
-    refusals, warnings = recap_findings(number, body, "epic", [n for n in hints if n != number])
+    refusals = recap_findings(number, body, "epic", [n for n in hints if n != number])
     for lot, lot_body in lots.items():
-        found, warned = recap_findings(lot, lot_body, "issue")
-        refusals, warnings = refusals + found, warnings + warned
-    return refusals, warnings
+        refusals = refusals + recap_findings(lot, lot_body, "issue")
+    return refusals
 
 
 def tier_checks(number, body, lots):
@@ -727,8 +722,8 @@ def main(args):
         title, body, _state = fetch(number)
         lots, refusals, hints = classify(slug, number, title, body)
         standalone, parent, parent_warnings = standalone_issue(slug, number) if number in lots else (False, None, [])
-        recap_refusals, warnings = recap_checks(number, body, lots, hints)
-        warnings += parent_warnings
+        recap_refusals = recap_checks(number, body, lots, hints)
+        warnings = list(parent_warnings)
         refusals += recap_refusals + tier_checks(number, body, lots)
         sized, size_warnings = size_checks(number, body, lots, standalone, resolve_ref(sha))
         refusals, warnings = refusals + sized, warnings + size_warnings
