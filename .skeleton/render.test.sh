@@ -853,13 +853,13 @@ python3 -I -c 'import json,sys; c=json.load(open(sys.argv[1])); c["release_tags"
     "$SEED" "$(printf "$BLOCK_JSON" ', "skip_pull_requests": true')" "$TMP/seed-rt-tags-only.json"
 python3 -I "$TAGS" --declaration "$TMP/seed-rt-tags-only.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "the seed plus skip_pull_requests is refused, the message ending with the keys to delete" \
-    '[ "$rc" -eq 2 ] && grep -qF "delete \`gate.skip_draft_gate\`, \`gate.cancel_superseded_pr_runs\`" "$TMP/err" || grep -qF "delete \`gate.cancel_superseded_pr_runs\`, \`gate.skip_draft_gate\`" "$TMP/err"'
+    '[ "$rc" -eq 2 ] && grep -qF "delete \`gate.cancel_superseded_pr_runs\`, \`gate.skip_draft_gate\`" "$TMP/err"'
 python3 -I -c 'import json,sys; c=json.load(open(sys.argv[1])); c["gate"]["skip_tested_tree"]=True; json.dump(c,open(sys.argv[2],"w"))' "$SEED" "$TMP/seed-tt.json"
 python3 -I "$TAGS" --declaration "$TMP/seed-tt.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "a seed with skip_tested_tree added by hand and no release_tags block still has no block (must remain allowed)" \
     '[ "$rc" -eq 1 ] && [ ! -s "$TMP/out" ]'
 TEMPLATES="$ROOT/.skeleton/templates" render_to "$TMP/seed-tt.json" "$TMP/seed-tt-out"
-check "…and still renders its tested tree job" '[ "$rc" -eq 0 ] && grep -q "tested-tree" "$TMP/seed-tt-out/.github/workflows/gate.yml"'
+check "…and still renders its tested tree job" '[ "$rc" -eq 0 ] && grep -q "^  tested-tree:$" "$TMP/seed-tt-out/.github/workflows/gate.yml"'
 python3 -I "$TAGS" --declaration "$TMP/absent.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration: an absent file exits 2" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && [ -s "$TMP/err" ]'
 # A crash is never exit 1, which means "no block": callers read 1 as an answer. Two trees whose sibling `render`
