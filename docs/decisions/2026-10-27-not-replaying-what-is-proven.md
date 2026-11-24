@@ -26,7 +26,7 @@ taken:
   with this change, and that pull request is closed once this one merges.
 - **`pipeline`'s `meaning` is refreshed with no rev bump.** The § 9 wording
   changed, not the module, so projects are not asked again.
-- **`skip_tested_tree` stays in the seed, in shadow.** This repository's own
+- **`skip_tested_tree` stays in the seed, in shadow.** (Amended: the seed no longer carries it, `release_tags` being refused beside it.) This repository's own
   `project.json` is copied into every project, so the switch is on in each new
   one, and `SKELETON_SKIP_TESTED_TREE` empty means it decides and skips nothing,
   and the nightly idles. `skip_make_all_job` and `skip_flake_check_job` stay out

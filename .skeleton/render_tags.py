@@ -195,17 +195,23 @@ def _skip_on_demand_flake(block, path, skip_prs):
     return value
 
 
+def _delete_edit(keys):
+    return "delete " + ", ".join("`%s.%s`" % (GATE.GATE_BLOCK, key) for key in keys)
+
+
 def _refuse_beside_tags_only(switches, path):
-    for key, reason in TAGS_ONLY_REFUSED:
-        if switches.get(key):
-            _fail(path, BLOCK + "." + SKIP_PULL_REQUESTS,
-                  "refused beside `%s.%s`: %s" % (GATE.GATE_BLOCK, key, reason))
+    refused = [(key, reason) for key, reason in TAGS_ONLY_REFUSED if switches.get(key)]
+    if refused:
+        key, reason = refused[0]
+        _fail(path, BLOCK + "." + SKIP_PULL_REQUESTS,
+              "refused beside `%s.%s`: %s; %s" % (GATE.GATE_BLOCK, key, reason,
+                                                  _delete_edit([k for k, _ in refused])))
 
 
 def _refuse_beside_switches(switches, path):
     for switch in (GATE.SKIP_MAKE_ALL_JOB, GATE.SKIP_TESTED_TREE):
         if switches.get(switch):
-            _fail(path, BLOCK, "refused beside `%s.%s`" % (GATE.GATE_BLOCK, switch))
+            _fail(path, BLOCK, "refused beside `%s.%s`; %s" % (GATE.GATE_BLOCK, switch, _delete_edit([switch])))
 
 
 def validate_release_tags(block, path, switches, has_packages_step=False):

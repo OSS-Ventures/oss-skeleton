@@ -840,7 +840,26 @@ check "render_tags --declaration: an invalid block exits 2 naming its JSON path"
     '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "release_tags.kinds[1]" "$TMP/err"'
 python3 -I "$TAGS" --declaration "$GEN/invalid/release-tags-beside-skip-tested-tree.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration: a block beside gate.skip_tested_tree exits 2" \
-    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "release_tags: refused beside \`gate.skip_tested_tree\`" "$TMP/err"'
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "release_tags: refused beside \`gate.skip_tested_tree\`; delete \`gate.skip_tested_tree\`" "$TMP/err"'
+# The seed is what a new project starts from: it adopts release_tags with no gate key to delete, and tags-only with
+# the two pull-request keys deleted, the refusal naming them.
+SEED="$ROOT/.skeleton/seeded/project.json"
+BLOCK_JSON='{"workflow": ".github/workflows/ci.yml", "kinds": ["staging"], "required_jobs": ["coverage"], "skip_default_branch_push": true%s}'
+python3 -I -c 'import json,sys; c=json.load(open(sys.argv[1])); c["release_tags"]=json.loads(sys.argv[2]); json.dump(c,open(sys.argv[3],"w"))' \
+    "$SEED" "$(printf "$BLOCK_JSON" '')" "$TMP/seed-rt.json"
+python3 -I "$TAGS" --declaration "$TMP/seed-rt.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "the seed plus a release_tags block is accepted: no gate key to delete" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/err" ]'
+python3 -I -c 'import json,sys; c=json.load(open(sys.argv[1])); c["release_tags"]=json.loads(sys.argv[2]); json.dump(c,open(sys.argv[3],"w"))' \
+    "$SEED" "$(printf "$BLOCK_JSON" ', "skip_pull_requests": true')" "$TMP/seed-rt-tags-only.json"
+python3 -I "$TAGS" --declaration "$TMP/seed-rt-tags-only.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "the seed plus skip_pull_requests is refused, the message ending with the keys to delete" \
+    '[ "$rc" -eq 2 ] && grep -qF "delete \`gate.cancel_superseded_pr_runs\`, \`gate.skip_draft_gate\`" "$TMP/err"'
+python3 -I -c 'import json,sys; c=json.load(open(sys.argv[1])); c["gate"]["skip_tested_tree"]=True; json.dump(c,open(sys.argv[2],"w"))' "$SEED" "$TMP/seed-tt.json"
+python3 -I "$TAGS" --declaration "$TMP/seed-tt.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "a seed with skip_tested_tree added by hand and no release_tags block still has no block (must remain allowed)" \
+    '[ "$rc" -eq 1 ] && [ ! -s "$TMP/out" ]'
+TEMPLATES="$ROOT/.skeleton/templates" render_to "$TMP/seed-tt.json" "$TMP/seed-tt-out"
+check "…and still renders its tested tree job" '[ "$rc" -eq 0 ] && grep -q "^  tested-tree:$" "$TMP/seed-tt-out/.github/workflows/gate.yml"'
 python3 -I "$TAGS" --declaration "$TMP/absent.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_tags --declaration: an absent file exits 2" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && [ -s "$TMP/err" ]'
 # A crash is never exit 1, which means "no block": callers read 1 as an answer. Two trees whose sibling `render`

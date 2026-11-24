@@ -50,8 +50,9 @@ project a `release_tags` block, a `gate.yml` with no pull request trigger and a
 
 `2026-10-27-not-replaying-what-is-proven.md` keeps `skip_tested_tree` in the
 seed, in shadow, and says the skeleton's own `project.json` is that seed. The
-setting is unchanged: it is now in `.skeleton/seeded/project.json`, and the
-skeleton's own file is no longer the seed.
+setting moved to `.skeleton/seeded/project.json`, the skeleton's own file is
+no longer the seed, and the seed has since dropped the setting
+(`2026-10-27-not-replaying-what-is-proven.md`, amended).
 
 ## Why
 
