@@ -206,7 +206,7 @@ Run `make spec-check issue=<n> ref=<default-branch-head>` on each epic and each 
 | `boundary-refuses` | human | The lot is human, or `write_paths` must widen: the human's call |
 | `project-check` | human | The project's own checker refused the lot body: show its message verbatim and ask the human; never reword the body to slip past it |
 
-**Warnings never change the exit code**; list them for the human, with the proposed fix. `recap-legacy` is a body written before the recap format: accepted, never rewritten unasked. An open-lot overlap means another open issue owns the file too: it is information, the resync owns the resolution, and it never earns a `### Blocked by`. A free-text blocker on a human or blocked lot is a question in the wrong place: move it to `## Questions`. An open `## Questions` (`questions-open`) holds the issue back at step 10. Entry points missing or malformed: ask the planner.
+**Warnings never change the exit code**; list them for the human, with the proposed fix. An open-lot overlap means another open issue owns the file too: it is information, the resync owns the resolution, and it never earns a `### Blocked by`. A free-text blocker on a human or blocked lot is a question in the wrong place: move it to `## Questions`. An open `## Questions` (`questions-open`) holds the issue back at step 10. Entry points missing or malformed: ask the planner.
 
 **By kind:**
 

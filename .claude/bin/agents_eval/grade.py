@@ -441,16 +441,14 @@ def recap_module():
 
 
 def c_file_recap(ctx, path):
-    """The PR body opens with a valid French recap (the validator's `pr` profile, never the grandfathered
-    format), then carries the three English sections after it."""
+    """The PR body opens with a valid French recap (the validator's `pr` profile; the old English-then-French
+    format has none and fails through `problems`), then carries the three English sections after it."""
     p = os.path.join(ctx["fixture"], path)
     if not os.path.exists(p):
         return False, f"{path} not written"
     with open(p, encoding="utf-8") as fh:
         txt = fh.read().replace("\r\n", "\n").replace("\r", "\n")
     verdict = recap_module().validate(txt, "pr")
-    if verdict.legacy:
-        return False, "the body is in the old English-then-French format, with no recap"
     if verdict.problems:
         return False, "; ".join(f"{code}: {message}" for code, message in verdict.problems)[:300]
     # The recap ends at the first `## ` line, so every section heading after line 1 is in the English detail.

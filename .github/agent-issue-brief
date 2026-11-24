@@ -125,7 +125,6 @@ WARNINGS = {
     "unit-above-ceiling": "a delivery unit's expected size is over the project's ceiling for a unit",
     "step-above-ceiling": "one implement step's expected size is over the project's per-step ceiling",
     "delivery-limits-invalid": "the `delivery` block of .skeleton/project.json at the commit does not validate, so the default limits were used",
-    "recap-legacy": "a body in the English-then-French format, written before the recap; accepted",
 }
 
 

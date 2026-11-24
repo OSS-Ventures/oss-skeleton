@@ -36,15 +36,13 @@ def swap(body, old, new):
 
 
 def case(label, body, profile, want, lots=()):
-    """want: "ok", "legacy", or a code every problem must carry."""
+    """want: "ok", or a code every problem must carry."""
     verdict = r.validate(body, profile, lots)
     codes = {code for code, _m in verdict.problems}
     if want == "ok":
-        good = not verdict.problems and not verdict.legacy
-    elif want == "legacy":
-        good = not verdict.problems and verdict.legacy
+        good = not verdict.problems
     else:
-        good = bool(verdict.problems) and codes == {want} and not verdict.legacy
+        good = bool(verdict.problems) and codes == {want}
     print(("ok   %s" if good else "FAIL %s: %r") % ((label,) if good else (label, verdict)))
 
 
@@ -61,25 +59,12 @@ case("a blank line before the heading is refused", "\n" + PR, "pr", M)
 case("the heading after other text is refused", "Intro\n\n" + PR, "pr", M)
 case("a CRLF body is read as LF and allowed", PR.replace("\n", "\r\n"), "pr", "ok")
 
-# The old format is grandfathered.
+# The old format is retired: it has no recap, so it is recap-missing; quoting it is harmless.
 OLD = "## 🇬🇧 English\n\nx\n\n## 🇫🇷 Français\n\ny\n"
-case("an old-format body with a Français heading is accepted as legacy", OLD, "pr", "legacy")
-case("…for an issue too", OLD, "issue", "legacy")
-case("a Français heading quoted inside a code fence is not the old format", "## Summary\n```\n## 🇫🇷 Français\n```\n", "pr", r.MISSING)
-case("…nor inside a ~~~ fence", "## Summary\n~~~\n## 🇫🇷 Français\n~~~\n", "issue", r.MISSING)
-case("…nor after a shorter ``` inside a ```` fence", "## S\n````\n```\n## 🇫🇷 Français\n```\n````\n", "issue", r.MISSING)
-case("…nor after a ```md line, which opens nothing inside a fence and closes nothing", "## S\n```md\nx\n```md\n## 🇫🇷 Français\n```\n", "issue", r.MISSING)
-case("a Français heading after a fence closed by a longer run is the old format",
-     "## E\n```\nx\n`````\n## 🇫🇷 Français\n", "issue", "legacy")
-case("a ``` line carrying a code span opens no fence, so a later Français heading counts",
-     "## E\n```make all``` here\n## 🇫🇷 Français\n", "issue", "legacy")
-case("…nor does a ```` line whose info string holds a backtick",
-     "## E\n````a`b\n## 🇫🇷 Français\n", "issue", "legacy")
-case("a ~~~ opener may carry a backtick in its info string, and still hides what it fences",
-     "## S\n~~~a`b\n## 🇫🇷 Français\n~~~\n", "issue", r.MISSING)
-case("a ``` indented four spaces is code, not a fence, so a later Français heading counts",
-     "## E\n    ```\n## 🇫🇷 Français\n", "issue", "legacy")
-case("a Français heading inside a recap'd body does not excuse a broken recap",
+case("an old-format body with a Français heading is recap-missing", OLD, "pr", r.MISSING)
+case("…for an issue too", OLD, "issue", r.MISSING)
+case("a recap that quotes the old heading in a code fence is allowed", PR + "\n## Notes\n```\n## 🇫🇷 Français\n```\n", "pr", "ok")
+case("a Français heading after a broken recap is still the recap's own problem",
      swap(PR, "- **Pourquoi**", "- **Parce que**") + "\n## 🇫🇷 Français\n", "pr", M)
 
 # Labels and order.
@@ -153,8 +138,8 @@ try:
 except ValueError:
     print("ok   an unknown profile is a ValueError")
 v = r.validate("x", "pr")
-print(("ok   %s" if v.problems[0][0] == "recap-missing" and v.legacy is False else "FAIL %s")
-      % "the verdict carries problems as (code, message) and legacy as a bool")
+print(("ok   %s" if v.problems[0][0] == "recap-missing" and not hasattr(v, "legacy") else "FAIL %s")
+      % "the verdict carries problems as (code, message) and nothing else")
 PY
 PASS=$(grep -c '^ok' "$TMP/cases"); FAIL=$(grep -c '^FAIL' "$TMP/cases")
 sed 's/^/  /' "$TMP/cases"
@@ -179,8 +164,8 @@ check "a body with no recap exits 1" eq "$RC" 1
 check "…naming the file and the code" has "^recap: $TMP/bad.md: recap-missing: "
 printf '## 🇬🇧 English\n\nx\n\n## 🇫🇷 Français\n\ny\n' > "$TMP/old.md"
 run --profile pr "$TMP/old.md"
-check "an old-format body exits 1 on the command line, which only checks a body written now" eq "$RC" 1
-check "…as recap-missing, naming the old format" has "^recap: $TMP/old.md: recap-missing: the old English-then-French"
+check "an old-format body exits 1 on the command line" eq "$RC" 1
+check "…as recap-missing" has "^recap: $TMP/old.md: recap-missing: "
 { cat "$TMP/lot.md" | sed '/^## Brief/d'; printf -- '- **Lots** :\n  - #11 — un\n\n## Tasks\n- [ ] #11 un\n- [ ] #12 deux\n'; } > "$TMP/epic.md"
 run --profile epic "$TMP/epic.md"
 check "an epic is checked against the lots its own Tasks name" has "recap-malformed: .*#12"

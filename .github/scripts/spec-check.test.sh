@@ -542,8 +542,17 @@ check "a recap missing a label is refused" has "^spec-check: #20: recap-malforme
 lot 20 'src/a.py' ''; run 20
 check "the same lot with its recap whole passes" eq "$RC" 0
 printf '## 🇬🇧 English\n\n### Owns\n- src/a.py\n\n## 🇫🇷 Français\n\nLe lot.\n' > "$FIX/20.md"; run 20
-check "an old-format body is accepted" eq "$RC" 0
-check "…with a recap-legacy warning" has "^spec-check: #20: warning recap-legacy: "
+check "an old-format body is refused" eq "$RC" 1
+check "…as recap-missing" has "^spec-check: #20: recap-missing: "
+lot 20 'src/a.py' ''; printf '\n```\n## 🇫🇷 Français\n```\n' >> "$FIX/20.md"; run 20
+check "a recap'd body quoting the old heading in a code fence passes" eq "$RC" 0
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes
+printf '## 🇬🇧 English\n\n### Owns\n- src/b.py\n\n## 🇫🇷 Français\n\nLe lot.\n' > "$FIX/12.md"; run 10
+check "an epic with an open old-format lot is refused" eq "$RC" 1
+check "…as recap-missing naming the lot" has "^spec-check: #12: recap-missing: "
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes
+printf '## 🇬🇧 English\n\n### Owns\n- src/b.py\n\n## 🇫🇷 Français\n\nLe lot.\n' > "$FIX/12.md"; echo CLOSED > "$FIX/12.state"; run 10
+check "…while a closed old-format lot is not read" eq "$RC" 0
 reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes
 sed -i.bak '/^  - #12 /d' "$FIX/10.md"; rm -f "$FIX/10.md.bak"; run 10
 check "an epic whose Lots line omits a lot its Tasks name is refused" eq "$RC" 1
