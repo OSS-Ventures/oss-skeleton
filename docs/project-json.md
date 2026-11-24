@@ -46,7 +46,7 @@ Schema v3 is the header of `.skeleton/render`: a `toolchain.profiles` object —
 of shell lines or a `uses` action pinned by SHA with its tag — and optional
 keys: `runs_on` and `shards` (§ Runners and shards), the `gate` switches and
 `skip_paths` (§ Cheaper pull request runs), `gate.cache` (§ Restoring a toolchain
-cache in the gate), the `release_tags` block (rendered into `gate.yml`'s `push` trigger, its `tag verdict` job and its cache save condition, and with `skip_pull_requests` out of its `pull_request` trigger and its flake check job: `docs/release-tags.md`), and the `preview`, `action_pins`, `docs_check`, `delivery` and `features` blocks, validated and never rendered (§ `project.json`, field by field). Nothing else is
+cache in the gate), the `release_tags` block (rendered into `gate.yml`'s `push` trigger, its `tag verdict` job and its cache save condition, and with `skip_pull_requests` out of its `pull_request` trigger and its flake check job: `docs/release-tags.md`), and the `preview`, `action_pins`, `delivery` and `features` blocks, validated and never rendered (§ `project.json`, field by field). Nothing else is
 a key of the file. A hand edit of the rendered workflow fails `make harness`,
 which re-renders and compares, and the next sync would overwrite it anyway.
 `.skeleton/` is in the write boundary's deny core, so a Maestro run never edits
@@ -120,7 +120,7 @@ described in its own rows below the profiles.
 | a step: `name` | non-empty string | no | `name:` | either kind of step |
 | `preview` | object | no | nothing: read by the preview workflows from the default branch | per-PR previews; `.skeleton/render_preview.py` validates it and refuses an unknown key at every level. Its fields, bounds and the cpu/memory table are in `docs/previews.md` § The `preview` block, the one place they are written |
 | `action_pins` | object | no | nothing: read by `verify-action-pins.sh` | `accepted_unverifiable`, a list (empty allowed) of `{org, accepted_by, accepted_on, reason}`: `org` a GitHub owner name, unique ignoring case; `accepted_by` and `reason` non-blank; `accepted_on` a real `YYYY-MM-DD`; any other key refused. `.skeleton/render_pins.py` is the one validator and reader; § Getting a `uses` SHA says what an entry accepts |
-| `docs_check` | object | no | nothing: read by `docs-check` and `make doctor` | a signed derogation from two `AGENTS.md` budgets: `root_max` and `outside_max`, integers from `docs-check`'s defaults (32768 and 10768, the root budget minus the block's) up to 1048576, `outside_max` at most `root_max`; `reason` (at most 300 characters) and `accepted_by` (at most 100) non-blank, with no format character (bidi controls, zero-width characters); `accepted_on` a real `YYYY-MM-DD`. All five or no block; optional `expires_on` (a real date from `accepted_on` to at most 180 days after it; an expired one is refused like any invalid block, the defaults holding) and `remediation_owner` (non-blank, at most 100, same rule as `accepted_by`); any other key refused. `.skeleton/render_docs.py` is the one validator and reader; § Raising the `AGENTS.md` ceilings says what it accepts |
+| `docs_check` | retired | no | nothing | refused by name: delete the block (§ The `AGENTS.md` ceilings) |
 | `delivery` | object | no | nothing: read by `/specify` and `spec-check` through `render_delivery.py --limits` | the size limits of a delivery unit, every key optional: `min_implement_minutes` (default 45), `max_implement_minutes` (90), integers with `0 <= min < max <= 120`; `max_production_lines` (1000) and `max_risk_production_lines` (400), integers from 50 to 2000, the risk one at most the other. A boolean, string or float is refused, and any other key. § Sizing a delivery unit |
 | `release_tags` | object | no | `gate.yml`'s `push` trigger (`tags:` from `kinds`, `branches: [main]` unless `skip_default_branch_push`), a last job `tag verdict`, a cache save a tag's run never meets, and with `skip_pull_requests` no `pull_request` trigger and no flake check job | exactly the seven keys below, any other refused; `skip_pull_requests` needs `skip_default_branch_push` and is refused beside eight gate keys; refused beside `gate.skip_make_all_job` and `gate.skip_tested_tree`; validated whatever the `release-tags` answer; `.skeleton/render_tags.py` is the one validator and reader: `docs/release-tags.md` § The `release_tags` block |
 | `release_tags.workflow` | string | yes | nothing: read by `ci-tag` | the workflow whose `required_jobs` make the verdict with gate.yml's `tag verdict`: `.github/workflows/<name>.yml` or `.yaml`, directly in that directory, opening with a letter or digit, at most 64 characters before the extension |
@@ -1213,51 +1213,27 @@ only — a branch is refused — and a flow-style or quoted line, or one whose
 comment mentions `uses`, is left for you to pin by hand. It exits non-zero while
 anything stays unpinned or unchecked.
 
-### Raising the `AGENTS.md` ceilings
+### The `AGENTS.md` ceilings
 
 `docs-check` holds `AGENTS.md` to three byte budgets (`docs/instructions.md`
-§ Who reads `AGENTS.md`, and why it stays lean). A project whose own § Project
-cannot fit `OUTSIDE_MAX`, or whose whole file cannot fit `ROOT_MAX`, raises
-those two in `.skeleton/project.json`:
+§ Who reads `AGENTS.md`, and why it stays lean): `ROOT_MAX` 32768 for the whole
+root file, `BLOCK_MAX` 22000 for the skeleton block, and `OUTSIDE_MAX` 10768
+(`ROOT_MAX - BLOCK_MAX`) for the bytes outside the markers, § Project in a
+project. They are literals, owned by `.claude/bin/docs-check` and mirrored by
+`.skeleton/render_docs.py --defaults`; no `project.json` key moves them.
 
-```json
-"docs_check": {"root_max": 131072, "outside_max": 98304,
-               "reason": "<why it cannot shrink yet>", "accepted_by": "<who>", "accepted_on": "YYYY-MM-DD"}
-```
-
-- **It is the human's to accept**, like an unverifiable action org: `accepted_by`
-  is an assertion, and the reviewed commit that adds the block is the evidence.
-  An agent never adds or raises one to make the gate pass.
-- **It only raises.** `BLOCK_MAX`, the skeleton's own block, is never derogated,
-  and a value under the default is refused, so a derogation cannot lower a
-  ceiling either. The outside default is `ROOT_MAX - BLOCK_MAX`, so an
-  `outside_max` from 8000 to 10767, valid when the default was 8000, is now
-  refused, saying the default rose from 8000 when the outside budget became
-  `ROOT_MAX - BLOCK_MAX`: raise it to at least the default, or delete the block.
-  The sync reads the block at its preflight and refuses before writing anything.
-- **Codex truncates past `project_doc_max_bytes`** (32768 unless
-  `.codex/config.toml` raises it), dropping the tail of the file silently.
-  `docs-check` fails a `root_max` above it, so raise `project_doc_max_bytes` to
-  at least `root_max` in the same commit. Every agent still pays for the bytes
-  in every session.
-- **It is never silent.** Every `docs-check` message that uses a raised ceiling
-  names the derogation, its values, reason, who and when, and so does its passing
-  line; `make doctor` prints it as a `·` line.
-- **It can carry a deadline.** `expires_on` (at most 180 days after `accepted_on`) and `remediation_owner` are optional; once `expires_on` is past the block is refused and the default ceilings hold, and `DOCS_CHECK_TODAY=YYYY-MM-DD` stands in for the date only together with `DOCS_CHECK_TESTING=1` (tests); an override prints `docs-check: clock overridden to <date> (DOCS_CHECK_TODAY)`, and the variable alone is ignored with a one-line notice.
-- **A block that does not validate fails `docs-check`**, and the defaults hold
-  under it: a bad derogation neither passes nor lowers anything. So does a
-  `project.json` that does not parse.
-- **The sync's budget lines** (`docs/sync.md` § What a sync says) measure against the same
-  ceilings, read through the `render_docs.py` the sync ships: a derogated
-  project within its raised ceilings draws none, and one that does not read
-  (a dangling symlink included) is named, the defaults holding. A raised
-  `root_max` past Codex's `project_doc_max_bytes` draws the line `docs-check`
-  fails with, in the same words. What each then measures the file against
-  differs: `docs-check` keeps the raised `root_max`, the sync lowers its own
-  ceiling to Codex's figure, never under the default, and its root line names
-  both figures when Codex reads less than the default.
+- **The signed `docs_check` exception is retired.** A `project.json` still
+  holding the block is refused by `.skeleton/render` (so by `render validate`,
+  the sync and its `--preview`, and `make doctor`) with one line, naming the key
+  and the hand edit: delete the `docs_check` block, nothing else changes. A
+  version 2 file holding it gets the version message first.
+- **A project over a ceiling moves detail into docs.** The remedy for a § Project
+  past `OUTSIDE_MAX` is a project doc § Project lists, never a raised limit;
+  raising a ceiling needs its own ticket in the skeleton.
+- **The sync's budget lines** (`docs/sync.md` § What a sync says) measure against
+  the same ceilings, read through the `render_docs.py` the sync ships.
 - **`project_doc_max_bytes` has one reader**, `render_docs.py --codex-cap`,
-  which `docs-check` and the sync both call: a TOML decimal integer, `_`
+  which `docs-check` and `instruction-sizes.py` both call: a TOML decimal integer, `_`
   between digits allowed (`65_536`), no leading zero, at most
   9223372036854775807. A value written any other way (hex, a sign, a float, a
   string, a leading zero, a larger number) fails `docs-check`, naming its line.

@@ -35,13 +35,6 @@ fill() {  # <name> <total bytes>: pad the fixture AGENTS.md to exactly that size
 }
 passes() { bash "$TMP/$1/.claude/bin/docs-check"; }
 fails() { ! bash "$TMP/$1/.claude/bin/docs-check" > "$TMP/$1.out" 2>&1 && grep -qF -- "$2" "$TMP/$1.out"; }
-# derog <name> <docs_check json, or empty>: the reader beside a project.json (the cap reader needs it).
-derog() {
-    mkdir -p "$TMP/$1/.skeleton"
-    cp "$SKEL/render" "$SKEL"/render_*.py "$TMP/$1/.skeleton/"
-    printf '{"version": 3, "toolchain": {"profiles": {"base": []}}%s}\n' "${2:+, \"docs_check\": $2}" > "$TMP/$1/.skeleton/project.json"
-}
-
 echo "docs-check instruction sizes (blocking by default; INSTRUCTION_CHECKS_ENFORCE=0 makes them warnings):"
 check "the enforce constant ships at 1, so every size check is a FAIL" \
     grep -qx 'INSTRUCTION_CHECKS_ENFORCE=1' "$SCRIPT"
@@ -54,7 +47,8 @@ mk() {
     python3 -c 'import sys; n=int(sys.argv[1]); c=sys.argv[2]; sys.stdout.write((c*399+"\n")*(n//400)+c*(n%400))' \
         "$3" "${4:-x}" > "$TMP/$1/$2"
 }
-cap() { derog "$1" ''; mkdir -p "$TMP/$1/.codex"; printf 'project_doc_max_bytes = %s\n%s' "$2" "${3:-}" > "$TMP/$1/.codex/config.toml"; }
+# cap <name> <bytes> [more toml]: the one cap reader beside the tree, and a config.toml holding project_doc_max_bytes.
+cap() { mkdir -p "$TMP/$1/.skeleton" "$TMP/$1/.codex"; cp "$SKEL/render_docs.py" "$TMP/$1/.skeleton/"; printf 'project_doc_max_bytes = %s\n%s' "$2" "${3:-}" > "$TMP/$1/.codex/config.toml"; }
 # warns <name> <fragment>: fails (a size finding blocks), and a FAIL line holds the fragment.
 warns() { ! bash "$TMP/$1/.claude/bin/docs-check" > "$TMP/$1.out" 2>&1 && grep -qF -- "$2" <(grep -E '^ *FAIL' "$TMP/$1.out"); }
 # quiet <name> <fragment>: exits 0 (a reader crash is a FAIL line too) and no FAIL line holds the fragment;

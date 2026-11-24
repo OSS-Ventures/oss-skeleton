@@ -45,7 +45,7 @@ Before step 7 the source is frozen and the docs are written (`AGENTS.md` § 5. F
 - **The recap is mandatory everywhere.** A change nobody will see writes `- **Ce que ça change** : rien de visible — <plain reason>`. A PR whose recap could not be written carries one line, `Récap indisponible : <reason>`, and nothing else in it.
 - **Anything in `## Limitations` or `## What you need to know` that a human must act on, or a residual risk that matters, is also under « À savoir »** — a recap that hides the risk the detail admits is the failure this rule exists for.
 
-`.github/scripts/recap.py` is the grammar. Check the body before it is filed: `python3 -I .github/scripts/recap.py --profile pr <file>`, and `--profile issue` or `--profile epic` for an issue body. A body written before this format, in English then French under a `## 🇫🇷 Français` heading, is accepted with a warning on an issue already filed and never rewritten in bulk; a body written now never uses it, and `.github/scripts/recap.py` refuses it.
+`.github/scripts/recap.py` is the grammar. Check the body before it is filed: `python3 -I .github/scripts/recap.py --profile pr <file>`, and `--profile issue` or `--profile epic` for an issue body.
 
 ### The English detail
 

@@ -370,53 +370,34 @@ check "render_pins --orgs: a file that is not an object fails" '[ "$rc" -ne 0 ] 
 python3 -I "$PINS" >"$TMP/out" 2>&1; rc=$?
 check "render_pins with no --orgs is a usage error" '[ "$rc" -eq 2 ]'
 
-# --- docs_check: the signed derogation, and render_docs.py's --limits and --notice -----
+# --- docs_check: the signed exception is retired; render_docs.py keeps the defaults and the Codex readers -----
 DOCS=$ROOT/.skeleton/render_docs.py
 DC='"docs_check": {"root_max": 131072, "outside_max": 98304, "reason": "a long § Project, split pending", "accepted_by": "Joyd", "accepted_on": "2026-10-26"}'
+RETIRED_DOCS='unknown key `docs_check`: the signed `AGENTS.md` ceiling exception is retired: delete the `docs_check` block; nothing else changes (docs/project-json.md § The `AGENTS.md` ceilings)'
 printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, %s}\n' "$DC" > "$TMP/docs.json"
-"$RENDER" validate --config "$TMP/docs.json" >/dev/null 2>&1; rc=$?
-check "validate accepts a docs_check derogation" '[ "$rc" -eq 0 ]'
-render_to "$TMP/docs.json" "$TMP/docs-out"
-render_to "$FX/configs/placeholder.json" "$TMP/docs-placeholder"
-check "docs_check is never rendered: the output equals the same config without it" \
-    'diff -r "$TMP/docs-out" "$TMP/docs-placeholder" >/dev/null'
-python3 -I "$DOCS" --limits "$TMP/docs.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
-check "render_docs --limits prints the derogated ceilings" \
-    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=131072 OUTSIDE_MAX=98304" ] && [ ! -s "$TMP/err" ]'
-python3 -I "$DOCS" --notice "$TMP/docs.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
-check "render_docs --notice names both ceilings, why, who and when, on one line" \
-    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "docs-check ceilings raised: root 131072, outside 98304 — a long § Project, split pending (Joyd, 2026-10-26)" ]'
-python3 -I "$DOCS" --limits "$FX/configs/node.json" >"$TMP/out" 2>&1; rc=$?
-check "render_docs --limits: a project with no block prints the defaults, exit 0" \
-    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=10768" ]'
-python3 -I "$DOCS" --notice "$FX/configs/node.json" >"$TMP/out" 2>&1; rc=$?
-check "render_docs --notice: a project with no block prints nothing, exit 0" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ]'
-python3 -I "$DOCS" --limits "$TMP/absent.json" >"$TMP/out" 2>&1; rc=$?
-check "render_docs --limits: an absent file prints the defaults, exit 0" \
-    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=10768" ]'
-python3 -I "$DOCS" --limits "$TMP/pins-broken.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
-check "render_docs --limits: a file that does not parse fails, naming it, and prints no limits" \
-    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "pins-broken.json" "$TMP/err" && grep -qF "invalid JSON" "$TMP/err"'
-for mode in --limits --notice; do
-    python3 -I "$DOCS" "$mode" "$GEN/invalid/docs-check-root-lowers.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
-    check "render_docs $mode: a derogation that would lower a ceiling fails, naming the JSON path" \
-        '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "docs_check.root_max: 32767 is outside" "$TMP/err"'
-    python3 -I "$DOCS" "$mode" "$GEN/allowed/docs-check-root-lowers.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
-    check "render_docs $mode: …while one at exactly the defaults is read (must remain allowed)" '[ "$rc" -eq 0 ] && [ -s "$TMP/out" ]'
-done
+"$RENDER" validate --config "$TMP/docs.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "validate refuses a v3 file holding a docs_check block, in the retired-key words" \
+    '[ "$rc" -ne 0 ] && grep -qF "$RETIRED_DOCS" "$TMP/err" && ! grep -q "root_max" "$TMP/err"'
+printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "docs_check": {}}\n' > "$TMP/docs-empty.json"
+"$RENDER" validate --config "$TMP/docs-empty.json" >/dev/null 2>"$TMP/err"; rc=$?
+check "…whatever the block holds: an empty one is refused in the same words" '[ "$rc" -ne 0 ] && grep -qF "$RETIRED_DOCS" "$TMP/err"'
+printf '{"version": 3, "toolchain": {"profiles": {"base": []}}}\n' > "$TMP/docs-none.json"
+"$RENDER" validate --config "$TMP/docs-none.json" >/dev/null 2>&1; rc=$?
+check "…while the same file without the block validates (must remain allowed)" '[ "$rc" -eq 0 ]'
 sed 's/"version": 3/"version": 2/' "$TMP/docs.json" > "$TMP/docs-v2.json"
-python3 -I "$DOCS" --limits "$TMP/docs-v2.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
-check "render_docs --limits: a version 2 file carrying the block fails" \
-    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "set \`version\` to 3; nothing else changes" "$TMP/err" && ! grep -q "run the skeleton\|\.skeleton/sync" "$TMP/err"'
-python3 -I "$DOCS" --limits "$TMP/pins-v2-none.json" >"$TMP/out" 2>&1; rc=$?
-check "render_docs --limits: a version 2 file with no block prints the defaults (the rest is render's)" \
-    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=10768" ]'
-python3 -I "$DOCS" --limits "$TMP/pins-array.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
-check "render_docs --limits: a file that is not an object fails" '[ "$rc" -eq 2 ] && grep -qF "must be an object" "$TMP/err"'
+"$RENDER" validate --config "$TMP/docs-v2.json" >/dev/null 2>"$TMP/err"; rc=$?
+check "a version 2 file holding the block gets the version message, not the retired-key one" \
+    '[ "$rc" -ne 0 ] && grep -qF "set \`version\` to 3; nothing else changes" "$TMP/err" && ! grep -qF "is retired" "$TMP/err"'
+for mode in --limits --notice; do
+    python3 -I "$DOCS" "$mode" "$TMP/docs-none.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+    check "render_docs $mode is gone: argparse refuses it" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ]'
+done
 python3 -I "$DOCS" >"$TMP/out" 2>&1; rc=$?
-check "render_docs with neither --limits nor --notice is a usage error" '[ "$rc" -eq 2 ]'
-python3 -I "$DOCS" --limits "$TMP/docs.json" --notice "$TMP/docs.json" >"$TMP/out" 2>&1; rc=$?
-check "render_docs with both is a usage error" '[ "$rc" -eq 2 ]'
+check "render_docs with no mode is a usage error" '[ "$rc" -eq 2 ]'
+python3 -I "$DOCS" --defaults --codex-cap "$TMP/absent.toml" >"$TMP/out" 2>&1; rc=$?
+check "render_docs with two modes is a usage error" '[ "$rc" -eq 2 ]'
+check "render_docs.py loads no renderer: the retired-key refusal never needs it" \
+    '! grep -qE "_load_render|def bind|DOCS_CHECK_|--limits|--notice" "$DOCS"'
 
 # --- delivery: the validated block, and render_delivery.py's --limits reading of it -----
 DELIVERY=$ROOT/.skeleton/render_delivery.py
@@ -470,45 +451,6 @@ check "render_delivery --limits: a version 2 file with no block prints the defau
     '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$DEFAULT_LIMITS" ]'
 python3 -I "$DELIVERY" >"$TMP/out" 2>&1; rc=$?
 check "render_delivery without --limits is a usage error" '[ "$rc" -eq 2 ]'
-# expires_on and remediation_owner: optional, and an expired derogation is refused.
-dcx() {  # <extra keys, `, "k": "v"` form>: a derogation signed 2026-10-26 plus them
-    printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "docs_check": {"root_max": 65536, "outside_max": 40000, "reason": "r", "accepted_by": "Joyd", "accepted_on": "2026-10-26"%s}}\n' "$1" > "$TMP/dcx.json"
-    DOCS_CHECK_TESTING=1 DOCS_CHECK_TODAY=${2:-2026-10-28} python3 -I "$DOCS" --limits "$TMP/dcx.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
-}
-dcx ''
-check "render_docs: an existing five-key derogation still validates (back-compat)" '[ "$rc" -eq 0 ] && [ -s "$TMP/out" ]'
-dcx ', "expires_on": "2026-12-31", "remediation_owner": "Joyd"'
-check "render_docs: expires_on and remediation_owner are accepted together" '[ "$rc" -eq 0 ]'
-dcx ', "expires_on": "2027-04-24"'
-check "render_docs: expires_on exactly 180 days after accepted_on is accepted (must remain allowed)" '[ "$rc" -eq 0 ]'
-dcx ', "expires_on": "2027-04-25"'
-check "render_docs: expires_on 181 days after accepted_on is refused, naming the path" \
-    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "docs_check.expires_on" "$TMP/err" && grep -qF "180" "$TMP/err"'
-dcx ', "expires_on": "2026-10-25"'
-check "render_docs: expires_on before accepted_on is refused" '[ "$rc" -eq 2 ] && grep -qF "docs_check.expires_on" "$TMP/err"'
-dcx ', "expires_on": "2026-13-45"'
-check "render_docs: expires_on that is not a real date is refused" '[ "$rc" -eq 2 ] && grep -qF "docs_check.expires_on" "$TMP/err"'
-dcx ', "expires_on": "2026-11-01"' 2026-11-02
-check "render_docs: an expired derogation is refused, naming expires_on and the day" \
-    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "expired" "$TMP/err" && grep -qF "2026-11-01" "$TMP/err"'
-dcx ', "expires_on": "2026-11-01"' 2026-11-02
-DOCS_CHECK_TESTING=1 DOCS_CHECK_TODAY=2026-11-02 "$RENDER" validate --config "$TMP/dcx.json" >/dev/null 2>&1; rc=$?
-check "render validate: an expired derogation still validates (the schema does not read the clock)" '[ "$rc" -eq 0 ]'
-dcx ', "expires_on": "2027-04-25"' 2026-11-02
-DOCS_CHECK_TESTING=1 DOCS_CHECK_TODAY=2026-11-02 "$RENDER" validate --config "$TMP/dcx.json" >/dev/null 2>&1; rc=$?
-check "render validate: …while the 180-day bound is still a schema rule" '[ "$rc" -ne 0 ]'
-dcx ', "expires_on": "2026-11-01"' 2026-11-01
-check "render_docs: a derogation expiring today still holds (must remain allowed)" '[ "$rc" -eq 0 ]'
-dcx ', "expires_on": "2026-11-01"' 2026-11-02
-check "render_docs: with the clock overridden, a visible line on stderr says so" \
-    'grep -qxF "docs-check: clock overridden to 2026-11-02 (DOCS_CHECK_TODAY)" "$TMP/err"'
-dcx '' 2026-11-02
-check "…also when the derogation is valid (--limits)" 'grep -qxF "docs-check: clock overridden to 2026-11-02 (DOCS_CHECK_TODAY)" "$TMP/err" && [ "$rc" -eq 0 ]'
-DOCS_CHECK_TODAY=2099-01-01 python3 -I "$DOCS" --notice "$TMP/dcx.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
-check "DOCS_CHECK_TODAY without DOCS_CHECK_TESTING=1 is ignored, with a one-line notice" \
-    '[ "$rc" -eq 0 ] && grep -qxF "docs-check: DOCS_CHECK_TODAY ignored (DOCS_CHECK_TESTING=1 is not set)" "$TMP/err" && ! grep -q "clock overridden" "$TMP/err"'
-DOCS_CHECK_TESTING=1 python3 -I "$DOCS" --notice "$TMP/dcx.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
-check "…and DOCS_CHECK_TESTING=1 alone prints nothing about the clock (must remain allowed)" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/err" ]'
 # --codex-fallbacks: the one reader of project_doc_fallback_filenames, same on every Python.
 fb() {  # <config.toml text>
     printf '%s' "$1" > "$TMP/fb.toml"; python3 -I "$DOCS" --codex-fallbacks "$TMP/fb.toml" >"$TMP/out" 2>"$TMP/err"; rc=$?
@@ -523,15 +465,6 @@ fb $'# project_doc_fallback_filenames = ["X.md"]\nproject_doc_fallback_filenames
 check "render_docs --codex-fallbacks: a # inside a string is not a comment, a commented key is not read" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "Y#.md" ]'
 fb ''
 check "render_docs --codex-fallbacks: no key prints nothing, exit 0" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ]'
-dcx ', "remediation_owner": "   "'
-check "render_docs: a blank remediation_owner is refused" '[ "$rc" -eq 2 ] && grep -qF "docs_check.remediation_owner" "$TMP/err"'
-dcx ', "remediation_owner": "'"$(printf 'x%.0s' $(seq 101))"'"'
-check "render_docs: a remediation_owner over 100 characters is refused" '[ "$rc" -eq 2 ] && grep -qF "docs_check.remediation_owner" "$TMP/err"'
-dcx ', "remediation_owner": "Jo\u200byd"'
-check "render_docs: a remediation_owner with a format character is refused" '[ "$rc" -eq 2 ] && grep -qF "format character" "$TMP/err"'
-dcx ', "remediation_owner": "Joyd", "expires_on": "2026-12-01"'
-check "render_docs --notice names the expiry and owner when present" \
-    'DOCS_CHECK_TESTING=1 DOCS_CHECK_TODAY=2026-10-28 python3 -I "$DOCS" --notice "$TMP/dcx.json" | grep -qF "expires 2026-12-01" && DOCS_CHECK_TESTING=1 DOCS_CHECK_TODAY=2026-10-28 python3 -I "$DOCS" --notice "$TMP/dcx.json" | grep -qF "owner Joyd"'
 # The outside budget is the root budget minus the block's, spelled as two named
 # mirrors, one per consumer: render_docs.py's (the sync reads it) and docs-check's
 # own over its literals (it applies it on every run): the three literals mirror,
@@ -546,22 +479,6 @@ check "…and the two spellings evaluate to the same figures: render_docs --defa
 python3 -I "$DOCS" --defaults >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_docs --defaults prints the default ceilings, needing no file and no render" \
     '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=10768" ] && [ ! -s "$TMP/err" ]'
-for outside in 10767 8000; do
-    sed "s/\"outside_max\": 98304/\"outside_max\": $outside/" "$TMP/docs.json" > "$TMP/docs-low.json"
-    python3 -I "$DOCS" --limits "$TMP/docs-low.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
-    check "render_docs --limits: a docs_check outside_max of $outside, under the 10768 default, is refused naming the floor" \
-        '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "docs_check.outside_max: '$outside' is outside 10768..1048576" "$TMP/err" \
-         && grep -qF "the default rose from 8000 to 10768 when the outside budget became ROOT_MAX minus BLOCK_MAX" "$TMP/err" \
-         && grep -qF "the sync refuses before writing anything" "$TMP/err"'
-done
-sed 's/"outside_max": 98304/"outside_max": 1048577/; s/"root_max": 131072/"root_max": 1048576/' "$TMP/docs.json" > "$TMP/docs-high.json"
-python3 -I "$DOCS" --limits "$TMP/docs-high.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
-check "an outside_max past the 1048576 ceiling gets the upper-bound error, with no advice to raise it" \
-    '[ "$rc" -eq 2 ] && grep -qF "docs_check.outside_max: 1048577 is outside 10768..1048576" "$TMP/err" && ! grep -qF "raise outside_max" "$TMP/err" && ! grep -qF "rose from" "$TMP/err"'
-sed 's/"outside_max": 98304/"outside_max": 10768/' "$TMP/docs.json" > "$TMP/docs-low.json"
-python3 -I "$DOCS" --limits "$TMP/docs-low.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
-check "…while an outside_max of exactly 10768 is read (must remain allowed)" \
-    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=131072 OUTSIDE_MAX=10768" ]'
 check "render_docs.py's Codex default mirrors docs-check's CODEX_DOC_MAX" \
     'grep -q "^CODEX_DOC_MAX=32768 " "$ROOT/.claude/bin/docs-check" && grep -qx "CODEX_DEFAULT_DOC_MAX = 32768" "$DOCS"'
 # --codex-cap: the one reader of Codex's project_doc_max_bytes, needing no render.
@@ -915,8 +832,8 @@ migrate_case v3pins '{"version":3,"toolchain":{"profiles":{"base":[]}},'"$AP"'}'
 check "migrate: a v3 file holding a valid action_pins comes back byte for byte" \
     '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3pins.json"'
 migrate_case v3docs '{"version":3,"toolchain":{"profiles":{"base":[]}},'"$DC"'}'
-check "migrate: a v3 file holding a valid docs_check comes back byte for byte" \
-    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3docs.json"'
+check "migrate: a v3 file holding a docs_check block is refused in the retired-key words, nothing written" \
+    '[ "$rc" -ne 0 ] && [ ! -s "$TMP/mout" ] && grep -qF "$RETIRED_DOCS" "$TMP/merr"'
 migrate_case v3features '{"version":3,"toolchain":{"profiles":{"base":[]}},"features":'"$FT"'}'
 check "migrate: a v3 file holding a valid features block comes back byte for byte" \
     '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3features.json"'

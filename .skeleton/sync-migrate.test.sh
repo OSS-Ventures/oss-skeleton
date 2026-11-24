@@ -50,6 +50,24 @@ check "a v3 file with an unknown top-level key is refused, naming it" \
     '[ $rc -ne 0 ] && grep -qF "$REFUSED" "$TMP/out" && grep -q "extra" "$TMP/out"'
 check "and nothing was written, the file untouched" '[ -z "$(git -C "$TMP/proj" status --porcelain)" ] && [ ! -e "$TMP/proj/wf" ]'
 
+# The signed docs_check exception is retired: a v3 file still holding the block is refused by name, before any write.
+DOCS_MSG='unknown key `docs_check`: the signed `AGENTS.md` ceiling exception is retired: delete the `docs_check` block; nothing else changes (docs/project-json.md § The `AGENTS.md` ceilings)'
+refused_project docs '{"version": 3, "toolchain": {"profiles": {"base": []}}, "docs_check": {"root_max": 65536, "outside_max": 40000, "reason": "long project", "accepted_by": "Joyd", "accepted_on": "2026-10-26"}}'
+SYNC "$TMP/proj"; rc=$?
+check "a sync of a project still holding a docs_check block is refused in the retired-key words" \
+    '[ $rc -ne 0 ] && grep -qF "$REFUSED" "$TMP/out" && grep -qF "$DOCS_MSG" "$TMP/out"'
+check "…and nothing was written: git status clean, no lock, no workflow" \
+    '[ -z "$(git -C "$TMP/proj" status --porcelain)" ] && [ ! -e "$TMP/proj/.skeleton/lock" ] && [ ! -e "$TMP/proj/wf" ]'
+SYNC --preview "$TMP/proj"; rc=$?
+check "…and so is its preview, with the same words" '[ $rc -ne 0 ] && grep -qF "$DOCS_MSG" "$TMP/out" && untouched'
+refused_project docsv2 '{"version": 2, "toolchain": {"profiles": {"base": []}}, "docs_check": {"root_max": 65536, "outside_max": 40000, "reason": "r", "accepted_by": "Joyd", "accepted_on": "2026-10-26"}}'
+SYNC "$TMP/proj"; rc=$?
+check "a v2 file holding the block gets the version message, not the retired-key one" \
+    '[ $rc -ne 0 ] && grep -qF "$V2_MSG" "$TMP/out" && ! grep -qF "is retired" "$TMP/out" && untouched'
+refused_project docsgone '{"version": 3, "toolchain": {"profiles": {"base": []}}}'
+SYNC "$TMP/proj"; rc=$?
+check "…while the same v3 file without the block syncs (must remain allowed)" '[ $rc -eq 0 ] && [ -f "$TMP/proj/.skeleton/lock" ]'
+
 # The sync names a retired group before it reads the config: a v1 project holding one is told the group first,
 # and `--retire` then meets the v1 refusal. Nothing is written either way.
 make_gen_skeleton
