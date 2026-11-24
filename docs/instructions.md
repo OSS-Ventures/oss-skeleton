@@ -235,11 +235,9 @@ mirrors, one per consumer: in `.skeleton/render_docs.py` (`DEFAULT_OUTSIDE_MAX`)
 which the sync reads, and over `docs-check`'s own literals, which it applies on
 every run; the render test pins them equal. Each failure names its budget, the
 bytes and the fix. The root budget is unchanged: this hands the outside budget
-room that no budget used, and raising a limit is otherwise never the fix: move detail into the docs or skills the
-section links. A project that cannot fit yet takes a signed derogation in
-`.skeleton/project.json`, which raises `OUTSIDE_MAX` and `ROOT_MAX`, never
-`BLOCK_MAX`, and is named in every message that uses it (`docs/project-json.md`
-§ Raising the `AGENTS.md` ceilings).
+room that no budget used, and raising a limit is never the fix: move detail into the docs or skills the
+section links. The signed `docs_check` exception that once raised `OUTSIDE_MAX` and `ROOT_MAX` is retired, and a `project.json`
+still holding it is refused by name (`docs/project-json.md` § The `AGENTS.md` ceilings).
 
 `docs-check` also sizes what each agent reads beyond the root file
 (`.claude/bin/instruction-sizes.py`): Codex's one byte budget along the chain
@@ -249,8 +247,7 @@ root to directory, on-demand files (path rules, nested `CLAUDE.md` and
 finding is a `FAIL`. `INSTRUCTION_CHECKS_ENFORCE=0`, a constant in `docs-check`
 edited only in a scratch copy for a run of your own, turns them into `WARN`
 lines, but `docs-check` is skeleton-owned, so a project cannot hold
-that value in its own copy, and the signed `docs_check` derogation above does
-not cover these checks (it raises `OUTSIDE_MAX` and `ROOT_MAX` only): trim the
+that value in its own copy, and no exception covers these checks: trim the
 file or the import instead, or, where the Codex chain legitimately needs more,
 raise `project_doc_max_bytes` in the project's own seeded `.codex/config.toml`
 (that is the value Codex reads, and the chain check follows it).
