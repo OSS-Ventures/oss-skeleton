@@ -946,9 +946,9 @@ rt_add("gate-without-verdict", "release_tags.required_jobs: must hold `tag verdi
        rt(workflow=".github/workflows/gate.yml", required_jobs=["make all", "tag verdict"]))
 rt_add("skip-push-not-bool", "release_tags.skip_default_branch_push: must be `true` or `false`",
        rt(skip_default_branch_push="true"), rt(skip_default_branch_push=True))
-rt_add("beside-skip-make-all-job", "release_tags: refused beside `gate.skip_make_all_job`",
+rt_add("beside-skip-make-all-job", "release_tags: refused beside `gate.skip_make_all_job`; delete `gate.skip_make_all_job`",
        dict(rt(), gate={"skip_make_all_job": True}), dict(rt(), gate={"skip_make_all_job": False}))
-rt_add("beside-skip-tested-tree", "release_tags: refused beside `gate.skip_tested_tree`",
+rt_add("beside-skip-tested-tree", "release_tags: refused beside `gate.skip_tested_tree`; delete `gate.skip_tested_tree`",
        dict(rt(), gate={"skip_tested_tree": True}),
        dict(rt(skip_default_branch_push=True), gate={"skip_tested_tree": False}))
 
@@ -976,9 +976,12 @@ TAGS_ONLY_BESIDE = (
      "a tag would restore what the on-demand run's candidate code can write to the default branch's cache scope",
      {"cache": [GO_CACHE]}),
 )
+TAGS_ONLY_ORDER = [key for _, key, _, _ in TAGS_ONLY_BESIDE]
 for rule, key, reason, gate in TAGS_ONLY_BESIDE:
+    # the message ends with the hand edit: every refused key the config holds, in the renderer's order
+    delete = ", ".join("`gate.%s`" % k for k in TAGS_ONLY_ORDER if gate.get(k))
     rt_add("skip-prs-beside-" + rule,
-           "release_tags.skip_pull_requests: refused beside `gate.%s`: %s" % (key, reason),
+           "release_tags.skip_pull_requests: refused beside `gate.%s`: %s; delete %s" % (key, reason, delete),
            dict(rt(skip_default_branch_push=True, skip_pull_requests=True), gate=gate),
            dict(rt(skip_default_branch_push=True, skip_pull_requests=False), gate=gate))
 
