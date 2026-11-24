@@ -1754,10 +1754,14 @@ INNER_ENV=(SKELETON_GATE_OUT="$TMP/self_skel/attest")
 inner "$TMP/self_skel" -s whole-gate-env
 INNER_ENV=()
 check "the skeleton: the gate is still attestable (override is the skeleton's own)" '[ "$(cat "$TMP/self_skel/attest")" = y ]'
-cp "$ROOT/.skeleton/self.mk" "$TMP/self_skel/.skeleton/self.mk"
-inner "$TMP/self_skel" -s help
-check "the skeleton: make help lists the skeleton-only targets, which only its self.mk documents" \
-    'grep -qE "^catalogue-profiles " <<<"$out" && grep -qE "^artifact-port-browser " <<<"$out"'
+# The shipped self.mk is the skeleton's alone: a template copy's own file is ignored (and may be edited or
+# deleted there), so only the upstream checkout asserts on it.
+if bash "$HERE/is-skeleton" "$ROOT"; then
+    cp "$ROOT/.skeleton/self.mk" "$TMP/self_skel/.skeleton/self.mk"
+    inner "$TMP/self_skel" -s help
+    check "the skeleton: make help lists the skeleton-only targets, which only its self.mk documents" \
+        'grep -qE "^catalogue-profiles " <<<"$out" && grep -qE "^artifact-port-browser " <<<"$out"'
+fi
 printf 'override PARALLEL = harness-linux\n' > "$TMP/self_skel/.skeleton/self.mk"
 fixture self_tc_copy "include skeleton.mk
 PARALLEL = a
