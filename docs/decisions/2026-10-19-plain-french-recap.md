@@ -28,10 +28,12 @@ auditor, which reads it against the English detail.
 
 ## What happens to the bodies already written
 
-A body that carries a `## 🇫🇷 Français` heading is accepted with a warning,
-`recap-legacy`, and is never rewritten in bulk: rewriting every open issue
+A body that carries a `## 🇫🇷 Français` heading was accepted with a warning,
+`recap-legacy`, and never rewritten in bulk: rewriting every open issue
 would spend a run on each and change what a human already authorised with
-`maestro:go`.
+`maestro:go`. That tolerance is retired (#390), after each downstream project
+listed its open issues for the old heading and found none: such a body is now
+`recap-missing` everywhere.
 
 ## What it costs
 
