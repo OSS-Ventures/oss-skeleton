@@ -202,7 +202,7 @@ Every gate target, in full:
 | Doc links | `make check-docs` — every relative markdown link resolves, case-checked; anchors are not checked |
 | Action pins | `make check-actions` — every action pinned to a commit SHA with a `# <tag>` comment, the tag resolved when `gh` is logged in and said when it is not |
 | Setup    | `make doctor` — not part of the gate; see § Setup |
-| Help     | `make help` — not part of the gate: lists every target with a `## target: description` comment, in `skeleton.mk` and the `Makefile` |
+| Help     | `make help` — not part of the gate: lists every target with a `## target: description` comment, in `skeleton.mk` and the `Makefile` (and, in the skeleton, `.skeleton/self.mk`); the gate plumbing is left out on purpose |
 | Flake check | `make flake-check SKELETON_FLAKE_BASE=<commit>` — not part of the gate: re-runs the tests added or changed since `SKELETON_FLAKE_BASE` `SKELETON_FLAKE_RUNS` times (1 to 10, default 3) through the project's `test-changed`; `make flake-ready` says whether `test-changed` is there and filled in. CI's `flake check` job runs it on pull requests (below) |
 | Agents eval | `make agents-eval` — not part of the gate: behavioural eval of Claude Code and Codex on the critical rules; real model calls, so run by hand (`docs/agents-eval.md`) |
 | Workflows | `make skeleton-render` — not part of the gate: regenerates `gate.yml` from `.skeleton/project.json` (`docs/sync.md` § Importing into an existing project); `make harness` fails while it differs from what it renders |
