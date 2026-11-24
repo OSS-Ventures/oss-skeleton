@@ -553,9 +553,9 @@ it skips, and a pull request cannot change a repository variable:
   everything, so only `gate decision` bills);
 - any other value: **off**. Nothing is computed, and the nightly idles.
 
-The seed, `.skeleton/seeded/project.json`, turns `skip_tested_tree` on, and every new
-project starts from it (a first import, or a template copy's first sync), so a new
-project is in shadow until its owner sets the variable. Set it by hand, in the repository's Settings, after two or three
+The seed, `.skeleton/seeded/project.json`, leaves `skip_tested_tree` out (a first import, or a
+template copy's first sync starts from it), since `release_tags` is refused beside it: a project that
+wants it adds it by hand and sets the variable in the repository's Settings, after two or three
 days of shadow in which no "would skip" sat on a push whose full run was red.
 
 **One CI run per landed tree, kept on purpose; what each source skips on the

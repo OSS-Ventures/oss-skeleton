@@ -137,7 +137,7 @@ def enable_tags_only(project):
 
     The whole `gate` block goes. The mode refuses gate keys by two rules in .skeleton/render_tags.py:
     TAGS_ONLY_REFUSED (eight keys, beside skip_pull_requests) and _refuse_beside_switches (skip_make_all_job and
-    skip_tested_tree, beside any release_tags block), and a real sync seeds skip_tested_tree. This profile asks
+    skip_tested_tree, beside any release_tags block), and a real sync seeds the two pull-request keys. This profile asks
     for none of them, so dropping the block keeps a third list from drifting from those two.
     A project.json missing after the sync is a broken sync, never filled in here."""
     path = os.path.join(project, ".skeleton", "project.json")
