@@ -84,10 +84,9 @@ Start a project with a template copy, not a clone; an existing project, or one u
 gh repo create <org>/<name> --template OSS-Ventures/oss-skeleton --private --clone
 cd <name>
 git config core.hooksPath .githooks   # once per clone, first
-make doctor
 ```
 
-Every guard fails open, so `make doctor` is the check (`docs/sync.md` § Setting up a clone).
+Then `/skeleton-sync`, merged, then `make doctor` (`README.md` "A new project").
 
 <!-- module:codegraph -->
 
@@ -293,7 +292,7 @@ it printed, coverage included; never report a gate you did not run.
 **`make all` runs the harness natively on Linux, else in Docker, else natively for a project with no suite of its own, else refuses.** Native `make harness` is a diagnostic, never the gate; where it cannot run, CI is, at ready.
 The `land` skill says how. <!-- module:pipeline -->
 
-**CI calls `make all` too**, never a re-listing of its steps, and hands the guard suites to its required `make harness` job; shards partition `PARALLEL` exactly (`docs/project-json.md` § Runners and shards). It does not live in a Git hook: if discipline fails, the fix is a CI job that blocks the merge.
+**CI calls `make all` too**, never a re-listing of its steps, and leaves harness checks to its `make harness` job; shards partition `PARALLEL` exactly (`docs/project-json.md` § Runners and shards). It does not live in a Git hook: if discipline fails, the fix is a CI job that blocks the merge.
 
 <!-- module:tdd -->
 
