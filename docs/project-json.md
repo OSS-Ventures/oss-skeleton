@@ -9,11 +9,20 @@ refuses, is in `docs/sync.md`.
 
 A new project needs `toolchain`, and `release_tags` only for tags-only mode. Edit the file in
 place and keep the `features` block the sync wrote (`docs/sync.md`). Pull request
-mode (minimal), the fields beside `features`:
+mode starts from the seed the sync writes, which is this file beside `features`; fill `base` with
+the steps that install the project's toolchain (one real step shown, an edit of the seed):
 
 ```json
-{"version": 3, "toolchain": {"profiles": {"base": []}}}
+{"version": 3,
+ "toolchain": {"profiles": {"base": [
+   {"name": "Set up Node", "uses": "actions/setup-node", "sha": "<40 hex>", "tag": "v4.4.0",
+    "with": {"node-version": "22"}}]}},
+ "gate": {"cancel_superseded_pr_runs": true, "skip_draft_gate": true}}
 ```
+
+The two `gate` switches stay in pull request mode and are deleted at the tags-only cutover (the
+tags-only mode refuses them). A fuller example, with shards and profiles, is in
+§ A toolchain per shard.
 
 Tags-only mode (CI runs on a release tag, a pull request merges on the
 `skeleton/local-gate` status): the same fields plus a `release_tags` block with
@@ -28,8 +37,7 @@ never first:
                   "skip_pull_requests": true}}
 ```
 
-Add the steps that install the project's toolchain under `base`, then
-`make skeleton-render`. Everything else is reference, below.
+Then `make skeleton-render`. Everything else is reference, below.
 
 ## `project.json`
 
