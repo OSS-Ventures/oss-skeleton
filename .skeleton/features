@@ -72,8 +72,11 @@ class Refusal(Exception):
 
 def report(refusal, config):
     for problem in refusal.problems:
-        print("features : %s : %s" % (problem.where, problem.fr), file=sys.stderr)
-        print("features: %s: %s: %s" % (config, problem.where, problem.en), file=sys.stderr)
+        # A refusal wrapped from the renderer already names the file; a `features` where is the prefix.
+        fr_where = problem.where if problem.where == F.BLOCK else "features : %s" % problem.where
+        en_prefix = "features: " if problem.en.startswith(config + ": ") else "features: %s: %s: " % (config, problem.where)
+        print("%s : %s" % (fr_where, problem.fr), file=sys.stderr)
+        print(en_prefix + problem.en, file=sys.stderr)
     if refusal.text:
         print("features: %s" % refusal.text, file=sys.stderr)
 

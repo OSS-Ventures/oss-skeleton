@@ -225,6 +225,12 @@ check "check refuses an unknown entry key, a rev below 1 and a missing rev, all 
 config '{"version": 2, "toolchain": {"profiles": {"base": []}}, "features": '"$(block '"alpha": [true, 1], "beta": [true, 1], "gamma": [true, 1]')"'}'
 feat check --config "$CFG"
 check "check refuses a features block in a file older than version 3" '[ "$rc" -eq 1 ] && grep -qF "set \`version\` to 3; nothing else changes" "$TMP/err" && ! grep -q "run the skeleton\|\.skeleton/sync" "$TMP/err"'
+check "the version refusal names the file once, not once per layer that wraps it" \
+    '[ "$(grep -F "features: " "$TMP/err" | grep -vF "features : " | grep -oF "$CFG" | wc -l)" -eq 1 ] && ! grep -qF "features : features" "$TMP/err"'
+config '{"version": 3, "toolchain": {"profiles": {"base": []}}, "features": {"alpha": {"on": true, "rev": 1, "x": 1}, "beta": {"on": true, "rev": 1}, "gamma": {"on": true, "rev": 1}}}'
+feat check --config "$CFG"
+check "a refusal that names no file of its own is still prefixed with the config (must remain allowed)" \
+    'grep -qF "features: $CFG: features.alpha: " "$TMP/err" || grep -q "^features: $CFG: " "$TMP/err"'
 printf '{"version": 3,' > "$CFG"
 feat check --config "$CFG"
 check "check refuses a project.json that does not parse, naming it" '[ "$rc" -eq 1 ] && grep -qF "invalid JSON" "$TMP/err"'

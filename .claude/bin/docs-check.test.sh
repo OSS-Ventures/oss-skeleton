@@ -666,6 +666,23 @@ check "a pointer into a file an off module withholds is skipped, not dangling" p
 ledger fptrno "$GOODA" "$LROW"; printf '%s' "$PTR" > "$TMP/fptrno/docs/p.md"; stubfeatures fptrno "" ""
 check "…while the same pointer into a file nothing withholds still dangles (must remain flagged)" \
     fails fptrno "dangling pointer: § Commands for the rest"
+# Many pointer rows into missing files cost one `withheld` call, not one each.
+ptrfiles() {  # <tree>: three pointer files, two into skeleton-gone.md and one into skeleton-gone2.md
+    printf '%s' 'See `.claude/rules/skeleton-gone.md` § Alpha.' > "$TMP/$1/docs/p1.md"
+    printf '%s' 'See `.claude/rules/skeleton-gone.md` § Beta.' > "$TMP/$1/docs/p2.md"
+    printf '%s' 'See `.claude/rules/skeleton-gone2.md` § Gamma.' > "$TMP/$1/docs/p3.md"
+}
+ledger fbatch "$GOODA" "$LROW"; ptrfiles fbatch
+stubfeatures fbatch "" ".claude/rules/skeleton-gone.md .claude/rules/skeleton-gone2.md"
+sed -i.bak 's|^if cmd == "withheld":|if cmd == "withheld":\n    open(sys.argv[0] + ".calls", "a").write("call\\n")|' "$TMP/fbatch/.skeleton/features"
+bash "$TMP/fbatch/.claude/bin/docs-check" >/dev/null 2>&1 || true
+check "pointer rows into several missing files make one withheld call beside the ledger's" \
+    bash -c "[ \"\$(wc -l < '$TMP/fbatch/.skeleton/features.calls')\" -eq 2 ]"
+check "…and every pointer row into a withheld path is still skipped" passes fbatch
+ledger fbatchmix "$GOODA" "$LROW"; ptrfiles fbatchmix
+stubfeatures fbatchmix "" ".claude/rules/skeleton-gone.md"
+check "a missing path nothing withholds is still reported beside a withheld one (must remain flagged)" \
+    fails fbatchmix "dangling pointer: § Gamma"
 ledger fbroken "$GOODA" "$LROW"; stubfeatures fbroken "" "" 1
 check "a .skeleton/features that fails is a failure, naming its reason" \
     fails fbroken "features rules-off failed: stub: selection is broken"

@@ -270,11 +270,22 @@ sed -E "s/\`?\*{0,2} § /$(printf '\t')/" "$QREFS.raw" | sort -u > "$QREFS"
 # neither loop: the file is absent by design.
 WITHHELD_REFS=$'\n'
 if [ -n "$FILTERED" ]; then
-    while IFS=$'\t' read -r path rest; do
-        [ -n "$rest" ] && [ ! -e "$path" ] || continue
-        [ -n "$(printf '%s\n' "$path" | python3 -I .skeleton/features withheld 2>/dev/null)" ] \
-            && WITHHELD_REFS+="$rest"$'\n'
-    done < "$QREFS"
+    # One `withheld` call for every distinct missing path; a failed call leaves
+    # the pointers to be judged, never skipped.
+    missing=$(while IFS=$'\t' read -r path rest; do
+                  [ -n "$rest" ] && [ ! -e "$path" ] && printf '%s\n' "$path"
+              done < "$QREFS" | sort -u)
+    held_paths=
+    if [ -n "$missing" ]; then
+        held_paths=$(printf '%s\n' "$missing" | python3 -I .skeleton/features withheld 2>/dev/null) || held_paths=
+    fi
+    if [ -n "$held_paths" ]; then
+        held_paths=$'\n'$held_paths$'\n'
+        while IFS=$'\t' read -r path rest; do
+            [ -n "$rest" ] && [ ! -e "$path" ] || continue
+            case "$held_paths" in *$'\n'"$path"$'\n'*) WITHHELD_REFS+="$rest"$'\n' ;; esac
+        done < "$QREFS"
+    fi
 fi
 
 if [ "$MODE" != instructions ]; then  # --instructions skips checks 1-4, 6 and 7

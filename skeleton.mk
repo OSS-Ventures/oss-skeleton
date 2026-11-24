@@ -245,18 +245,18 @@ NO_DOCKER_MSG = Docker not available: make all will refuse here (harness-linux n
 DOCTOR_GUARDS = grep -q "block-secret-dump.py" .claude/settings.json 2>/dev/null || { echo "✗ .claude/settings.json does not register .claude/hooks/block-secret-dump.py — the secret-dump guard is installed and inert (docs/secret-dump-guard.md)"; fail=1; };
 DOCTOR_MAESTRO_CONFIG = python3 .github/scripts/maestro-config-check --doctor || fail=1;
 DOCTOR_MAESTRO_SPEC = python3 .github/scripts/spec-check --doctor || fail=1;
-DOCTOR_CODEX = .claude/bin/codex-run check >/dev/null 2>&1 || { echo "✗ codex: $$(.claude/bin/codex-run check 2>&1 | tail -1) — codex-run and the plan gate cannot run (AGENTS.md § Setup)"; fail=1; };
+DOCTOR_CODEX = .claude/bin/codex-run check >/dev/null 2>&1 || { echo "✗ codex: $$(.claude/bin/codex-run check 2>&1 | tail -1) — codex-run and the plan gate cannot run (docs/codex.md § The version floor)"; fail=1; };
 DOCTOR_CODEGRAPH = [ -d .codegraph ] || echo "· codegraph init not run — pipeline step 0 falls back to grep";
 DOCTOR_TERRAFORM = .claude/bin/tf-apply check >/dev/null 2>&1 || echo "· terraform or a sha256 tool missing — § Applying cannot run here";
 DOCTOR_FLAKE = [ -z "$(FLAKE_PROBLEM)" ] || echo "· flake check: $(FLAKE_PROBLEM) — CI's flake check skips until it is";
 DOCTOR_ECC = [ -d "$$HOME/.claude/rules/ecc" ] || echo "· ECC not installed — recommended, AGENTS.md § Install ECC";
-# A signed docs_check derogation in .skeleton/project.json, named while it holds;
-# one that does not read is docs-check's to fail, so doctor says nothing of it.
-# printf, not echo: a sh whose echo expands backslashes would rewrite the reason.
 # A project.json the renderer refuses (a v1 or v2 file with its hand edit, any other invalid file), in the renderer's own words.
 DOCTOR_SCHEMA = if [ -f .skeleton/project.json ] && [ -x .skeleton/render ]; then schema_err=$$(.skeleton/render validate --config .skeleton/project.json 2>&1) || { printf '%s\n' "✗ $$schema_err"; fail=1; }; fi;
 # need_features stops doctor when the features block cannot be read, so while it would, the schema refusal goes first: one line, the renderer's words.
 DOCTOR_SCHEMA_FIRST = if [ -f .skeleton/project.json ] && [ -x .skeleton/render ]; then schema_err=$$(.skeleton/render validate --config .skeleton/project.json 2>&1) || printf '%s\n' "✗ $$schema_err"; fi
+# A signed docs_check derogation in .skeleton/project.json, named while it holds;
+# one that does not read is docs-check's to fail, so doctor says nothing of it.
+# printf, not echo: a sh whose echo expands backslashes would rewrite the reason.
 DOCTOR_DOCS_CEILINGS = docs_notice=$$(python3 -I .skeleton/render_docs.py --notice .skeleton/project.json 2>/dev/null) || docs_notice=; [ -z "$$docs_notice" ] || printf '· %s\n' "$$docs_notice";
 # A selection that reads but does not hold together — a missing dependency, a
 # revision ahead of the catalogue — is a ✗ with features check's last line.
