@@ -1759,6 +1759,23 @@ inner "$TMP/self_skel" -s help
 check "the skeleton: make help lists the skeleton-only targets, which only its self.mk documents" \
     'grep -qE "^catalogue-profiles " <<<"$out" && grep -qE "^artifact-port-browser " <<<"$out"'
 printf 'override PARALLEL = harness-linux\n' > "$TMP/self_skel/.skeleton/self.mk"
+fixture self_tc_copy "include skeleton.mk
+PARALLEL = a
+a:
+	@true
+"
+mkdir -p "$TMP/self_tc_copy/.skeleton"
+printf 'override PARALLEL = harness-linux\n' > "$TMP/self_tc_copy/.skeleton/self.mk"
+git -C "$TMP/self_tc_copy" init -q
+git -C "$TMP/self_tc_copy" remote add origin git@github.com:SomeOrg/some-project.git
+for d in self_skel self_tc_copy; do
+    cp "$ROOT/.skeleton/render" "$ROOT"/.skeleton/render_*.py "$TMP/$d/.skeleton/"
+    printf '%s\n' "$EMPTY_CONFIG" > "$TMP/$d/.skeleton/project.json"
+done
+inner "$TMP/self_skel" doctor
+check "the skeleton: make doctor does not say its gate has no toolchain (harness-linux is its gate)" '! grep -q "$TOOLCHAIN_MSG" <<<"$out"'
+inner "$TMP/self_tc_copy" doctor
+check "a template copy is not the skeleton: make doctor keeps the toolchain note (must remain allowed)" 'grep -q "^· .*$TOOLCHAIN_MSG" <<<"$out"'
 inner "$TMP/self_skel" -s gate-ready PARALLEL=lint
 check "the skeleton: a command-line PARALLEL is not honoured as the gate" '[ "$rc" = 0 ]'
 INNER_ENV=(SKELETON_GATE_OUT="$TMP/self_skel/attest2")

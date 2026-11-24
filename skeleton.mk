@@ -235,7 +235,7 @@ CLAUDE_MD_PROBLEM = CLAUDE.md is missing or does not import @AGENTS.md — Claud
 # gate.setup, then gate.command). Exit 3 when one job installs nothing; a project.json missing or not the
 # schema (an earlier one included), or no renderer, exits 1 and says nothing here: DOCTOR_SCHEMA reports it.
 NO_GATE_TOOLCHAIN = { python3 -I -c 'import importlib.machinery as m, importlib.util as u, sys; sys.dont_write_bytecode = True; l = m.SourceFileLoader("render", ".skeleton/render"); r = u.module_from_spec(u.spec_from_loader("render", l)); l.exec_module(r); sys.exit(3 if not all(s for _, s in r.gate_leg_steps(r.load_config(".skeleton/project.json"))) else 0)' 2>/dev/null; [ $$? -ne 3 ]; }
-NO_GATE_TOOLCHAIN_MSG = the gate is filled in, but .skeleton/project.json installs nothing on a job that runs it (a leg installs base, its shard's profile, then gate, and all are empty): CI runs the gate on a runner with no toolchain installed — add the setup steps there, then make skeleton-render (AGENTS.md § Port the skeleton into a project)
+NO_GATE_TOOLCHAIN_MSG = the gate is filled in, but .skeleton/project.json installs nothing on a job that runs it (a leg installs base, its shard's profile, then gate, and all are empty): CI runs the gate on a runner with no toolchain installed — add the setup steps there, then make skeleton-render (docs/project-json.md § Start here)
 # make all runs harness-linux, which off Linux needs Docker and refuses without
 # it; whether it can run is `harness-linux check`, the detection's one spelling.
 NO_DOCKER_MSG = Docker not available: make all will refuse here (harness-linux needs it off Linux); start Docker before a local-gate run
@@ -305,7 +305,7 @@ doctor:
 	[ -z "$(UNFILLED_IN_GATE)" ] || echo "· gate targets still unfilled: $(UNFILLED_IN_GATE) — make all is red until they are"; \
 	[ -z "$(filter-out $(PARALLEL) $(FLAKE_TARGET),$(UNFILLED))" ] || echo "· unfilled outside the gate: $(filter-out $(PARALLEL) $(FLAKE_TARGET),$(UNFILLED))"; \
 	$(if $(call module_on,tdd),$(DOCTOR_FLAKE)) \
-	[ -n "$(UNFILLED_IN_GATE)$(PARALLEL_PROBLEM)" ] || $(NO_GATE_TOOLCHAIN) || echo "· $(NO_GATE_TOOLCHAIN_MSG)"; \
+	$(if $(SKELETON_SELF),,[ -n "$(UNFILLED_IN_GATE)$(PARALLEL_PROBLEM)" ] || $(NO_GATE_TOOLCHAIN) || echo "· $(NO_GATE_TOOLCHAIN_MSG)";) \
 	[ -z "$(filter harness-linux,$(PARALLEL))" ] || bash .github/scripts/harness-linux check >/dev/null 2>&1 || echo "· $(NO_DOCKER_MSG)"; \
 	$(if $(call module_on,codegraph),$(DOCTOR_CODEGRAPH)) \
 	$(if $(call module_on,terraform),$(DOCTOR_TERRAFORM)) \
