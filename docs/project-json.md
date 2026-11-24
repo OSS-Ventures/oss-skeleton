@@ -5,6 +5,31 @@ renders from it: the shards, the cheaper pull request runs, the gate's caches,
 the ceilings and the delivery sizes. The sync itself, what it writes and
 refuses, is in `docs/sync.md`.
 
+## Start here
+
+A new project needs two keys of this file beyond `toolchain`. Pull request mode
+(minimal), the whole file:
+
+```json
+{"version": 3, "toolchain": {"profiles": {"base": []}}}
+```
+
+Tags-only mode (CI runs on a release tag, a pull request merges on the
+`skeleton/local-gate` status): the same file with the skeleton's own
+`release_tags` block plus `skip_pull_requests`, and none of the `gate` switches
+that mode refuses. Set it only by the install order of `docs/release-tags.md`
+§ Tags only, with a merge lock:
+
+```json
+{"version": 3, "toolchain": {"profiles": {"base": []}},
+ "release_tags": {"workflow": ".github/workflows/gate.yml", "kinds": ["production"],
+                  "required_jobs": ["tag verdict"], "skip_default_branch_push": true,
+                  "skip_pull_requests": true}}
+```
+
+Add the steps that install the project's toolchain under `base`, then
+`make skeleton-render`. Everything else is reference, below.
+
 ## `project.json`
 
 Schema v3 is the header of `.skeleton/render`: a `toolchain.profiles` object —
@@ -297,7 +322,7 @@ own.
   `ready_for_review`. The residuals below hold for them as for the other two.
 
 - **`make harness` skips with `make all`, never alone.** The `make all` job
-  hands the guard suites to the harness job (`docs/pipeline.md` § Gate), so a
+  hands the harness checks to the harness job (`docs/pipeline.md` § Gate), so a
   harness skipped while `make all` runs would leave them unrun. Both carry one
   `if`, for one cause, and both run again at `ready_for_review`, so nothing
   goes unrun on a pull request that can merge. `.github/scripts/workflows.test.sh`

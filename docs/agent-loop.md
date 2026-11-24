@@ -83,7 +83,7 @@ what Maestro and the write boundary need, with no second copy to compare.
 | `publish_checks` | `maestro-config-check` (the renumber, then the check, in that order, at most four); Maestro, which runs them |
 | `ui_paths` | `make doctor` (empty is a `·`); Maestro's mount check |
 | `verify.test_paths` | `maestro-config-check`, schema rule (14): with `steps.verify`, both or neither, at least one of `gate` and `qa` not empty, each glob valid and, read as a path, left alone by the boundary (`write_paths` grants it, no core or `deny_paths` entry refuses it); Maestro's publisher, which checks every file the verify step writes |
-| `merge.required_checks` | `maestro-config-check`, in queue mode: naming `make all` or a `gate-shard (<name>)` leg means naming `make harness` too, since in CI those jobs leave the guard suites to it (`docs/pipeline.md` § Gate); Maestro's queue, which lands only on these checks, matched by exact name |
+| `merge.required_checks` | `maestro-config-check`, in queue mode: naming `make all` or a `gate-shard (<name>)` leg means naming `make harness` too, since in CI those jobs leave the harness checks to it (`docs/pipeline.md` § Gate); Maestro's queue, which lands only on these checks, matched by exact name |
 
 `.github/scripts/maestro-config-check` runs in `make harness` and prints every
 problem at once with its fix; its header lists the checks. It skips, with one

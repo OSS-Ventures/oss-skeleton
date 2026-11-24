@@ -445,7 +445,7 @@ An option of the same block: `"skip_on_demand_flake_check": true`, a boolean, de
   - that `gh api --paginate` exits non-zero on a failed later page;
   - that a tag creation's `before` is forty zeros (the router's `full` routing of the first tag depends on it only when the tag's commit predates the new router);
   - a `branches:` filter on the `workflow_run` trigger in place.
-- The tags-only mode and its on-demand run are not observed on any run; § Tags only, with a merge lock, Known limits, lists what is read from GitHub's documentation.
+- The tags-only mode has run green on real tag runs in three projects since 21-23 Nov 2026 (tag verdict, `make all` and `make harness`), and the on-demand run has been dispatched for pull requests, failing when dispatched without a `pull_request` number; § Tags only, with a merge lock, Known limits, lists what is read from GitHub's documentation.
 - One downstream project has run a real tag; this repository has not. The first tag of each other declaring project is still the canary.
 
 ## Turning the module off
