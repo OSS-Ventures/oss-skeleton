@@ -559,7 +559,7 @@ def _make_all_head(config):
 
 def harness_head_lines(config):
     """The harness job's `needs`, `if` and `outputs`. It skips with the make all job, never alone: that job hands
-    the guard suites to it (SKELETON_HARNESS_JOB), so on a draft both skip for the same cause and both run again
+    the harness checks to it (SKELETON_HARNESS_JOB), so on a draft both skip for the same cause and both run again
     at ready_for_review; beside the gate decision it reads its own output, and with skip_tested_tree it hands the
     recorder the tree it tested and whether it ran in full."""
     head = _job_head(config, SKIP_HARNESS_OUTPUT, decide_rendered(config))
