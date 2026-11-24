@@ -705,6 +705,13 @@ check "make help lists a target that has a ## line, with its description" \
 check "…and omits a target that has none (must remain allowed to exist)" '! grep -q "undocumented" <<<"$out"'
 check "…and lists skeleton.mk's own documented targets" 'grep -qE "^doctor " <<<"$out"'
 check "…and a dotted target name, which the gate accepts too" 'grep -qE "^build\.web_2 +a dotted one" <<<"$out"'
+check "…and lists doctor and harness-docs, the setup and doc targets a project runs" 'grep -qE "^doctor " <<<"$out" && grep -qE "^harness-docs " <<<"$out"'
+check "…but not the plumbing CI and local-gate call, nor the skeleton-only targets, in a project" \
+    '! grep -qE "^(whole-gate-env|gate-targets|gate-shard|flake-ready|harness-native-ok|skeleton-update-prepare|catalogue-profiles|artifact-port-browser) " <<<"$out"'
+INNER_ENV=(SKELETON_GATE_OUT="$TMP/helped/targets")
+inner "$TMP/helped" -s gate-targets
+INNER_ENV=()
+check "…and a plumbing target left out of help still runs (must remain allowed)" '[ "$rc" = 0 ] && [ "$(cat "$TMP/helped/targets")" = a ]'
 
 # DOCTOR_HOOK is never exported: a project's failing hook must not reach any
 # other recipe — make harness runs this suite's own doctor fixtures.
@@ -1747,6 +1754,11 @@ INNER_ENV=(SKELETON_GATE_OUT="$TMP/self_skel/attest")
 inner "$TMP/self_skel" -s whole-gate-env
 INNER_ENV=()
 check "the skeleton: the gate is still attestable (override is the skeleton's own)" '[ "$(cat "$TMP/self_skel/attest")" = y ]'
+cp "$ROOT/.skeleton/self.mk" "$TMP/self_skel/.skeleton/self.mk"
+inner "$TMP/self_skel" -s help
+check "the skeleton: make help lists the skeleton-only targets, which only its self.mk documents" \
+    'grep -qE "^catalogue-profiles " <<<"$out" && grep -qE "^artifact-port-browser " <<<"$out"'
+printf 'override PARALLEL = harness-linux\n' > "$TMP/self_skel/.skeleton/self.mk"
 inner "$TMP/self_skel" -s gate-ready PARALLEL=lint
 check "the skeleton: a command-line PARALLEL is not honoured as the gate" '[ "$rc" = 0 ]'
 INNER_ENV=(SKELETON_GATE_OUT="$TMP/self_skel/attest2")

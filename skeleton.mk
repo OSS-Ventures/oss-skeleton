@@ -132,7 +132,7 @@ need_module = $(if $(call module_on,$(1)),,@printf '%s\n' 'make $@ is off here: 
 # and record.
 ATTEST_WHOLE_GATE = $(and $(or $(filter file,$(origin PARALLEL)),$(and $(SKELETON_SELF),$(filter override,$(origin PARALLEL)))),$(if $(strip $(MAKEOVERRIDES)),,y),$(if $(findstring i,$(filter-out --% %=%,$(MAKEFLAGS))),,y))
 
-## whole-gate-env: writes y to the file SKELETON_GATE_OUT names (as gate-targets does, never stdout, which a Makefile
+# whole-gate-env: writes y to the file SKELETON_GATE_OUT names (as gate-targets does, never stdout, which a Makefile
 ## printing while it parses would contaminate) when this make run is one the gate may record (ATTEST_WHOLE_GATE above),
 ## and nothing otherwise (-i would ignore an exit status): local-gate asks it before it records a passed flake check
 whole-gate-env:
@@ -167,7 +167,7 @@ SHARD_REPEATED = SKELETON_GATE_TARGETS lists a target twice — AGENTS.md § Gat
 SHARD_PROBLEM = $(if $(or $(filter-out environment undefined file,$(firstword $(origin SKELETON_GATE_TARGETS))),$(and $(filter file,$(origin SKELETON_GATE_TARGETS)),$(strip $(SKELETON_GATE_TARGETS)))),$(SHARD_ORIGIN),$(if $(strip $(SKELETON_GATE_TARGETS)),$(if $(or $(call not_plain,$(SKELETON_GATE_TARGETS)),$(filter all,$(SKELETON_GATE_TARGETS))),$(SHARD_NOT_PLAIN),$(if $(filter-out $(PARALLEL),$(SKELETON_GATE_TARGETS)),$(SHARD_UNKNOWN),$(if $(filter-out $(words $(SKELETON_GATE_TARGETS)),$(words $(sort $(SKELETON_GATE_TARGETS)))),$(SHARD_REPEATED)))),$(SHARD_EMPTY)))
 need_shard = $(if $(SHARD_PROBLEM),@printf '%s\n' '$(subst ','\'',$(SHARD_PROBLEM))' >&2; exit 1)
 
-## gate-shard: one shard of the gate — the targets SKELETON_GATE_TARGETS names (a
+# gate-shard: one shard of the gate — the targets SKELETON_GATE_TARGETS names (a
 ## subset of PARALLEL, set in the environment), run in parallel as `all` runs them
 gate-shard:
 	$(need_parallel)
@@ -177,7 +177,7 @@ gate-shard:
 	@SKELETON_IN_GATE=1 env -u SKELETON_GATE_TARGETS $(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(SKELETON_GATE_TARGETS)
 	@printf '\033[32mgate: the shard passed\033[0m\n'
 
-## gate-targets: write PARALLEL's targets, one per line, to the file SKELETON_GATE_OUT
+# gate-targets: write PARALLEL's targets, one per line, to the file SKELETON_GATE_OUT
 ## names — a file, never stdout, which a Makefile printing while it is parsed would
 ## contaminate. gate-partition holds project.json's shards to it.
 gate-targets:
@@ -195,7 +195,7 @@ gate-ready:
 	@test -z "$(UNFILLED_IN_GATE)" || { \
 		printf 'gate not ready — still placeholders: %s\n' "$(UNFILLED_IN_GATE)" >&2; exit 1; }
 
-## flake-ready: exit 0 when the Makefile's test-changed is there and filled in. CI's
+# flake-ready: exit 0 when the Makefile's test-changed is there and filled in. CI's
 ## flake check asks this first, and skips with the reason when it is not.
 flake-ready:
 	$(need_features)
@@ -333,7 +333,7 @@ SKELETON_UPDATE_CMD = .skeleton/update --remote $(SKELETON_REMOTE_QUOTED) --ref 
 skeleton-update:
 	@$(SKELETON_UPDATE_CMD) .
 
-## skeleton-update-prepare: place the skeleton tree for REF and write its path to the file SKELETON_UPDATE_OUT names, never stdout (docs/sync.md § Updating from a pinned skeleton commit)
+# skeleton-update-prepare: place the skeleton tree for REF and write its path to the file SKELETON_UPDATE_OUT names, never stdout (docs/sync.md § Updating from a pinned skeleton commit)
 skeleton-update-prepare:
 	@test -n "$$SKELETON_UPDATE_OUT" || { echo 'SKELETON_UPDATE_OUT is not set: name the file the tree path is written into — docs/sync.md § Updating from a pinned skeleton commit' >&2; exit 1; }
 	@$(SKELETON_UPDATE_CMD) --prepare "$$SKELETON_UPDATE_OUT" .
@@ -437,7 +437,7 @@ endif
 # residual that fails safe to Docker. HARNESS_JOBS is a speed knob, pinned equal on both sides.
 HARNESS_NATIVE_PROBE = t=$$(command -v true) && a=$$(LC_ALL=C $(MAKE) --no-print-directory -n harness HARNESS_JOBS=1 SHELL="$$t" 2>/dev/null) && b=$$(LC_ALL=C $(MAKE) --no-print-directory -n -f $(SKELETON_MK) harness HARNESS_JOBS=1 SHELL="$$t" 2>/dev/null) && [ -n "$$b" ] && [ "$$a" = "$$b" ]
 
-## harness-native-ok: exits 0, printing nothing, when HARNESS_SUITES is empty, so `make harness` has
+# harness-native-ok: exits 0, printing nothing, when HARNESS_SUITES is empty, so `make harness` has
 ## no suite that needs Linux, and nothing hangs on the `harness` target beside the skeleton's own recipe,
 ## so harness-linux runs it here; non-zero otherwise (read with `make -s`)
 harness-native-ok:
@@ -475,11 +475,6 @@ agents-eval:
 	$(call need_module,agents-eval)
 	@.claude/bin/agents-eval $(args)
 
-## artifact-port-browser: the artifact-port extractor's browser suite and its bundle intake suite
-## (bundle.test.sh needs node, which the harness image lacks, so it runs here) — needs node, Playwright and
-## Chromium (PLAYWRIGHT_DIR=<dir holding node_modules>), so it is in no gate list (not `all`, not
-## `harness`, not PARALLEL); its own workflow runs it, advisory. With the module off it says so and
-## exits 0: there is nothing to run.
 artifact-port-browser:
 	$(need_features)
 	@if [ ! -f .claude/skills/artifact-port/extract/collect.test.sh ]; then $(if $(SKELETON_SELF),printf '%s\n' 'make $@: the extractor suite .claude/skills/artifact-port/extract/collect.test.sh is missing from oss-skeleton itself' >&2; exit 1,printf '%s\n' 'make $@: skeleton only: the extractor suites run in oss-skeleton and are not shipped to projects (docs/sync.md § A harness suite reads no file the project owns)'; exit 0); fi; \
@@ -502,9 +497,6 @@ check-docs:
 check-actions:
 	@bash .github/scripts/verify-action-pins.sh
 
-## catalogue-profiles: every tested module profile, each a fresh project synced
-## from this checkout, then its make harness and make doctor — skeleton only,
-## outside the gate (.github/scripts/catalogue-profiles); profiles="<name>…" picks some
 catalogue-profiles:
 	@[ -f .github/scripts/catalogue-profiles ] || { printf '%s\n' 'make $@: skeleton only: the profiles are built from the skeleton checkout and are not shipped to projects (docs/sync.md § A harness suite reads no file the project owns)'; exit 0; }; \
 	python3 -I .github/scripts/catalogue-profiles $(profiles)
