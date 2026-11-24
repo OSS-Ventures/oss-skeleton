@@ -352,8 +352,8 @@ whole file passes `ROOT_MAX`; `--preview` says it before writing for an
 appended, measured once written). It reads both
 numbers from `.skeleton/render_docs.py --defaults`, the one owner of the
 subtraction (`OUTSIDE_MAX` is `ROOT_MAX - BLOCK_MAX`; never a sed on `docs-check`'s
-literals, which an expression would silently blind), raised by the project's
-signed `docs_check` derogation when it has one (`docs/project-json.md` § Raising the `AGENTS.md`
+literals, which an expression would silently blind); no `project.json` block raises them
+(`docs/project-json.md` § The `AGENTS.md`
 ceilings). The sync still writes:
 the next `make harness` fails, naming the budget and the fix.
 

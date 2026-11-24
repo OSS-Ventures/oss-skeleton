@@ -64,7 +64,6 @@ no key anywhere that this header does not list:
                             "action_pins": <int>}}      optional; each key optional
       "preview": {...}                         optional
       "action_pins": {...}                     optional
-      "docs_check": {...}                      optional
       "delivery": {...}                        optional
       "features": {...}                        optional
       "release_tags": {...}                    optional
@@ -158,15 +157,8 @@ unverifiable rather than failed —
 Its schema, and the one reader the verifier runs (`render_pins.py --orgs`),
 live in render_pins.py, loaded the same way.
 
-`docs_check` is validated and never rendered: a signed derogation raising two
-of .claude/bin/docs-check's AGENTS.md budgets —
-
-    "docs_check": {"root_max": <int>, "outside_max": <int>,
-                   "reason": "<why>", "accepted_by": "<who>", "accepted_on": "YYYY-MM-DD"}
-
-Its schema, and the reader docs-check and `make doctor` run
-(`render_docs.py --limits` and `--notice`), live in render_docs.py, loaded the
-same way.
+`docs_check`, the signed `AGENTS.md` ceiling exception, is retired: a file still holding it is refused by name
+(RETIRED_TOP_KEYS), after the version check, before any other key is read.
 
 `delivery` is validated and never rendered: the size limits /specify and spec-check warn about
 (minutes of the implement step, production lines), every key optional —
@@ -457,7 +449,12 @@ ROLE_IF = types.MappingProxyType({
     "gate": "steps.targets.outputs.filled == 'true'",
 })
 
-TOP_KEYS = ("version", "toolchain", "runs_on", "shards", "gate", "preview", "action_pins", "docs_check", "delivery", "features", "release_tags")
+TOP_KEYS = ("version", "toolchain", "runs_on", "shards", "gate", "preview", "action_pins", "delivery", "features", "release_tags")
+# Top-level keys a project.json once held, refused by name with the hand edit (no figures: the key has no replacement).
+RETIRED_TOP_KEYS = types.MappingProxyType({
+    "docs_check": "the signed `AGENTS.md` ceiling exception is retired: delete the `docs_check` block; nothing "
+                  "else changes (docs/project-json.md § The `AGENTS.md` ceilings)",
+})
 RUN_STEP_KEYS = ("run", "cwd", "name", "packages_token")
 USES_STEP_KEYS = ("uses", "sha", "tag", "with", "name")
 FORBIDDEN_STEP_KEYS = ("env", "if", "permissions", "continue-on-error", "shell", "working-directory")
@@ -718,6 +715,12 @@ def _check_one_packages_token(profiles, path):
               "`packages_token` is already on %s: one step at most receives the token" % holders[0])
 
 
+def _refuse_retired_keys(data, path):
+    for key in sorted(data):
+        if key in RETIRED_TOP_KEYS:
+            _fail(path, "(top level)", "unknown key `%s`: %s" % (key, RETIRED_TOP_KEYS[key]))
+
+
 def _check_version(data, path):
     version = data.get("version")
     if type(version) is int and version == 2:
@@ -734,11 +737,12 @@ def _check_version(data, path):
 def validate_config(data, path, module_answers=True):
     """Schema v3, as the header states it (`module_answers` False leaves the module answers beside their blocks to the caller); returns the read-only profiles, runner, shards and gate switches.
 
-    The optional `preview`, `action_pins`, `docs_check`, `delivery`, `features` and `release_tags` blocks are validated by
-    render_preview.py, render_pins.py, render_docs.py, render_delivery.py, render_features.py and render_tags.py and never rendered."""
+    The optional `preview`, `action_pins`, `delivery`, `features` and `release_tags` blocks are validated by
+    render_preview.py, render_pins.py, render_delivery.py, render_features.py and render_tags.py and never rendered."""
     if not isinstance(data, dict):
         _fail(path, "(top level)", "must be an object")
     _check_version(data, path)
+    _refuse_retired_keys(data, path)
     _refuse_unknown(data, TOP_KEYS, path, "(top level)")
     if "toolchain" not in data:
         _fail(path, "(top level)", "`toolchain` is required")
@@ -760,8 +764,6 @@ def validate_config(data, path, module_answers=True):
         PREVIEW.validate_preview(data["preview"], path)
     if PINS.BLOCK in data:
         PINS.validate_action_pins(data[PINS.BLOCK], path)
-    if DOCS.BLOCK in data:
-        DOCS.validate_docs_check(data[DOCS.BLOCK], path)
     if DELIVERY.BLOCK in data:
         DELIVERY.validate_delivery(data[DELIVERY.BLOCK], path)
     if FEATURES.BLOCK in data:
@@ -844,7 +846,6 @@ CACHE = _load_sibling("render_cache")
 PROOF = _load_sibling("render_proof")
 PREVIEW = _load_sibling("render_preview")
 PINS = _load_sibling("render_pins")
-DOCS = _load_sibling("render_docs")
 DELIVERY = _load_sibling("render_delivery")
 FEATURES = _load_sibling("render_features")
 TAGS = _load_sibling("render_tags")

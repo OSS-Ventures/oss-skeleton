@@ -316,24 +316,19 @@ make_project
 check "a § Project within the budget draws no budget line (must remain allowed)" '! grep -q "bytes outside the skeleton block" "$TMP/out"'
 # The real owner back: the sync says the real ceilings, 10768 outside and 32768 in all.
 cp "$ROOT"/.skeleton/render_*.py "$TMP/skel/.skeleton/" && commit_all "$TMP/skel"
-# derog_project <§ Project bytes> <docs_check json, or empty for no project.json>
-derog_project() {
+# project_of <§ Project bytes>: a project whose AGENTS.md holds that many bytes in § Project, no project.json.
+project_of() {
     make_project
     { printf '# AGENTS.md\n\n## Project\n\n'; [ "$1" -eq 0 ] || head -c "$1" /dev/zero | tr '\0' x; printf '\n\n<!-- skeleton:begin -->\n<!-- skeleton:end -->\n'; } \
         > "$TMP/proj/AGENTS.md"
-    if [ -n "$2" ]; then
-        mkdir -p "$TMP/proj/.skeleton"
-        printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "docs_check": %s}\n' "$2" > "$TMP/proj/.skeleton/project.json"
-    fi
     commit_all "$TMP/proj"
 }
-dcj() { printf '{"root_max": %s, "outside_max": %s, "reason": "long project", "accepted_by": "Joyd", "accepted_on": "2026-10-26"}' "$1" "$2"; }
 # outside_project <bytes outside the markers>: a project whose AGENTS.md holds exactly that many.
 outside_project() {
     local zero
-    derog_project 0 ''
+    project_of 0
     zero=$(( $(wc -c < "$TMP/proj/AGENTS.md") - $(sed -n '/^<!-- skeleton:begin/,/^<!-- skeleton:end/p' "$TMP/proj/AGENTS.md" | wc -c) ))
-    derog_project $(( $1 - zero )) ''
+    project_of $(( $1 - zero ))
 }
 outside_project 10769
 "$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
@@ -347,69 +342,6 @@ outside_project 10768
 check "…while 10768 bytes outside draw no line from --preview (must remain allowed)" '! grep -q "bytes outside the skeleton block" "$TMP/out"'
 "$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
 check "…nor from the sync" '[ $rc -eq 0 ] && ! grep -q "bytes outside the skeleton block" "$TMP/out"'
-derog_project 11000 "$(dcj 32768 20000)"
-"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
-check "a derogated § Project over the default but under its raised ceiling draws no --preview budget line" \
-    '! grep -q "bytes outside the skeleton block" "$TMP/out" && ! grep -q "docs_check" "$TMP/out"'
-"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
-check "…nor a line from the sync itself" '[ $rc -eq 0 ] && ! grep -q "bytes outside the skeleton block" "$TMP/out"'
-derog_project 20100 "$(dcj 32768 20000)"
-"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
-check "…while one over its own raised ceiling still draws one, naming the derogation" \
-    'grep -q "^sync: AGENTS.md holds [0-9]* bytes outside the skeleton block .*over the 20000 its docs_check derogation allows" "$TMP/out"'
-derog_project 10800 "$(dcj 32768 100)"
-"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
-check "a derogation that does not read is named, and the default budget holds under it" \
-    'grep -qF "would fail docs-check: .skeleton/project.json'"'"'s docs_check derogation does not read" "$TMP/out" && grep -qF "docs_check.outside_max: 100 is outside" "$TMP/out" && grep -q "bytes outside the skeleton block .*over the 10768 docs-check allows" "$TMP/out"'
-derog_project 10800 ''
-"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; grep -E 'bytes outside the skeleton block|AGENTS.md is [0-9]+ bytes|docs_check' "$TMP/out" > "$TMP/budget-nofile"
-derog_project 10800 x; printf '{"version": 3, "toolchain": {"profiles": {"base": []}}}\n' > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
-"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; grep -E 'bytes outside the skeleton block|AGENTS.md is [0-9]+ bytes|docs_check' "$TMP/out" > "$TMP/budget-noblock"
-check "no derogation: a project.json without docs_check gives the budget lines no project.json does, byte for byte" \
-    'cmp -s "$TMP/budget-nofile" "$TMP/budget-noblock" && grep -q "over the 10768 docs-check allows" "$TMP/budget-noblock"'
-derog_project 33000 "$(dcj 65536 40000)"; mkdir -p "$TMP/proj/.codex"; printf 'project_doc_max_bytes = 65536\n' > "$TMP/proj/.codex/config.toml"; commit_all "$TMP/proj"
-"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
-check "a derogation raises the root ceiling too: a 33000-byte file under root_max 65536 draws no root line" '! grep -q "AGENTS.md is [0-9]* bytes" "$TMP/out"'
-derog_project 66000 "$(dcj 65536 65536)"; mkdir -p "$TMP/proj/.codex"; printf 'project_doc_max_bytes = 65536\n' > "$TMP/proj/.codex/config.toml"; commit_all "$TMP/proj"
-"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
-check "…and a file over its raised root ceiling draws one, naming the derogation" \
-    'grep -q "^sync: AGENTS.md is [0-9]* bytes, over the 65536 its docs_check derogation allows" "$TMP/out"'
-derog_project 300 "$(dcj 65536 10768)"
-"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
-check "a root_max past Codex's default project_doc_max_bytes draws docs-check's Codex line from --preview" \
-    'grep -qF "would fail docs-check: the docs_check derogation raises ROOT_MAX to 65536, past the 32768 bytes Codex reads of AGENTS.md" "$TMP/out" && grep -qF "Raise project_doc_max_bytes in .codex/config.toml to at least 65536 too" "$TMP/out"'
-derog_project 300 "$(dcj 65536 10768)"; mkdir -p "$TMP/proj/.codex"; printf 'project_doc_max_bytes = 65_536\n' > "$TMP/proj/.codex/config.toml"; commit_all "$TMP/proj"
-"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
-check "…and none once project_doc_max_bytes reaches it (must remain allowed)" '! grep -q "Codex reads of AGENTS.md\|AGENTS.md is [0-9]* bytes" "$TMP/out"'
-derog_project 33000 "$(dcj 65536 10768)"; mkdir -p "$TMP/proj/.codex"; printf 'project_doc_max_bytes = 500\n' > "$TMP/proj/.codex/config.toml"; commit_all "$TMP/proj"
-"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
-check "a Codex cap under docs-check's default is the figure the root line gives for what Codex reads, never the default" \
-    'grep -qF "past the 500 bytes Codex reads of AGENTS.md" "$TMP/out" && grep -q "AGENTS.md is [0-9]* bytes, over the 32768 docs-check allows (Codex reads only 500 of it)" "$TMP/out" && ! grep -q "over the 32768 Codex reads of it" "$TMP/out"'
-derog_project 33000 "$(dcj 65536 32768)"
-"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
-check "…while a cap above the default keeps the root line's wording (must remain allowed)" \
-    'grep -q "AGENTS.md is [0-9]* bytes, over the 32768 Codex reads of it" "$TMP/out"'
-derog_project 300 "$(dcj 65536 10768)"; mkdir -p "$TMP/proj/.codex"; printf 'project_doc_max_bytes = 0x10000\n' > "$TMP/proj/.codex/config.toml"; commit_all "$TMP/proj"
-"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
-check "…and a project_doc_max_bytes the reader refuses is named, not read as a number" \
-    'grep -qF "would fail docs-check: .codex/config.toml: " "$TMP/out" && grep -qF "docs-check cannot tell how many bytes Codex reads" "$TMP/out"'
-# A skeleton with modules refuses a symlinked project.json before measuring
-# anything; one without them reaches the budget lines, where a dangling link
-# reads as docs-check reads it: a derogation that does not read.
-derog_project 300 ''; mkdir -p "$TMP/proj/.skeleton"; ln -s nowhere.json "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
-"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
-check "a dangling symlink for project.json is refused by a skeleton with modules, never measured as no derogation" \
-    '[ $rc -ne 0 ] && grep -qF "a symlink sits on its path" "$TMP/out"'
-rm -rf "$TMP/skelnf"; cp -R "$TMP/skel" "$TMP/skelnf"
-git_q "$TMP/skelnf" rm -q .skeleton/features && commit_all "$TMP/skelnf"
-"$TMP/skelnf/.skeleton/sync" --preview "$TMP/proj" >"$TMP/out" 2>&1
-check "…and draws the does-not-read line from one without modules, as docs-check fails on it" \
-    'grep -qF "would fail docs-check: .skeleton/project.json'"'"'s docs_check derogation does not read" "$TMP/out"'
-derog_project 300 "$(dcj 32768 10768)"
-"$TMP/skelnf/.skeleton/sync" --preview "$TMP/proj" >"$TMP/out" 2>&1
-check "…while a regular project.json there is read, drawing no line (must remain allowed)" \
-    '! grep -q "docs_check\|bytes outside the skeleton block" "$TMP/out"'
-rm -rf "$TMP/skelnf"
 # A scratch file the budgets line cannot allocate after the writes is a line,
 # never an abort of a sync that has already written its files and lock. The
 # shim fails mktemp with no argument once the lock exists (the earlier calls of a
@@ -417,17 +349,17 @@ rm -rf "$TMP/skelnf"
 mkdir -p "$TMP/shim"
 printf '#!/bin/bash\n[ $# -eq 0 ] && [ -f "%s/proj/.skeleton/lock" ] && exit 1\nexec %s "$@"\n' "$TMP" "$(command -v mktemp)" > "$TMP/shim/mktemp"
 chmod +x "$TMP/shim/mktemp"
-derog_project 300 ''
+project_of 300
 PATH="$TMP/shim:$PATH" "$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
 check "a mktemp that fails after the writes leaves the sync at exit 0, the lock written, and says the budgets cannot be said" \
     '[ $rc -eq 0 ] && [ -f "$TMP/proj/.skeleton/lock" ] && grep -q "^sync: the AGENTS.md budgets cannot be said: no scratch file" "$TMP/out"'
-derog_project 300 ''
+project_of 300
 "$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
 check "…while the same sync with a working mktemp exits 0 and says nothing of it (must remain allowed)" \
     '[ $rc -eq 0 ] && [ -f "$TMP/proj/.skeleton/lock" ] && ! grep -q "budgets cannot be said" "$TMP/out"'
 # A skeleton that ships docs-check but whose owner of the budgets is broken or
 # absent says so, and never draws no line: the silent vanish the owner replaced.
-derog_project 10800 ''
+project_of 10800
 cp "$TMP/skel/.skeleton/render_docs.py" "$TMP/render_docs.real"
 printf 'import sys\nsys.exit(1)\n' > "$TMP/skel/.skeleton/render_docs.py" && commit_all "$TMP/skel"
 "$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
