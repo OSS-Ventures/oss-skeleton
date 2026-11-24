@@ -31,8 +31,9 @@ auditor, which reads it against the English detail.
 A body that carries a `## 🇫🇷 Français` heading was accepted with a warning,
 `recap-legacy`, and never rewritten in bulk: rewriting every open issue
 would spend a run on each and change what a human already authorised with
-`maestro:go`. That tolerance is retired (#390): no open issue uses the old
-heading any more, and such a body is now `recap-missing` everywhere.
+`maestro:go`. That tolerance is retired (#390), after each downstream project
+listed its open issues for the old heading and found none: such a body is now
+`recap-missing` everywhere.
 
 ## What it costs
 
