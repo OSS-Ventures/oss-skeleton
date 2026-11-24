@@ -393,42 +393,16 @@ for slug in sys.argv[2:]:
         print(slug + "\t" + str(n))
 ' "$@"
 }
-# Caps a raised root ceiling at Codex's project_doc_max_bytes, read from the
-# project's .codex/config.toml by render_docs.py --codex-cap, the reader
-# docs-check uses: says so in docs-check's words, sets rmax to the cap (never
-# under docs-check's default) and rwho to name it, and
-# succeeds when it bites; fails when it does not. A raised ceiling is at most
-# 1048576, seven digits, so a longer cap never bites and no `[ -lt ]` ever sees
-# a number past 64 bits.
-codex_cap_of() {  # <lead> <raised root ceiling> <docs-check's default root ceiling>
-    local cap cerr
-    cerr=$(mktemp)
-    if ! cap=$(python3 -I "$TREE/.skeleton/render_docs.py" --codex-cap "$DST/.codex/config.toml" 2>"$cerr") \
-        || [[ ! "$cap" =~ ^[0-9]+$ ]]; then
-        echo "$1.codex/config.toml: $(sed 's/^render_docs: //' "$cerr" | tr '\n' ' ')— docs-check cannot tell how many bytes Codex reads, and fails on it"
-        rm -f "$cerr"; return 1
-    fi
-    rm -f "$cerr"
-    [ "${#cap}" -le 7 ] && [ "$cap" -lt "$2" ] || return 1
-    echo "$1the docs_check derogation raises ROOT_MAX to $2, past the $cap bytes Codex reads of AGENTS.md: Codex would drop the tail silently. Raise project_doc_max_bytes in .codex/config.toml to at least $2 too (docs/project-json.md § Raising the AGENTS.md ceilings)"
-    rmax=$cap rwho='Codex reads of it'
-    # Under docs-check's default, the sync still measures against the default:
-    # the line then names the default as docs-check's, and the cap as Codex's.
-    [ "$rmax" -ge "$3" ] || rmax=$3 rwho="docs-check allows (Codex reads only $cap of it)"
-}
 # The budget lines for an AGENTS.md of <outside> bytes outside the markers and
 # <total> bytes in all, each prefixed by <lead>; nothing when both fit. The
-# ceilings are docs-check's defaults, asked of the one owner this sync ships
+# ceilings are docs-check's, asked of the one owner this sync ships
 # (render_docs.py --defaults: the outside budget is ROOT_MAX - BLOCK_MAX, spelled
 # there once, never read off docs-check's literals by sed, which an expression
-# would blind), raised (never lowered) by the project's signed docs_check
-# derogation, read through the same reader (docs/project-json.md
-# § Raising the `AGENTS.md` ceilings). A derogation that does not read leaves the defaults, and
-# is named: docs-check fails on it. A raised root ceiling is capped, as docs-check
-# caps it, at what Codex reads. A skeleton that ships docs-check but no readable
-# owner says so, rather than drawing no line.
+# would blind). No project.json block raises them: the signed exception is
+# retired and the renderer refuses its key. A skeleton that ships docs-check but
+# no readable owner says so, rather than drawing no line.
 say_budgets() {  # <lead> <outside> <total>
-    local omax rmax limits notice err defaults owho='docs-check allows' rwho='Codex reads of it'
+    local omax rmax err defaults
     [ -f "$TREE/.claude/bin/docs-check" ] || return 0
     # Never an abort: this runs after the files and the lock are written.
     if ! err=$(mktemp 2>/dev/null); then
@@ -445,24 +419,9 @@ say_budgets() {  # <lead> <outside> <total>
         rm -f "$err" || :; return 0
     fi
     rmax=${BASH_REMATCH[1]} omax=${BASH_REMATCH[2]}
-    if [ -f "$DST/$PROJECT_JSON" ] || [ -L "$DST/$PROJECT_JSON" ]; then
-        # --limits prints render_docs.py's defaults when there is no block: only a
-        # derogation (a --notice line) raises anything.
-        if ! limits=$(python3 -I "$TREE/.skeleton/render_docs.py" --limits "$DST/$PROJECT_JSON" 2>"$err") \
-            || ! notice=$(python3 -I "$TREE/.skeleton/render_docs.py" --notice "$DST/$PROJECT_JSON" 2>"$err"); then
-            echo "$1$PROJECT_JSON's docs_check derogation does not read, so the default ceilings hold and docs-check fails on it: $(tr '\n' ' ' < "$err")"
-        elif [ -n "$notice" ] && [[ "$limits" =~ ^ROOT_MAX=([0-9]+)\ OUTSIDE_MAX=([0-9]+)$ ]]; then
-            if [ "${BASH_REMATCH[2]}" -gt "$omax" ]; then omax=${BASH_REMATCH[2]} owho='its docs_check derogation allows'; fi
-            if [ "${BASH_REMATCH[1]}" -gt "$rmax" ]; then
-                local base=$rmax
-                rmax=${BASH_REMATCH[1]} rwho='its docs_check derogation allows'
-                codex_cap_of "$1" "$rmax" "$base" || :   # a cap that does not bite is no failure under set -e
-            fi
-        fi
-    fi
     rm -f "$err" || :   # a scratch file that cannot be removed is no failure of a finished sync
-    [ "$2" -le "$omax" ] || echo "$1AGENTS.md holds $2 bytes outside the skeleton block (§ Project and any tail), over the $omax $owho: make harness fails until they shrink (docs/sync.md § What a sync says)"
-    [ "$3" -le "$rmax" ] || echo "$1AGENTS.md is $3 bytes, over the $rmax $rwho: make harness fails until it shrinks (docs/sync.md § What a sync says)"
+    [ "$2" -le "$omax" ] || echo "$1AGENTS.md holds $2 bytes outside the skeleton block (§ Project and any tail), over the $omax docs-check allows: make harness fails until they shrink (docs/sync.md § What a sync says)"
+    [ "$3" -le "$rmax" ] || echo "$1AGENTS.md is $3 bytes, over the $rmax docs-check allows for the whole file: make harness fails until it shrinks (docs/sync.md § What a sync says)"
 }
 # `<slug>\t<path>` for each path on stdin: the module whose `active` patterns
 # match it (a trailing `/` is a prefix, anything else an fnmatch), or `?`.

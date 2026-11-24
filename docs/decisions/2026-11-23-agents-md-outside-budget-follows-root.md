@@ -1,5 +1,6 @@
 # The outside budget is the root budget minus the block's
 
+
 `docs-check` held the root `AGENTS.md` to `ROOT_MAX` 32768, the skeleton block
 to `BLOCK_MAX` 22000 and the bytes outside the markers to a third literal,
 `OUTSIDE_MAX` 8000. Block plus outside came to 30000, so 2768 bytes of the root
