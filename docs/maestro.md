@@ -331,7 +331,7 @@ ships no value.
   `maestro/gate` check proved is recorded (`gate-tested-<tree>-a0-app`), so the
   push that merges it skips the harness and `action pins` as well (`docs/project-json.md`
   § Skipping a tree already tested on main): the app's gate is then the only
-  place the guard suites run before `main`, until the nightly run.
+  place the harness checks run before `main`, until the nightly run.
 - **`make all` must be the command Maestro's gate runs.** `maestro-config-check`
   (in `make harness`) refuses `gate.skip_when_checked_by` when a filled
   `.maestro.yml` exists and its `gate.command` is not exactly `make all`, or its

@@ -346,17 +346,17 @@ A local attestation is not a CI run, and a Mac arm64 result is not CI's amd64
 one: unless a CI run of the tree is on record, the push to the default branch
 runs the gate.
 
-**In CI the guard suites run once, in the `make harness` job.** The `make all`
+**In CI the harness checks run once, in the `make harness` job.** The `make all`
 job (each `gate-shard` leg too) sets `SKELETON_HARNESS_JOB=1`, and the
 `harness` target, reached through `harness-linux` or named in `PARALLEL`, then
 prints that it is handed off and runs nothing: the required `make harness` job
 runs it for the same commit on the same runner label, so a project's PR no
-longer pays for the suites twice. Only that exact value inside GitHub Actions
+longer pays for them twice. Only that exact value inside GitHub Actions
 (`GITHUB_ACTIONS=true`, which no step can rewrite) hands it off, so a local or
 Maestro `make all` still runs it. `workflows.test.sh` keeps the hand-off safe:
 the `harness` job takes no `if`, `needs` or `continue-on-error`, and
 `SKELETON_HARNESS_JOB` appears nowhere in `gate.yml` but the one hand-off step.
-The price: in CI the suites run under the runner's own `python3`, never under
+The price: in CI the checks run under the runner's own `python3`, never under
 an interpreter the project's toolchain sets up, and a branch protection that
 requires `make all` without `make harness` (against `docs/guards.md` § Branch
 protection) gates no harness at all, and so does a Maestro merge queue whose

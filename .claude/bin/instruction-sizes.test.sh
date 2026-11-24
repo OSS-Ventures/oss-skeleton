@@ -262,6 +262,8 @@ check "with no git on PATH the reader warns and does not crash (exit 0, no trace
 tree walkerr "$SCRIPT" 'short' 'readme'; mkdir -p "$TMP/walkerr/locked"; chmod 000 "$TMP/walkerr/locked"
 check "a directory the walk cannot read fails (no git here) and does not crash" warns walkerr "locked"
 chmod 755 "$TMP/walkerr/locked"
+check "run with no argument it prints a usage line and exits 2, no traceback" \
+    bash -c "o=\$(python3 -I '$HERE/instruction-sizes.py' 2>&1); [ \$? -eq 2 ] && grep -q usage <<<\"\$o\" && ! grep -q Traceback <<<\"\$o\""
 
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
