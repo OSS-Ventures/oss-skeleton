@@ -94,7 +94,7 @@ goes through `AGENTS.md` § Port the skeleton into a project instead.
    on `main`), then open a pull request and merge it: the
    protected-branch guard is on since step 2.
    Without Claude Code, clone this skeleton in full beside the copy, then
-   `../oss-skeleton/.skeleton/sync .` (commit its result on a feature branch too) refuses and prints
+   `../oss-skeleton/.skeleton/sync .` refuses and prints
    every question and the answers file's shape; write that file outside both
    trees and pass `--features-from <file>`. A template copy holds every
    module's files, so that run refuses again and names the

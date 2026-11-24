@@ -97,7 +97,7 @@ repository variables. **`enabled` is turned on last**, after the Neon key and th
 `preview` block exist (`docs/previews.md` § Setup and first apply). The services
 and database branches themselves are created by CI, the documented exception
 (`docs/previews.md` § The per-PR exception to Terraform); the module's offline
-checks are `terraform/modules/preview/tests/`, run by oss-skeleton's own `make harness` (the suite is skeleton-only, `.skeleton/manifest`); a project that wants them runs `terraform test` in the module itself.
+checks are `terraform/modules/preview/tests/`, run by oss-skeleton's own `make harness` (its runner, `preview-terraform.test.sh`, is skeleton-only, `.skeleton/manifest`); a project that wants them runs `terraform test` in the module itself.
 
 ## Why the gate runs `fmt` and not `validate`
 
