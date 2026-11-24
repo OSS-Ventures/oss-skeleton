@@ -1224,7 +1224,7 @@ project. They are literals, owned by `.claude/bin/docs-check` and mirrored by
 - **The sync's budget lines** (`docs/sync.md` § What a sync says) measure against
   the same ceilings, read through the `render_docs.py` the sync ships.
 - **`project_doc_max_bytes` has one reader**, `render_docs.py --codex-cap`,
-  which `docs-check` and the sync both call: a TOML decimal integer, `_`
+  which `docs-check` and `instruction-sizes.py` both call: a TOML decimal integer, `_`
   between digits allowed (`65_536`), no leading zero, at most
   9223372036854775807. A value written any other way (hex, a sign, a float, a
   string, a leading zero, a larger number) fails `docs-check`, naming its line.

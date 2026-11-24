@@ -1,6 +1,5 @@
 # The outside budget is the root budget minus the block's
 
-Note (2026-11-24): the signed `docs_check` exception named below is retired (`2026-11-24-docs-check-exception-retired.md`).
 
 `docs-check` held the root `AGENTS.md` to `ROOT_MAX` 32768, the skeleton block
 to `BLOCK_MAX` 22000 and the bytes outside the markers to a third literal,

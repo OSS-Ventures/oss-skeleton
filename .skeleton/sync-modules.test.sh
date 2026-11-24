@@ -314,6 +314,13 @@ check "…and a whole file within ROOT_MAX draws no root line (must remain allow
 make_project
 "$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
 check "a § Project within the budget draws no budget line (must remain allowed)" '! grep -q "bytes outside the skeleton block" "$TMP/out"'
+# A skeleton with modules reads the selection from project.json: a symlink on its path (here a dangling
+# one) is refused before anything is measured or written. (The run just above, with no project.json at
+# all, is the input that must remain allowed.)
+make_project; mkdir -p "$TMP/proj/.skeleton"; ln -s nowhere.json "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "a project.json that is a dangling symlink is refused by a skeleton with modules" \
+    '[ $rc -ne 0 ] && grep -qF "a symlink sits on its path" "$TMP/out"'
 # The real owner back: the sync says the real ceilings, 10768 outside and 32768 in all.
 cp "$ROOT"/.skeleton/render_*.py "$TMP/skel/.skeleton/" && commit_all "$TMP/skel"
 # project_of <§ Project bytes>: a project whose AGENTS.md holds that many bytes in § Project, no project.json.

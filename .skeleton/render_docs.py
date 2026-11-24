@@ -20,7 +20,7 @@ It runs on its own, and needs no `.skeleton/render`:
 `--codex-cap` prints how many bytes of AGENTS.md Codex reads: a top-level
 `project_doc_max_bytes` of .codex/config.toml (before the first `[table]`), or
 CODEX_DEFAULT_DOC_MAX when the file or the key is absent. It is the one reader
-of that number, for docs-check and the sync alike, and it reads it strictly: a
+of that number, for docs-check and instruction-sizes.py alike, and it reads it strictly: a
 TOML decimal integer, `_` between digits allowed, no leading zero, no sign, at
 most a signed 64-bit integer. Any other value exits 2 naming its line, so a
 number someone meant is never read as the default.

@@ -513,7 +513,7 @@ fi  # checks 1-4
 # check (8) are measured against it.
 CODEX_DOC_MAX=32768   # Codex's default project_doc_max_bytes
 # A top-level `project_doc_max_bytes` in .codex/config.toml, read by
-# render_docs.py --codex-cap, its one reader (the sync calls it too): a TOML
+# render_docs.py --codex-cap, its one reader (instruction-sizes.py calls it too): a TOML
 # decimal integer of at most 2^63-1. A value it cannot read that way fails here,
 # naming its line, rather than leave the default standing for a number someone
 # meant; the default holds under it. Whatever it prints is checked to be digits
