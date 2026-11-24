@@ -188,11 +188,15 @@ cmd_resolve() {
 }
 
 cmd_post() {
-  local v head
+  local v name head
   [[ $# -eq 0 ]] || { echo "gate-on-demand: $USAGE" >&2; return 2; }
   need GH_TOKEN GITHUB_REPOSITORY DEFAULT_BRANCH GITHUB_SERVER_URL GITHUB_RUN_ID || return 2
-  for v in RESOLVE_RESULT HARNESS_RESULT MAKE_ALL_RESULT; do
-    [[ ${!v:-} == success ]] || { refuse "$v is not success"; return 1; }
+  # The post job runs under always(): a failed earlier job lands here with empty outputs, so name the job and
+  # point at its log rather than the variable.
+  for v in RESOLVE_RESULT:resolve HARNESS_RESULT:harness MAKE_ALL_RESULT:gate; do
+    name=${v%%:*}
+    [[ ${!name:-} == success ]] \
+      || { refuse "the ${v##*:} job did not succeed: its log says why; nothing is posted"; return 1; }
   done
   [[ $GITHUB_REPOSITORY =~ $REPO_RE ]] || { refuse "GITHUB_REPOSITORY is not owner/name"; return 1; }
   [[ ${PR_NUMBER:-} =~ $PR_RE ]] || { refuse "PR_NUMBER is not a plain number"; return 1; }

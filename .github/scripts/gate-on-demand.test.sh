@@ -326,6 +326,19 @@ for v in RESOLVE_RESULT HARNESS_RESULT MAKE_ALL_RESULT; do
 done
 nopost "results"
 nocalls "results"
+# The message names the job whose result failed, never an env var name
+for pair in "RESOLVE_RESULT:resolve" "HARNESS_RESULT:harness" "MAKE_ALL_RESULT:gate"; do
+  v=${pair%%:*}; job=${pair##*:}
+  pr_fx 7 open "$REPO" main "$SHA"
+  expect "post, $v=failure names the $job job" 1 ps "$v=failure"
+  grep -q "the $job job did not succeed" "$tmp/err" || fail "post, $v=failure: stderr does not name the $job job: $(cat "$tmp/err")"
+  grep -q "_RESULT" "$tmp/err" && fail "post, $v=failure: stderr leaks the variable name"
+done
+nopost "named results"
+# must remain allowed: every job green posts
+pr_fx 7 open "$REPO" main "$SHA"; expect "post, every job green (must remain allowed)" 0 ps
+grep -q ' POST ' "$GHLOG" || fail "post, every job green: no POST made"
+: > "$GHLOG"
 # ---- post: the pull request moved ----
 pr_fx 7 open "$REPO" main "$OTHER"; expect "post, moved head" 1 ps
 pr_fx 7 closed "$REPO" main "$SHA"; expect "post, closed" 1 ps
