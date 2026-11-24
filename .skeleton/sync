@@ -421,7 +421,7 @@ say_budgets() {  # <lead> <outside> <total>
     rmax=${BASH_REMATCH[1]} omax=${BASH_REMATCH[2]}
     rm -f "$err" || :   # a scratch file that cannot be removed is no failure of a finished sync
     [ "$2" -le "$omax" ] || echo "$1AGENTS.md holds $2 bytes outside the skeleton block (§ Project and any tail), over the $omax docs-check allows: make harness fails until they shrink (docs/sync.md § What a sync says)"
-    [ "$3" -le "$rmax" ] || echo "$1AGENTS.md is $3 bytes, over the $rmax Codex reads of it: make harness fails until it shrinks (docs/sync.md § What a sync says)"
+    [ "$3" -le "$rmax" ] || echo "$1AGENTS.md is $3 bytes, over the $rmax docs-check allows for the whole file: make harness fails until it shrinks (docs/sync.md § What a sync says)"
 }
 # `<slug>\t<path>` for each path on stdin: the module whose `active` patterns
 # match it (a trailing `/` is a prefix, anything else an fnmatch), or `?`.

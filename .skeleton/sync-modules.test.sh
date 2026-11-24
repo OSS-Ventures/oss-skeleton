@@ -310,7 +310,7 @@ check "--preview names a § Project over the outside budget, with the budget doc
 "$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
 check "…and the sync writes all the same, then names it" \
     '[ $rc -eq 0 ] && grep -q "rule v1" "$TMP/proj/AGENTS.md" && grep -q "^sync: AGENTS.md holds [0-9]* bytes outside the skeleton block .*over the 200 docs-check allows" "$TMP/out"'
-check "…and a whole file within ROOT_MAX draws no root line (must remain allowed)" '! grep -q "Codex reads of it" "$TMP/out"'
+check "…and a whole file within ROOT_MAX draws no root line (must remain allowed)" '! grep -q "docs-check allows for the whole file" "$TMP/out"'
 make_project
 "$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
 check "a § Project within the budget draws no budget line (must remain allowed)" '! grep -q "bytes outside the skeleton block" "$TMP/out"'
