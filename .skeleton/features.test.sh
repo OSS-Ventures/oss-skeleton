@@ -237,6 +237,10 @@ printf '%s\n' '{"version": 2, "toolchain": {"profiles": {"base": []}}, "features
 feat questions --project "$TMP/qproj"
 check "questions without --config refuses an older schema naming the inferred file, no traceback" \
     '[ "$rc" -eq 1 ] && ! grep -q Traceback "$TMP/err" && grep -qF "$TMP/qproj/.skeleton/project.json" "$TMP/err"'
+printf '%s\n' '{"version": 3, "toolchain": {"profiles": {"base": []}}, "features": {"nosuch": {"on": true, "rev": 1}}}' > "$TMP/qproj/.skeleton/project.json"
+feat questions --project "$TMP/qproj"
+check "questions without --config refuses an unknown module naming the inferred file, no traceback" \
+    '[ "$rc" -eq 1 ] && ! grep -q Traceback "$TMP/err" && grep -qF "$TMP/qproj/.skeleton/project.json" "$TMP/err"'
 printf '{"version": 3,' > "$CFG"
 feat check --config "$CFG"
 check "check refuses a project.json that does not parse, naming it" '[ "$rc" -eq 1 ] && grep -qF "invalid JSON" "$TMP/err"'
