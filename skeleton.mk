@@ -245,7 +245,7 @@ NO_DOCKER_MSG = Docker not available: make all will refuse here (harness-linux n
 DOCTOR_GUARDS = grep -q "block-secret-dump.py" .claude/settings.json 2>/dev/null || { echo "✗ .claude/settings.json does not register .claude/hooks/block-secret-dump.py — the secret-dump guard is installed and inert (docs/secret-dump-guard.md)"; fail=1; };
 DOCTOR_MAESTRO_CONFIG = python3 .github/scripts/maestro-config-check --doctor || fail=1;
 DOCTOR_MAESTRO_SPEC = python3 .github/scripts/spec-check --doctor || fail=1;
-DOCTOR_CODEX = .claude/bin/codex-run check >/dev/null 2>&1 || { echo "✗ codex: $$(.claude/bin/codex-run check 2>&1 | tail -1) — codex-run and the plan gate cannot run (AGENTS.md § Setup)"; fail=1; };
+DOCTOR_CODEX = .claude/bin/codex-run check >/dev/null 2>&1 || { echo "✗ codex: $$(.claude/bin/codex-run check 2>&1 | tail -1) — codex-run and the plan gate cannot run (docs/codex.md § The version floor)"; fail=1; };
 DOCTOR_CODEGRAPH = [ -d .codegraph ] || echo "· codegraph init not run — pipeline step 0 falls back to grep";
 DOCTOR_TERRAFORM = .claude/bin/tf-apply check >/dev/null 2>&1 || echo "· terraform or a sha256 tool missing — § Applying cannot run here";
 DOCTOR_FLAKE = [ -z "$(FLAKE_PROBLEM)" ] || echo "· flake check: $(FLAKE_PROBLEM) — CI's flake check skips until it is";

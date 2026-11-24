@@ -181,7 +181,7 @@ Exit 0 means yes; 1 means no or any failure, a usage error included; the cause g
 - The endpoints are `repos/<repo>/tags` (every page read first; a failed page refuses), the workflow's runs, `actions/runs/<id>/jobs?filter=latest` (every page), `repos/<repo>/git/ref/heads/main` and `repos/<repo>/git/matching-refs/heads/<tag>`. A job carried over from an earlier attempt counts only for the run's latest attempt; this is unproven.
 - Outside Actions, the repository comes from the `origin` remote (github.com only) and the token from `gh`'s login. The variables that reroute `gh` and `git` are unset first (the list is in the script's first lines).
 - It needs bash 3.2, git, jq, gh and python3.
-- Its suite is `bash .github/scripts/ci-tag.test.sh`, run by `make harness` while the module is on.
+- Its suite is `bash .github/scripts/ci-tag.test.sh`, run by oss-skeleton's own `make harness`; a `*.test.sh` is skeleton-only, so a project does not receive it (`.skeleton/manifest`).
 - The script's header owns these rules; where this table differs from it, the table is the bug.
 
 ## A deploy that waits for a green tag
@@ -278,7 +278,7 @@ Why they are part of the trust boundary: a tag push runs the tagged commit's own
 
 A project gets the module from the first sync after the pull request that adds it is merged. That sync stops on the new `release-tags` question (rev 1, off by default), as for any module added after a project answered (`docs/sync.md` § Modules), until `/skeleton-sync` answers it.
 
-Files a sync newly owns, whatever the answer: `.skeleton/render_tags.py` and the new fixtures under `.skeleton/render-fixtures/` (through `owned .skeleton/`), and `docs/release-tags.md` (its own manifest line). While the module is on, it also owns `.github/scripts/ci-tag` and `.github/scripts/ci-tag.test.sh` (through `owned .github/scripts/`; they are active files, withheld when off).
+Files a sync newly owns, whatever the answer: `.skeleton/render_tags.py` (through `owned .skeleton/`; the renderer fixtures under `.skeleton/render-fixtures/` are skeleton-only and never ship) and `docs/release-tags.md` (its own manifest line). While the module is on, it also owns `.github/scripts/ci-tag` (through `owned .github/scripts/`; an active file, withheld when off); its suite `ci-tag.test.sh` is skeleton-only and does not ship.
 
 `gate.yml` re-renders byte for byte until a block is declared. The sync never touches anything under `scripts/`, or a hand-kept declaration file.
 

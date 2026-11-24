@@ -780,6 +780,15 @@ check(PINNED_CHECKOUT in TEMPLATE_TEXT, "the template pins the checkout of gate.
 gate_ruff, demand_ruff = RUFF_PIN.findall(GATE_TEXT), RUFF_PIN.findall(TEMPLATE_TEXT)
 check(len(gate_ruff) == 1 and demand_ruff == gate_ruff, "the ruff pin of the harness job equals gate.yml's template's (%s, %s)" % (demand_ruff, gate_ruff))
 
+GUARD = 'if [ -f "$GITHUB_WORKSPACE/.skeleton/harness-suites.mk" ]; then'
+guarded = re.search(re.escape(GUARD) + r"\n(.*?)\n\s*fi\n", TEMPLATE_TEXT, re.S)
+check(guarded is not None and "ruff==" in guarded.group(1) and "HARNESS_RUFF=" in guarded.group(1),
+      "the ruff install and the HARNESS_RUFF export sit under gate.yml's harness-suites.mk guard (a project installs no ruff)")
+check(TEMPLATE_TEXT.count("HARNESS_RUFF=") == 1 and TEMPLATE_TEXT.count("ruff==") == 1,
+      "the ruff install and export appear once each, with no unguarded copy")
+check(guarded is not None and "pip install --quiet --disable-pip-version-check pyyaml" in TEMPLATE_TEXT[:TEMPLATE_TEXT.index(GUARD)],
+      "pyyaml still installs unconditionally, before the guard (must remain allowed)")
+
 print("the checked-in copy and the banner")
 checked_in = (ROOT / REL).read_text(encoding="utf-8")
 project = ROOT / ".skeleton/project.json"

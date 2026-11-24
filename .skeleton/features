@@ -72,8 +72,11 @@ class Refusal(Exception):
 
 def report(refusal, config):
     for problem in refusal.problems:
-        print("features : %s : %s" % (problem.where, problem.fr), file=sys.stderr)
-        print("features: %s: %s: %s" % (config, problem.where, problem.en), file=sys.stderr)
+        # A refusal wrapped from the renderer already names the file; a `features` where is the prefix.
+        fr_where = problem.where if problem.where == F.BLOCK else "features : %s" % problem.where
+        en_prefix = "features: " if problem.en.startswith(config + ": ") else "features: %s: %s: " % (config, problem.where)
+        print("%s : %s" % (fr_where, problem.fr), file=sys.stderr)
+        print(en_prefix + problem.en, file=sys.stderr)
     if refusal.text:
         print("features: %s" % refusal.text, file=sys.stderr)
 
@@ -430,7 +433,8 @@ def cmd_pending(args, catalogue):
 def _question_rows(args, catalogue):
     if not os.path.isdir(args.project):
         raise Refusal(text="%s: not a directory" % args.project)
-    block = read_block(args.config or os.path.join(args.project, DEFAULT_CONFIG))
+    args.config = args.config or os.path.join(args.project, DEFAULT_CONFIG)  # report() names the file it read
+    block = read_block(args.config)
     problems = [p for p in F.shape_problems(block, catalogue)] if block is not None else []
     if problems:
         raise Refusal(problems)

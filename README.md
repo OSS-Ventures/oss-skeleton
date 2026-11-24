@@ -30,7 +30,7 @@ is the rule, and `.skeleton/catalogue.json` the source of this table.
 | `codex` | A second opinion from a different AI (Codex, made by OpenAI, where the main agent is Claude). It argues against each plan before you see it, and double-checks important changes (the `full-review` command). Each machine needs the Codex program installed and a `codex login`. | A launcher (`codex-run`) calls Codex in a controlled way; a guard stops a plan from reaching you before Codex has argued against it; the `full-review` command has Claude and Codex each review a change and contradict each other. |  | on |
 | `lots` | For a large feature: the work is cut into independent pieces called "lots", and each lot is built at the same time by its own agent, in its own separate copy of the repository (a "worktree", so agents never overwrite each other). One integrator then merges the pieces. | `make lot name=api n=1` creates an agent's working copy, with its own ports and its own database; `make lot-list` shows the copies in progress; `make lot-remove` deletes them once merged. |  | on |
 | `maestro` | Turns an idea into work that gets done without you: the `/specify` command writes the plan and files it as GitHub issues (task tickets); when you add the label `maestro:go` to one, Maestro, an external build service, writes the code and opens a pull request for you to approve, or merges it itself when you also add `maestro:merge`. Only useful if the project is connected to Maestro. | `/specify` turns an idea into tickets in the right format; `make spec-check` refuses a malformed ticket; `.maestro.yml` lists what an agent is allowed to change (`write_paths`). |  | on |
-| `guards` | Safety checks that run before every command an AI agent types in Claude Code: one refuses destructive commands (such as deleting everything), the other refuses to display a file that holds credentials (passwords, keys). `make harness` is the test suite that proves these checks work; it is not the checks themselves. | A `DROP TABLE` run by the agent is refused; a command that would print the content of a `.env` file is refused, with the reason. |  | on |
+| `guards` | Safety checks that run before every command an AI agent types in Claude Code: one refuses destructive commands (such as deleting everything), the other refuses to display a file that holds credentials (passwords, keys). oss-skeleton's own `make harness` runs the suites that prove these checks work (a project's runs its project checks); it is not the checks themselves. | A `DROP TABLE` run by the agent is refused; a command that would print the content of a `.env` file is refused, with the reason. |  | on |
 | `terraform` | Rules for infrastructure (servers, databases, networks): everything is described as code in the `terraform/` folder and changed only through the `tf-apply` command, which shows the exact changes first and waits for your approval. Only useful if the project runs on cloud infrastructure. | The agent shows the exact plan and waits for your approval before applying; a `destroy` is never run without you; a Terraform-specific rule is read before touching the `terraform/` folder. |  | on |
 | `post-deploy` | A written checklist (a "runbook") of what to do right after a release goes live, such as migrating data. After a deploy, only that checklist is run, and each step waits for your approval. | After a deploy, only the project's runbook runs; a step that changes state (a migration, a cache purge) waits for your approval; a step with no way to check or undo it does not run. |  | on |
 | `codegraph` | A searchable map of the code that the agent consults before it searches text files, instead of opening files one by one. The tool itself is installed on each machine; the repository only gets a few lines of rules and the permission to call it. | The agent can query the index (`codegraph_explore`) without asking permission each time; the rule says to initialise the index in each copy of the repository (`codegraph init`); `make doctor` flags an index that was never initialised. |  | on |
@@ -56,7 +56,7 @@ dependency is checked when the answers are applied. An off module's scripts and 
 
 ## Prerequisites, once per machine
 
-1. **git** and **GNU make** — the macOS `make` works; `brew install make` gives
+1. **git** 2.36 or newer (`make doctor` fails below it) and **GNU make** — the macOS `make` works; `brew install make` gives
    readable parallel output as `gmake`.
 2. **`jq`** — without it the shell guards in `.claude/hooks` fail open.
 3. **`python3`** with **PyYAML** (`pip install pyyaml`) — the guards need
@@ -67,7 +67,9 @@ dependency is checked when the answers are applied. An off module's scripts and 
 5. **The Codex CLI**, at least the version `.claude/bin/codex-run` enforces
    (`CODEX_MIN_VERSION`), then `codex login` — needed for the plan challenge and
    `full-review`.
-6. **`gh`**, logged in — issues, pull requests, and resolving action pins.
+6. **`gh`**, logged in — issues, pull requests, and resolving action pins. The first sync
+   and `make skeleton-update` clone the skeleton over HTTPS with prompts off, so working
+   Git HTTPS credentials are needed; if you authenticate through `gh`, run `gh auth setup-git`.
 
 Recommended: [ECC](https://github.com/affaan-m/ECC) (`npx ecc-universal setup`,
 from the official package only — `AGENTS.md` § Install ECC has the rules, and
@@ -88,7 +90,8 @@ goes through `AGENTS.md` § Port the skeleton into a project instead.
    guard is inert until this runs.
 3. The first sync, before anything is filled in or rendered: open a Claude Code
    session in the copy and run `/skeleton-sync`; it fetches the skeleton itself.
-   Review `git diff`, then open a pull request and merge it: the
+   Review `git diff`, commit it on a feature branch (the guard refuses a commit
+   on `main`), then open a pull request and merge it: the
    protected-branch guard is on since step 2.
    Without Claude Code, clone this skeleton in full beside the copy, then
    `../oss-skeleton/.skeleton/sync .` refuses and prints
@@ -100,7 +103,9 @@ goes through `AGENTS.md` § Port the skeleton into a project instead.
    `.skeleton/lock` until it runs, so `make harness` cannot tell an edited
    skeleton-owned file.
 4. `make doctor` — fix every `✗` line it prints, and run it again.
-5. Fill in `AGENTS.md` § Project, and the `Makefile`'s gate targets.
+5. Fill in `AGENTS.md` § Project, and the `Makefile`'s gate targets. The first sync
+   lists the `<!-- module:… -->` markers still in § Project: delete each marker, and the
+   whole field where its module is off here.
 6. Edit `.skeleton/project.json` in place (the toolchain CI installs; `docs/project-json.md` § Start here),
    keeping the `features` block the sync wrote, then `make skeleton-render`.
 7. Protect `main` on the host (`docs/guards.md` § Branch protection). Pull request mode: require
@@ -108,6 +113,7 @@ goes through `AGENTS.md` § Port the skeleton into a project instead.
    staged cutover (the two tag rulesets and a green tag first, then `release_tags.skip_pull_requests`,
    then the required `skeleton/local-gate` status): `docs/release-tags.md` § Tags only, with a merge lock.
 8. `codegraph init` once the clone has real code in it.
+9. Replace this `README.md` with the project's own: it is not managed (not in `.skeleton/manifest`).
 
 `make all` is **red until step 5 is done, on purpose** (`AGENTS.md` § Gate);
 `make harness` is green from the first copy.

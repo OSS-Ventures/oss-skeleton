@@ -340,6 +340,10 @@ grep -q "gate-shard" "$tmp/err" || fail "post, MAKE_ALL_RESULT=failure: no point
 pr_fx 7 open "$REPO" main "$SHA"; expect "post, RESOLVE_RESULT=failure carries no shard hint" 1 ps RESOLVE_RESULT=failure
 grep -q "gate-shard" "$tmp/err" && fail "post, RESOLVE_RESULT=failure: a shard hint on a job that has none"
 nopost "named results"
+# hint is assigned in cmd_post's loop: declared local, so it never leaks into the shell that sourced the script
+local_line=$(awk '/^cmd_post\(\)/{f=1} f&&/^  local /{print; exit}' "$here/gate-on-demand")
+grep -qw hint <<< "$local_line" \
+  || fail "cmd_post: hint is assigned but not declared in its local line"
 # must remain allowed: every job green posts
 pr_fx 7 open "$REPO" main "$SHA"; expect "post, every job green (must remain allowed)" 0 ps
 grep -q ' POST ' "$GHLOG" || fail "post, every job green: no POST made"

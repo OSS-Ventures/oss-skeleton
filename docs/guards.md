@@ -887,7 +887,7 @@ This activates the protected-branch guard and the variable-file secret check
 (`.githooks/`), which is what actually stops a commit or push landing on `main`. It is **not** installed by cloning —
 Git ignores repo hooks until `core.hooksPath` points at them, so a fresh clone is
 unprotected until someone runs that line. Verify with
-`bash .githooks/protected-branches.test.sh`.
+`make doctor`; the suite `bash .githooks/protected-branches.test.sh` runs in an oss-skeleton checkout only.
 
 ## Why the protected-branch guard is a Git hook
 
