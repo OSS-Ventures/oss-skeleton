@@ -168,7 +168,7 @@ git -C <cache>/clone worktree prune
 
 `make doctor` is the check that a clone is actually set up, and it exists
 because every guard in this repo fails open (`docs/guards.md` § `make doctor`).
-`bash .githooks/protected-branches.test.sh` verifies the branch guard alone.
+In an oss-skeleton checkout, `bash .githooks/protected-branches.test.sh` verifies the branch guard alone; a project does not receive it (`*.test.sh` is skeleton-only).
 `✗` lines are blocking and fail it, make exiting 2; `·` lines are informational
 and leave it passing. A project adds its own checks with `DOCTOR_HOOK` in its
 `Makefile`: when non-empty, `doctor` runs it as its own `sh -c` program after its

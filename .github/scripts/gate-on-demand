@@ -188,7 +188,7 @@ cmd_resolve() {
 }
 
 cmd_post() {
-  local v name head
+  local v name head hint
   [[ $# -eq 0 ]] || { echo "gate-on-demand: $USAGE" >&2; return 2; }
   need GH_TOKEN GITHUB_REPOSITORY DEFAULT_BRANCH GITHUB_SERVER_URL GITHUB_RUN_ID || return 2
   # The post job runs under always(): a failed earlier job lands here with empty outputs, so name the job and

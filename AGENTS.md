@@ -86,7 +86,7 @@ cd <name>
 git config core.hooksPath .githooks   # once per clone, first
 ```
 
-Then `/skeleton-sync`, merged, then `make doctor` (`README.md` "A new project").
+Then `/skeleton-sync`, merged, then `make doctor` (`docs/sync.md`).
 
 <!-- module:codegraph -->
 

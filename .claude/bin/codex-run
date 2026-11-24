@@ -58,7 +58,7 @@ fi
 RUNS_DIR="${CODEX_RUNS_DIR:-$REPO_ROOT/.codex-runs}"
 RECEIPTS_DIR="$RUNS_DIR/receipts"
 
-command -v codex >/dev/null 2>&1 || die "codex CLI not found on PATH (see AGENTS.md § Setup)"
+command -v codex >/dev/null 2>&1 || die "codex CLI not found on PATH (see docs/codex.md § The version floor)"
 
 # `codex --version` prints e.g. "codex-cli 0.146.0". Compare numerically field by
 # field: `sort -V` is not portable enough to rely on across macOS and Linux.
