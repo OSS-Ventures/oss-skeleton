@@ -222,7 +222,7 @@ rm "$TMP/proj/.codex" && git -C "$TMP/proj" checkout -q -- .codex
 CHECK; rc=$?
 check "and --check is green on the real directories" '[ $rc -eq 0 ]'
 
-# The migration guard: a hand-kept workflow about to become rendered, in a
+# The adoption guard: a hand-kept workflow about to become rendered, in a
 # project with no filled project.json, is refused before anything is written.
 make_gen_skeleton; make_project
 mkdir -p "$TMP/proj/wf" && printf 'name: a\nsteps: our own toolchain\n' > "$TMP/proj/wf/a.yml" && commit_all "$TMP/proj"
