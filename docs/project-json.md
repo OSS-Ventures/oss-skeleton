@@ -7,7 +7,7 @@ refuses, is in `docs/sync.md`.
 
 ## Start here
 
-A new project needs two keys of this file beyond `toolchain`. Edit the file in
+A new project needs `toolchain`, and `release_tags` only for tags-only mode. Edit the file in
 place and keep the `features` block the sync wrote (`docs/sync.md`). Pull request
 mode (minimal), the fields beside `features`:
 

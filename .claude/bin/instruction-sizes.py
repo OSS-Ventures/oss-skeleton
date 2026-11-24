@@ -383,7 +383,7 @@ def check_unattended(rels):
 def main(argv):
     global root, mode, cap
     if len(argv) != 3:
-        print("usage: instruction-sizes.py <root> <report|warn|...> <cap|->", file=sys.stderr)
+        print("usage: instruction-sizes.py <root> <warn|report> <cap|->", file=sys.stderr)
         return 2
     root, mode = argv[0], argv[1]
     cap = shared_cap() if argv[2] == "-" else int(argv[2])
