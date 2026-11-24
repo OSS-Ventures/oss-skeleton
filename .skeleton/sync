@@ -39,7 +39,7 @@
 #           a difference is the config, never the file. The first sync that
 #           turns a hand-kept file into a rendered one refuses unless
 #           --adopt-rendered is passed with the project's own project.json
-#           (MIGRATION GUARD below). The output's mode is the lock's, checked apart from
+#           (adoption guard below). The output's mode is the lock's, checked apart from
 #           its bytes, which the renderer alone compares.
 #   merged-settings <path>
 #           .skeleton/settings-merge adds the entries .skeleton/required-settings.json
@@ -1198,7 +1198,7 @@ if [ ${#RENDERED[@]} -gt 0 ]; then
 $(cat "$GEN/err")"
 fi
 
-# MIGRATION GUARD. A file the project kept by hand (seeded until now) that is
+# adoption guard. A file the project kept by hand (seeded until now) that is
 # about to become rendered: regenerating it would replace the project's
 # toolchain with whatever project.json says, and a filled
 # project.json is no evidence it says the same. Refused unless the file is
@@ -1530,7 +1530,7 @@ OWN_BLOCK_LABEL="AGENTS.md (the skeleton block)"
 OWN_SHOWN=(${OWN[@]+"${OWN[@]}"})
 [ -z "$BLOCK_OWN" ] || OWN_SHOWN+=("$OWN_BLOCK_LABEL")
 if [ ${#OWN_SHOWN[@]} -gt 0 ] && [ "$REPLACE_OWNED" -eq 0 ] && [ "$PREVIEW" -eq 0 ]; then
-    # As the MIGRATION GUARD says it: a shallow checkout holds part of the history.
+    # As the adoption guard says it: a shallow checkout holds part of the history.
     shallow=""
     [ "$SHALLOW" = true ] && shallow="
     The skeleton checkout is shallow, so each was matched against the history this checkout holds only and may still be an older skeleton copy: clone the skeleton fully and sync again before moving anything."
@@ -1951,7 +1951,7 @@ clashing_targets() {
     done
     echo ${clash[@]+"${clash[@]}"}
 }
-# What PARALLEL should list: the guard suites and the gate steps the Makefile
+# What PARALLEL should list: the harness target and the gate steps the Makefile
 # already has, never `test`, which `coverage` runs with its floor.
 parallel_hint() {
     local t want=(harness-linux)

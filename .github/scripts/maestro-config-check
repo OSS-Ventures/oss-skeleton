@@ -55,7 +55,7 @@ What is checked:
     entry under the boundary's match_write (root-anchored, as Maestro's MatchPath).
   * merge.required_checks, in queue mode: naming `make all` or a
     `gate-shard (<name>)` leg means naming `make harness` too, since those
-    jobs leave the guard suites to it in CI.
+    jobs leave the harness checks to it in CI.
   * merge.mode queue with merge.ready anything but `on_consent` (absent, empty,
     null and `now` are the default): refused, since the queue would land a pull
     request with no `maestro:merge` label, against AGENTS.md § Autonomous agent.
@@ -472,7 +472,7 @@ def check_publish(checks, problems):
 
 def check_merge(merge, problems):
     """A queue that requires a check of gate.yml's make all job (`make all`, or a `gate-shard (<name>)` leg)
-    requires its `make harness` too: in CI those jobs hand the guard suites to that one (docs/pipeline.md
+    requires its `make harness` too: in CI those jobs hand the harness checks to that one (docs/pipeline.md
     § Gate), so without it nothing gates them. Names compare exactly, as Maestro's queue matches them."""
     if not isinstance(merge, dict) or merge.get("mode") != "queue" or not isinstance(merge.get("required_checks"), list):
         return
