@@ -7,18 +7,19 @@ refuses, is in `docs/sync.md`.
 
 ## Start here
 
-A new project needs two keys of this file beyond `toolchain`. Pull request mode
-(minimal), the whole file:
+A new project needs two keys of this file beyond `toolchain`. Edit the file in
+place and keep the `features` block the sync wrote (`docs/sync.md`). Pull request
+mode (minimal), the fields beside `features`:
 
 ```json
 {"version": 3, "toolchain": {"profiles": {"base": []}}}
 ```
 
 Tags-only mode (CI runs on a release tag, a pull request merges on the
-`skeleton/local-gate` status): the same file with the skeleton's own
-`release_tags` block plus `skip_pull_requests`, and none of the `gate` switches
-that mode refuses. Set it only by the install order of `docs/release-tags.md`
-§ Tags only, with a merge lock:
+`skeleton/local-gate` status): the same fields plus a `release_tags` block with
+`skip_pull_requests`, and none of the `gate` switches that mode refuses. Add it
+only at the cutover step of `docs/release-tags.md` § Tags only, with a merge lock,
+never first:
 
 ```json
 {"version": 3, "toolchain": {"profiles": {"base": []}},

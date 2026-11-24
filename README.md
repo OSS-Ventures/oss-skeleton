@@ -101,13 +101,12 @@ goes through `AGENTS.md` § Port the skeleton into a project instead.
    skeleton-owned file.
 4. `make doctor` — fix every `✗` line it prints, and run it again.
 5. Fill in `AGENTS.md` § Project, and the `Makefile`'s gate targets.
-6. Fill in `.skeleton/project.json` (the toolchain CI installs; `docs/project-json.md` § Start here),
-   then `make skeleton-render`.
+6. Edit `.skeleton/project.json` in place (the toolchain CI installs; `docs/project-json.md` § Start here),
+   keeping the `features` block the sync wrote, then `make skeleton-render`.
 7. Protect `main` on the host (`docs/guards.md` § Branch protection). Pull request mode: require
-   `make all`, `make harness` and `action pins`. Tags-only mode (`release_tags.skip_pull_requests`):
-   require the `skeleton/local-gate` status, and create the two tag rulesets (creation by admins only;
-   no update, delete or force push on `refs/tags/v*` and `refs/tags/staging-*`): `docs/release-tags.md`
-   § The tag rulesets, before any deploy.
+   `make all`, `make harness` and `action pins`. Tags-only mode: not a step to run from here, it is a
+   staged cutover (the two tag rulesets and a green tag first, then `release_tags.skip_pull_requests`,
+   then the required `skeleton/local-gate` status): `docs/release-tags.md` § Tags only, with a merge lock.
 8. `codegraph init` once the clone has real code in it.
 
 `make all` is **red until step 5 is done, on purpose** (`AGENTS.md` § Gate);
