@@ -71,9 +71,7 @@ marked as such.
   whose goal is such a rule stays a human lot.
 - **Open decisions are accounted for**: who closes each, and which issues carry it under
   `## Questions`. A question under `### Blocked by` is a gap: Maestro reads free text there as an
-  open decision and refuses the lot, and a decision is never a dependency edge. A lot whose
-  how-to-test or output reads another lot's work is blocked by it even if its unit tests use a
-  fixture.
+  open decision and refuses the lot, and a decision is never a dependency edge. A lot whose how-to-test or output reads another lot's work is blocked by it even if its unit tests use a fixture, unless it reads that work only through a `serves:` seam, and its How to test shows the absent state or the sample, never the producer's live value.
 - **How to test, when present, is runnable on demo data**, never a real customer's; a check that
   needs real data sits in the post-merge section of the epic. A lot without one is not a gap: the
   recap's « Comment on saura que c'est fait » is the expectation every issue carries — unless the run
@@ -88,7 +86,7 @@ marked as such.
   behaviourally incomplete if merged alone, in a way that cannot be made inert, or is a grouping
   epic whose grouped standalone issue would exceed the per-step ceiling; an epic whose lots could
   each merge alone, under that ceiling, is a gap, as one grouped standalone issue. A seam several
-  units read ships first, as one standalone issue.
+  units read ships first, as one standalone issue. A wire contract is the one exception: it is a `serves:` seam, not a shared seam issue.
   Check the whole session: every epic and issue of the run.
 - **The size floor.** A unit carries at least about 45 estimated implement minutes (a project sets
   it in the `delivery` block of `.skeleton/project.json`; under it is the warning
@@ -116,14 +114,14 @@ marked as such.
   Creates, or a `needs:` symbol in a file the dependant reads and the blocker owns. An edge with no such answer is cuttable: say which seam (a fixture, a
   stubbed signature) would cut it, and whether a later lot could then move earlier. An edge that
   only orders two writers of one file is a gap: inside an epic they are combined, given to one
-  lot, or promoted to separate delivery units.
+  lot, or promoted to separate delivery units. An edge whose dependant reaches the blocker only across a language or process boundary, when either merge order leaves the product usable, is a gap, cut by a `serves:` seam; so is a `needs:` that only says where the dependant's own line goes, and a plan that asks `maestro:go` for one writer of a file only after another merges. A `serves:` seam whose consumer cannot work, or would show a wrong value, until the producer has landed is a gap too. A consumer that cannot work, or would show a wrong value, until the producer has landed carries a real edge: a `needs:` naming the route or payload symbol in the file that defines it, with that file under `### Reads` and the producer under `### Blocked by`, never a bare entry. An issue with more than one open blocker that is not an ancestor of another of its blockers is a gap, unless the plan says why no `serves:` seam cuts the second and no real seam orders the two.
 - **Every seam is complete.** A type, payload or signature shared by two lots is in the seams with
   its fields; nothing one lot needs from another is left for the lot to invent.
 - **Every seam is located.** Cite the `file:line` where the symbol is defined today, or write
   `NOT FOUND`. A `NOT FOUND` seam must be one a lot of this plan creates, that lot owns and creates
   the file, and every lot using it is blocked by it; a `needs:` symbol answered `NOT FOUND` is
   accepted when the blocker owns the file and the dependant is blocked by it, since it is absent by design;
-  an `exists:` seam answered `NOT FOUND` is always a gap. For an `exists:` seam, read the cited line and enough of the code around it to establish what it does today: a description of what a lot will make of the symbol, rather than what the code does today, is a gap.
+  an `exists:` seam answered `NOT FOUND` is always a gap. For an `exists:` seam, read the cited line and enough of the code around it to establish what it does today: a description of what a lot will make of the symbol, rather than what the code does today, is a gap. A `serves:` seam is located in the two bodies, not the tree: the same literal sample in a `## Tests to land` case of each, and the consumer's case where the field is absent; a sample that differs, or no absent-field case, is a gap, and the sample carries the unit or the scale when the field has one.
 - **Creates and Reads.** Every file a lot creates is under its Owns; a Reads entry another lot
   creates is under Blocked by; a Reads entry that exists nowhere and that no lot creates is a gap.
 - **Entry points** are `path:<symbol or section>`, each existing or created by the lot. A lot with

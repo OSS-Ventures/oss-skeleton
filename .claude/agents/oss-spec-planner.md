@@ -109,6 +109,7 @@ standalone issue (one pull request) or an epic (its lots, one pull request) (`do
   one real). A blocker that only adds a symbol to an existing file is an edge through a `needs:` seam: the dependant lists the file under `### Reads`, writes ``needs: `<symbol>` in `<path>` from LOT-<slug>`` under `### Seams`, and names the same blocker under `### Blocked by`; the blocker owns the file. An epic body carries no `### Blocked by`: its lots do. "Easier after" is
   not an edge, and neither is a shared file: two writers of one file are never ordered with
   `### Blocked by` (below), unless the dependant also lists the file under `### Reads` (§ The session manifest).
+  A wire contract is no edge either: a lot that reaches another's output only across a language or process boundary, and only when either merge order leaves the product usable, writes ``serves: `<field or route>` from LOT-<slug> — <shape>; sample `<literal>` `` under `### Seams`, lists none of its files under `### Reads` and leaves it out of `### Blocked by`, and both lots pin that sample in `## Tests to land`, the consumer with a case where the field is absent, the sample carrying the unit or the scale when the field has one, and its How to test showing the absent state or the sample, never the other's live value (`docs/lots.md` § Delivery units); this is the one exception to a shared seam shipping first. A consumer that cannot work, or would show a wrong value, until the producer has landed carries a real edge: a `needs:` naming the route or payload symbol in the file that defines it, with that file under `### Reads` and the producer under `### Blocked by`, never a bare entry. A `needs:` seam names a symbol the dependant calls or reads; one that only says where its own line goes is dropped with its Blocked-by entry. A lot keeps at most one open blocker that is not an ancestor of another of its blockers: a second is cut by a `serves:` seam or the two are ordered on a real seam, and when neither applies the plan says why; `### Blocked by` stays complete.
 - **A human decision or business question is never an edge.** It goes in the issue's
   `## Questions` section, one numbered line each, naming who closes it. An open question holds
   the issue back from `maestro:go`; it never appears under `### Blocked by`, where Maestro would
@@ -156,7 +157,7 @@ standalone issue (one pull request) or an epic (its lots, one pull request) (`do
   per line (`seam-multiple`). A seam a lot of this plan creates, or a file a blocker creates, is not
   tagged: tagged, it fails as `seam-symbol-missing`. A symbol a blocker adds to a file that exists is the `needs:` form above, once per
   line, its target a whole `LOT-<slug>` token: a target that is not under `### Blocked by` is
-  `needs-without-blocked-by`, one that does not own the file `needs-from-unknown`; the symbol itself is never checked. An `exists:` line describes the default branch as it is today, never what the lot will make of it.
+  `needs-without-blocked-by`, one that does not own the file `needs-from-unknown`; the symbol itself is never checked. An `exists:` line describes the default branch as it is today, never what the lot will make of it. A `serves:` line is untagged for spec-audit; the auditor locates it in the two bodies, never in the tree.
 - **Every guarantee lives inside its lot's Owns**: a lot that promises a behaviour owns the file
   that enforces it, or the promise is stated as a known limit.
 - **Contradictions.** Read each lot's seams, Owns and tests side by side and against the ledger.
@@ -314,6 +315,7 @@ Expected size: ~<N> implement minutes, ~<M> production lines
 ### Seams
 - exists: `<symbol>` in `<path/to/file.ext>` — <what it is on the default branch today>
 - needs: `<symbol>` in `<path/to/file.ext>` from LOT-<slug> — <a symbol that blocker adds to a file this lot lists under Reads>
+- serves: `<field or route>` from LOT-<slug> — <shape>; sample `<literal>` — <a wire contract: none of that issue's files under Reads, no Blocked-by entry for it>
 - <a seam this plan creates, quoted from the epic>
 
 ### Blocked by
