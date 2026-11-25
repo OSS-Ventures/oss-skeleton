@@ -82,7 +82,7 @@ except subprocess.TimeoutExpired:
 # The stub reads the selection from .skeleton/stub-selected — the word ERROR
 # makes `selected` and `check` fail — and fails `check` alone, with the file's
 # text, while .skeleton/stub-check-fails exists.
-ALL_ON='core pipeline conventions tdd review codex lots maestro guards terraform post-deploy previews agents-eval artifact-port codegraph ecc'
+ALL_ON='core pipeline conventions tdd review codex lots maestro guards terraform post-deploy agents-eval artifact-port codegraph ecc'
 off_list() {  # off_list <slug>…: ALL_ON without them
     local s out=
     for s in $ALL_ON; do case " $* " in *" $s "*) ;; *) out="$out $s" ;; esac; done

@@ -60,7 +60,7 @@ check "a malformed skeleton-only line (three fields) still exits 2" \
 check "the decisions doc and its entries are not inputs against the real manifest" \
     "allowed docs/decisions.md && allowed docs/decisions/2026-01-01-x.md"
 check "owned docs, the *.tf default and the default trees stay inputs" \
-    "input docs/pipeline.md && input terraform/examples/preview/main.tf && input .skeleton/downstream-names && input .github/workflows/artifact-port.yml"
+    "input docs/pipeline.md && input terraform/main.tf && input .skeleton/downstream-names && input .github/workflows/artifact-port.yml"
 
 # --- case folding -----------------------------------------------------------
 check "paths fold case: .GitHub/x, MAKEFILE, Docs/Pipeline.MD" \

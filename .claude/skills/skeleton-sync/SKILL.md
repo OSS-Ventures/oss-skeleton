@@ -147,7 +147,7 @@ Open the screen with one sentence saying the socle is always installed and is no
 Write `$A` — every module, the proposed answer unless step 4 changed it:
 
 ```json
-{"pipeline": true, "conventions": true, "previews": false}
+{"pipeline": true, "conventions": true, "agents-eval": false}
 ```
 
 Shortened here: the real file holds one key per catalogue slug, a boolean each, and no `core`. If `features check` refuses the shape, its message names the expected one: follow it. The file is scratch: it never goes inside `$P` or `$SK`, and it is not committed anywhere.
@@ -159,7 +159,7 @@ Shortened here: the real file holds one key per catalogue slug, a boolean each, 
 ```
 
 - **Exit 0**: go to step 7.
-- **A dependency refusal** names two modules (e.g. « « previews » nécessite « terraform », désactivé : activez terraform ou désactivez previews. »). Show the message, then **re-ask only those two modules**, in one `AskUserQuestion` call, with step 4's format. Rewrite `$A`, check again. Never resolve it yourself by flipping an answer.
+- **A dependency refusal** names two modules (the catalogue declares none today; the form is « « A » nécessite « B », désactivé : activez B ou désactivez A. »). Show the message, then **re-ask only those two modules**, in one `AskUserQuestion` call, with step 4's format. Rewrite `$A`, check again. Never resolve it yourself by flipping an answer.
 - **Any other refusal**: show it as is, and stop.
 
 ## 7. Preview — nothing written

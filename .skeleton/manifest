@@ -14,7 +14,7 @@
 # and the generated kinds win over an owned pattern that also matches.
 # `skeleton-only <path>`: tracked in the skeleton, never shipped, never locked,
 #   never shipped to a project. Members today: the decision history (a project
-#   keeps its own), the preview example root, the agents-eval baselines (they
+#   keeps its own), the agents-eval baselines (they
 #   measure the skeleton's own AGENTS.md), the artifact-port extractor's
 #   browser workflow (advisory, run in the skeleton only) and the skeleton's own
 #   gate (`.skeleton/self.mk`, read by skeleton.mk only where is-skeleton says so),
@@ -48,17 +48,10 @@ owned .githooks/
 owned .github/agent-*
 owned .github/scripts/
 owned .github/workflows/close-done-issues.yml
-owned .github/workflows/preview-build.yml
-owned .github/workflows/preview-deploy.yml
-owned .github/workflows/preview-lifecycle.yml
-# The preview deploy path: the module a project instantiates; its worked example stays in the skeleton.
-owned terraform/modules/preview/
-skeleton-only terraform/examples/preview/
 owned docs/agent-loop.md
 owned docs/agents-eval.md
 owned docs/codex.md
 owned docs/maestro.md
-owned docs/previews.md
 owned docs/release-tags.md
 owned docs/review-gate.md
 owned docs/guards.md
@@ -108,6 +101,5 @@ skeleton-only .skeleton/render-fixtures/
 skeleton-only .skeleton/maestro/fixtures/
 skeleton-only .claude/skills/artifact-port/extract/fixtures/
 skeleton-only .skeleton/sync.test.lib.sh
-skeleton-only .github/scripts/preview-harness.py
 skeleton-only .github/scripts/catalogue-profiles
 skeleton-only .skeleton/harness-suites.mk

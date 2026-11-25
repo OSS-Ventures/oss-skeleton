@@ -340,7 +340,7 @@
     },
     "terraform": {
       "rev": 1,
-      "meaning": "f603cda1325f3bc487090d8e89ba9dd14285fd2f5dabb433b4f1be15f8002d74",
+      "meaning": "64b8197fa0e57e861c89928f9cbce89f29c436bc73b4808f8f42b7806c42a302",
       "name_fr": "Terraform",
       "accroche": "l'infrastructure décrite en code",
       "c_est_quoi": "Terraform décrit toute l'infrastructure cloud (serveurs, bases, droits) dans des fichiers, pour qu'elle soit relue et reproduite comme du code. Ici, tout changement passe par `tf-apply`, qui montre le plan exact et attend votre accord.",
@@ -372,7 +372,6 @@
             "kind": "tracked-glob",
             "glob": "*.tf",
             "exclude": [
-              "terraform/modules/preview/",
               "terraform/examples/"
             ],
             "signal_fr": "des fichiers *.tf suivis par git"
@@ -440,46 +439,6 @@
             "file": ".skeleton/project.json",
             "key": "release_tags",
             "signal_fr": "un bloc « release_tags » dans .skeleton/project.json"
-          }
-        ],
-        "weak": []
-      }
-    },
-    "previews": {
-      "rev": 2,
-      "meaning": "6c0bb3d84996de52659b4632885226eebcd693aa2661b7da3a2b69deb434c5b7",
-      "name_fr": "Préviews",
-      "accroche": "déprécié, il passe chez Maestro : un environnement de test par PR",
-      "c_est_quoi": "pour chaque PR, une copie de l'application est déployée automatiquement sur une adresse de test, pour l'essayer avant de fusionner.",
-      "installe": "trois workflows GitHub et un module Terraform. Rien ne se déploie tant que vous ne l'activez pas dans la configuration du dépôt.",
-      "exemple": "chaque PR reçoit une adresse de test avec ses propres données (une branche de base Neon) ; le module Terraform `terraform/modules/preview/` décrit ces copies ; la copie disparaît à la fermeture de la PR.",
-      "quotidien": "chaque PR affiche un lien vers sa préview. Exemple : la personne produit teste le nouvel écran avant la fusion.",
-      "si_non": "on teste en local ou sur l'environnement partagé.",
-      "cout": "un projet cloud et un module Terraform à configurer",
-      "benefice": "chaque PR se teste sur une vraie adresse.",
-      "recommande": false,
-      "recommande_pourquoi": "déprécié : cette fonction passe dans le service Maestro ; ne l'activez pas sur un nouveau projet.",
-      "default": false,
-      "requires": [
-        "terraform"
-      ],
-      "maestro": "no",
-      "rules": [],
-      "files": [
-        ".github/workflows/preview-*.yml",
-        "terraform/modules/preview/",
-        "docs/previews.md"
-      ],
-      "active": [
-        ".github/workflows/preview-*.yml"
-      ],
-      "prefill": {
-        "strong": [
-          {
-            "kind": "json-key",
-            "file": ".skeleton/project.json",
-            "key": "preview",
-            "signal_fr": "un bloc « preview » dans .skeleton/project.json"
           }
         ],
         "weak": []

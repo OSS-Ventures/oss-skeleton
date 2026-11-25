@@ -189,10 +189,10 @@ verdict "a .tf under a modules directory is a child module, never applied in pla
 ctree deep7 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir deep7 infra/terraform/examples/prod
 PATH="$NOCODEX" chk deep7 --check
 verdict "a root config under examples/ is still a Terraform root: refused" 1 "infra/terraform/examples/prod"
-ctree deep8 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir deep8 infra/terraform/examples/preview
-printf '%s\n' '# skeleton-only paths' 'skeleton-only infra/terraform/examples/preview/' > "$TMP/deep8/.skeleton/manifest"
+ctree deep8 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir deep8 infra/terraform/examples/demo
+printf '%s\n' '# skeleton-only paths' 'skeleton-only infra/terraform/examples/demo/' > "$TMP/deep8/.skeleton/manifest"
 PATH="$NOCODEX" chk deep8 --check
-verdict "a path the skeleton's manifest calls skeleton-only may hold the project's own root: still refused" 1 "infra/terraform/examples/preview"
+verdict "a path the skeleton's manifest calls skeleton-only may hold the project's own root: still refused" 1 "infra/terraform/examples/demo"
 ctree deep9 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir deep9 infra/terraform/envs/prod main.tf.json
 PATH="$NOCODEX" chk deep9 --check
 verdict "a root written as .tf.json counts as Terraform" 1 "infra/terraform/envs/prod"

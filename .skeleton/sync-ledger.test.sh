@@ -228,6 +228,22 @@ ledger 'g owned lnk'; fresh_proj; ln -s tools "$TMP/proj/lnk"; commit_all "$TMP/
 SYNC "$TMP/proj"; rc=$?
 check "a symlink to a directory is still present (must remain allowed)" '[ $rc -ne 0 ] && grep -q "g: lnk" "$TMP/out"'
 
+# The `previews` group, as the real ledger names it: no `module-` prefix, so a project still holding the
+# retired module's files meets the refusal naming `--retire previews`; the real ledger lists each file, owned.
+ledger 'previews owned tools/old.sh'; fresh_proj
+SYNC "$TMP/proj"; rc=$?
+check "a project still holding a previews-group file is refused naming --retire previews, and nothing is written" \
+    '[ $rc -ne 0 ] && grep -q "previews: tools/old.sh" "$TMP/out" && grep -q -- "--retire previews" "$TMP/out" && untouched'
+SYNC --retire previews "$TMP/proj"; rc=$?
+check "--retire previews deletes it" '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/tools/old.sh" ]'
+check "the real ledger's previews group lists the three workflows, the render schema, the doc and the Terraform module, each owned, none a directory" \
+    'python3 -I -c "
+import sys
+rows = [l.split() for l in open(sys.argv[1]) if l.startswith(\"previews \")]
+paths = {r[2] for r in rows}
+need = {\".github/workflows/preview-build.yml\", \".github/workflows/preview-deploy.yml\", \".github/workflows/preview-lifecycle.yml\", \".skeleton/render_preview.py\", \"docs/previews.md\", \"terraform/modules/preview/wif.tf\", \"terraform/modules/preview/tests/wif_condition.tftest.hcl\"}
+sys.exit(0 if need <= paths and all(r[1] == \"owned\" and not r[2].endswith(\"/\") for r in rows) and not any(p.startswith(\"module-\") for p in [r[0] for r in rows]) else 1)" "$ROOT/.skeleton/retired"'
+
 # The argument loop.
 ledger; fresh_proj
 SYNC --bogus "$TMP/proj"; rc=$?
