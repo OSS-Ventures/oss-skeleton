@@ -741,7 +741,7 @@ read -r -d '' L2 <<'EOF'
 EOF
 check "docs/lots.md carries the one-file bullet (L2)" pin "$LOTSDOC" "$L2"
 read -r -d '' L3 <<'EOF'
-**At most one open blocker that is not an ancestor of another.** An open blocker is one not yet merged, even if it carries `maestro:go`; an ancestor of a blocker is an issue that blocker is blocked by, directly or through others. Of an issue's open blockers, at most one is not an ancestor of another of them; a second is cut by a `serves:` seam, or the two are ordered on a real seam between them, and when neither applies the plan keeps both and says why. `### Blocked by` stays complete: an entry a real seam proves is never dropped because another blocker already orders it.
+**At most one open blocker that is not an ancestor of another.** An open blocker is one not yet merged, even if it carries `maestro:go`; an ancestor of a blocker is an issue that blocker is blocked by, directly or through others. Of an issue's open blockers, at most one is not an ancestor of another of them; a second is cut by a `serves:` seam, or the two are ordered on a real seam between them, and when neither applies the plan keeps both and says why. `### Blocked by` stays complete: an entry a real seam proves is never dropped because another blocker already orders it. Maestro, where the project stacks, stacks an issue on its blocker's pull request only when that blocker is the issue's only open blocker that is not an ancestor of another, so a second such blocker costs the wait for its merge.
 EOF
 check "docs/lots.md carries the one-open-blocker bullet (L3)" pin "$LOTSDOC" "$L3"
 read -r -d '' PL1 <<'EOF'
@@ -773,13 +773,17 @@ read -r -d '' SK1 <<'EOF'
 EOF
 check "the skill step 3 carries the wire-contract check (SK1)" pin "$SKILL" "$SK1"
 read -r -d '' SK2 <<'EOF'
-a symbol reached only across a language or process boundary, when either merge order leaves the product usable, becomes a `serves:` seam, with no `### Blocked by` entry
+a symbol reached only across a language or process boundary, when either merge order leaves the product usable, becomes a `serves:` seam, with no `### Blocked by` entry, the file out of `### Reads` and the sample pinned in both bodies
 EOF
 check "the seam-symbol-missing row carries the wire clause (SK2)" pin "$SKILL" "$SK2"
 read -r -d '' SK3 <<'EOF'
-an entry that only orders two writers of one file leaves `### Blocked by`, its `needs:` line with it
+an entry that only orders two writers of one file leaves `### Blocked by` |
 EOF
 check "the blocked-by-not-seam row carries the same-file clause (SK3)" pin "$SKILL" "$SK3"
+read -r -d '' FA1 <<'EOF'
+- **A `serves:` seam carries its proof, and needs no `### Blocked by` entry**: the same literal sample is in a `## Tests to land` case of both bodies and the consumer has a case where the field is absent; a missing or differing sample, a sample without the unit or the scale the field has, or no absent-field case is a gap. A `serves:` line with no blocker is not a gap, and a producer outside the bodies you hold (a `serves:` line naming an issue filed in an earlier run) is reported as unverified, not as a gap.
+EOF
+check "the filed auditor reads a serves seam by its proof (FA1)" pin "$FILED" "$FA1"
 read -r -d '' SK4 <<'EOF'
 a sentence that only orders two writers of one file is deleted, never turned into a `needs:` seam
 EOF
