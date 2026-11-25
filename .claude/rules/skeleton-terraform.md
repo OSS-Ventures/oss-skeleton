@@ -89,6 +89,4 @@ usually matters more than the drift.
 
 Anything deliberately left unmanaged is named in the infrastructure doc
 `AGENTS.md` § Project points to, with the reason it is an exception
-(`docs/terraform.md` § Unmanaged resources). The skeleton ships one: per-PR
-previews (`docs/previews.md`) are created by CI, with Terraform owning only
-their shells.
+(`docs/terraform.md` § Unmanaged resources). The skeleton ships none.

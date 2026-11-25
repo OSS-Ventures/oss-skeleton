@@ -552,26 +552,22 @@ c = json.load(open(sys.argv[1], encoding="utf-8"))["modules"]
 def say(ok, what):
     print(("ok   " if ok else "FAIL ") + what)
 say(list(c) == ["pipeline", "conventions", "tdd", "review", "codex", "lots", "maestro", "guards", "terraform",
-                "post-deploy", "release-tags", "previews", "agents-eval", "artifact-port", "oss-audit", "codegraph", "ecc"],
-    "the real catalogue holds the 17 modules, in the order they are asked")
-say({s: m["requires"] for s, m in c.items() if m["requires"]} == {"previews": ["terraform"]},
-    "the real catalogue declares one dependency, previews on terraform: every other module stands alone")
+                "post-deploy", "release-tags", "agents-eval", "artifact-port", "oss-audit", "codegraph", "ecc"],
+    "the real catalogue holds the 16 modules, in the order they are asked")
+say({s: m["requires"] for s, m in c.items() if m["requires"]} == {},
+    "the real catalogue declares no dependency: every module stands alone")
 say(all("Nécessite" not in m["recommande_pourquoi"] for m in c.values()),
     "no card stores its dependency sentence: it is generated from requires")
-say({s: m["rev"] for s, m in c.items() if m["rev"] != 1} == {"pipeline": 2, "previews": 2, "tdd": 2},
-    "pipeline and previews are at rev 2 (their workflows became active), tdd at 2 (no-flaky-tests), every other at rev 1")
+say({s: m["rev"] for s, m in c.items() if m["rev"] != 1} == {"pipeline": 2, "tdd": 2},
+    "pipeline is at rev 2 (its workflows became active), tdd at 2 (no-flaky-tests), every other at rev 1")
 say(all(p in m["active"] for m in c.values() for p in m["files"] if p.startswith(".github/workflows/")),
     "every GitHub workflow a module owns is active: off, it is withheld like a skill")
-say([s for s, m in c.items() if not m["recommande"]] == ["release-tags", "previews", "agents-eval"],
-    "release-tags, previews and agents-eval are the modules not recommended: artifact-port and oss-audit are on by default")
+say([s for s, m in c.items() if not m["recommande"]] == ["release-tags", "agents-eval"],
+    "release-tags and agents-eval are the modules not recommended: artifact-port and oss-audit are on by default")
 say(all(c[s]["default"] is True and c[s]["recommande"] is True and c[s]["recommande_pourquoi"].strip() for s in ("oss-audit", "artifact-port")),
     "oss-audit and artifact-port are recommended and on by default, each with its reason")
 say(all(isinstance(m.get("exemple"), str) and m["exemple"].strip() for m in c.values()),
     "every real module carries a written exemple")
-say("déprécié" in (c["previews"]["name_fr"] + c["previews"]["accroche"]).lower()
-    and "Maestro" in c["previews"]["recommande_pourquoi"] and c["previews"]["recommande"] is False
-    and c["previews"]["requires"] == ["terraform"] and c["previews"]["rev"] == 2,
-    "previews says deprecated and that it moves to Maestro, stays off by default on terraform, and keeps its rev")
 say(c["release-tags"]["requires"] == [] and c["release-tags"]["active"] == [".github/scripts/ci-tag*"]
     and c["release-tags"]["files"] == [".github/scripts/ci-tag*", "docs/release-tags.md"],
     "release-tags requires nothing, and its active and files are the script and its suite, then the doc")
@@ -581,11 +577,11 @@ PY
     done < "$TMP/real.out"
     mkdir -p "$TMP/empty"
     real questions --project "$TMP/empty"
-    check "questions renders all 17 real cards for an empty project" \
-        '[ "$rc" -eq 0 ] && [ "$(grep -c "^C'"'"'est quoi : " "$TMP/out")" -eq 17 ]'
+    check "questions renders all 16 real cards for an empty project" \
+        '[ "$rc" -eq 0 ] && [ "$(grep -c "^C'"'"'est quoi : " "$TMP/out")" -eq 16 ]'
     real selected --config "$TMP/absent.json"
-    check "selected on the real catalogue with nothing stored prints core and the 17 modules" \
-        '[ "$rc" -eq 0 ] && [ "$(wc -w < "$TMP/out")" -eq 18 ] && [ "$(cut -d" " -f1 "$TMP/out")" = core ]'
+    check "selected on the real catalogue with nothing stored prints core and the 16 modules" \
+        '[ "$rc" -eq 0 ] && [ "$(wc -w < "$TMP/out")" -eq 17 ] && [ "$(cut -d" " -f1 "$TMP/out")" = core ]'
     real describe release-tags
     check "describe release-tags: the script active (its suite stays upstream), the doc dormant, one region holding the rule" \
         '[ "$rc" -eq 0 ] && python3 -I -c '"'"'import json,sys; d=json.load(open(sys.argv[1]))["projection"]; a=d["agents"]; sys.exit(not (d["active"]==[".github/scripts/ci-tag"] and d["files"]==d["active"]+["docs/release-tags.md"] and len(a)==1 and a[0]["expr"]=="release-tags" and "never move or delete" in a[0]["text"]))'"'"' "$TMP/out"'
@@ -636,18 +632,6 @@ PY
         real check --config "$TMP/absent.json" --answers "$TMP/only-$m.json"
         check "features check accepts $m on with every other module off, pipeline and review included" '[ "$rc" -eq 0 ]'
     done
-    python3 -I - "$TMP/prev-no-tf.json" "$TMP/prev-tf.json" "$ROOT/.skeleton/catalogue.json" <<'PY'
-import json, sys
-mods = list(json.load(open(sys.argv[3], encoding="utf-8"))["modules"])
-json.dump({s: s == "previews" for s in mods}, open(sys.argv[1], "w"))
-json.dump({s: s in ("previews", "terraform") for s in mods}, open(sys.argv[2], "w"))
-PY
-    real check --config "$TMP/absent.json" --answers "$TMP/prev-no-tf.json"
-    check "features check still refuses previews on with terraform off (must remain refused)" \
-        '[ "$rc" -eq 1 ] && grep -qF "\`previews\` requires \`terraform\`, which is off" "$TMP/err"'
-    real check --config "$TMP/absent.json" --answers "$TMP/prev-tf.json"
-    check "…and accepts previews on with terraform on (must remain allowed)" '[ "$rc" -eq 0 ]'
-
     # --- the AGENTS.md block, one module alone ------------------------------------------------------
     python3 -I - "$ROOT" $ALONE > "$TMP/alone.out" <<'PY'
 import re, subprocess, sys
@@ -787,7 +771,7 @@ PY
         'python3 -I -c "
 import json,sys; m={x[\"slug\"]: x for x in json.load(open(sys.argv[1]))[\"modules\"]}
 assert all(m[s][\"prefill\"][\"answer\"] is True and m[s][\"prefill\"][\"source\"] == \"default\" for s in (\"oss-audit\", \"artifact-port\"))
-assert m[\"previews\"][\"prefill\"][\"answer\"] is False and m[\"agents-eval\"][\"prefill\"][\"answer\"] is False" "$TMP/out"'
+assert m[\"agents-eval\"][\"prefill\"][\"answer\"] is False" "$TMP/out"'
     mkdir -p "$TMP/answered/.skeleton"
     printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "features": {"oss-audit": {"on": false, "rev": 1}, "artifact-port": {"on": false, "rev": 1}}}\n' > "$TMP/answered/.skeleton/project.json"
     real questions --project "$TMP/answered" --format json
@@ -799,15 +783,15 @@ assert all(m[s][\"prefill\"] == {\"answer\": False, \"today\": \"non\", \"signal
     # skeleton shipped (a template copy holds the skeleton's own); the project's own file keeps its signal.
     SKF=$TMP/skf; mkdir -p "$SKF/.skeleton"
     cp "$ROOT/.skeleton/features" "$ROOT/.skeleton/catalogue.json" "$ROOT/.skeleton/render" "$ROOT"/.skeleton/render_*.py "$SKF/.skeleton/"
-    SKF_V1='{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"skip_pull_requests": true}, "preview": {}}'
+    SKF_V1='{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"skip_pull_requests": true}}'
     SKF_V2='{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"skip_pull_requests": true, "kinds": ["staging"]}}'
     printf '%s\n' "$SKF_V1" > "$SKF/.skeleton/project.json"
     git -C "$SKF" init -q && git -C "$SKF" add -A && git -C "$SKF" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm v1
     printf '%s\n' "$SKF_V2" > "$SKF/.skeleton/project.json"
     git -C "$SKF" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qam v2
-    skf_fill() {  # <project dir> → "<answer>/<source>" of release-tags and previews
+    skf_fill() {  # <project dir> → "<answer>/<source>" of release-tags
         python3 -I "$SKF/.skeleton/features" questions --project "$1" --format json >"$TMP/out" 2>"$TMP/err" || { echo "refused"; return; }
-        python3 -I -c 'import json,sys; m={x["slug"]: x["prefill"] for x in json.load(open(sys.argv[1]))["modules"]}; print(" ".join("%s/%s" % (m[s]["answer"], m[s]["source"]) for s in ("release-tags", "previews")))' "$TMP/out"
+        python3 -I -c 'import json,sys; m={x["slug"]: x["prefill"] for x in json.load(open(sys.argv[1]))["modules"]}; print(" ".join("%s/%s" % (m[s]["answer"], m[s]["source"]) for s in ("release-tags",)))' "$TMP/out"
     }
     skf_project() {  # <name> <json> [lock]
         rm -rf "$TMP/$1"; mkdir -p "$TMP/$1/.skeleton"; printf '%s\n' "$2" > "$TMP/$1/.skeleton/project.json"
@@ -815,19 +799,19 @@ assert all(m[s][\"prefill\"] == {\"answer\": False, \"today\": \"non\", \"signal
     }
     skf_project jc-cur "$SKF_V2"
     check "pre-fill: with no lock, the skeleton's own project.json (its current version) is no signal, the default stands" \
-        '[ "$(skf_fill "$TMP/jc-cur")" = "False/default False/default" ]'
+        '[ "$(skf_fill "$TMP/jc-cur")" = "False/default" ]'
     skf_project jc-old "$SKF_V1"
     check "…nor a version it shipped earlier, a template copy made at an older commit" \
-        '[ "$(skf_fill "$TMP/jc-old")" = "False/default False/default" ]'
-    skf_project jc-own '{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"skip_pull_requests": true}, "preview": {}, "mine": 1}'
+        '[ "$(skf_fill "$TMP/jc-old")" = "False/default" ]'
+    skf_project jc-own '{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"skip_pull_requests": true}, "mine": 1}'
     check "pre-fill: with no lock, a project.json of the project's own with those blocks keeps its strong signal, yes (must remain allowed)" \
-        '[ "$(skf_fill "$TMP/jc-own")" = "True/strong True/strong" ]'
+        '[ "$(skf_fill "$TMP/jc-own")" = "True/strong" ]'
     skf_project jc-lock "$SKF_V2" lock
     check "…and with a lock the skeleton's own bytes are the project's file, so the signal counts (must remain allowed)" \
-        '[ "$(skf_fill "$TMP/jc-lock")" = "True/strong False/default" ]'
+        '[ "$(skf_fill "$TMP/jc-lock")" = "True/strong" ]'
     skf_project jc-stored '{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"skip_pull_requests": true}, "features": {"release-tags": {"on": true, "rev": 1}}}'
     check "…and with no lock a stored answer is still stored (must remain allowed)" \
-        '[ "$(skf_fill "$TMP/jc-stored")" = "True/stored False/default" ]'
+        '[ "$(skf_fill "$TMP/jc-stored")" = "True/stored" ]'
     python3 -I "$SKF/.skeleton/features" questions --project "$TMP/jc-cur" --skeleton-root "$TMP/no-such-skeleton" --format json >"$TMP/out" 2>"$TMP/err"; rc=$?
     check "a skeleton root that is no checkout cannot say a file is the skeleton's, so the signal stays (must remain allowed)" \
         '[ "$rc" -eq 0 ] && python3 -I -c "import json,sys; m={x[\"slug\"]: x for x in json.load(open(sys.argv[1]))[\"modules\"]}; sys.exit(0 if m[\"release-tags\"][\"prefill\"][\"source\"] == \"strong\" else 1)" "$TMP/out"'
@@ -853,11 +837,11 @@ assert all(m[s][\"prefill\"] == {\"answer\": False, \"today\": \"non\", \"signal
             link) printf 'source %040d\n' 0 > "$TMP/jc-link-target"; ln -s "$TMP/jc-link-target" "$TMP/jc-$shape/.skeleton/lock" ;;
         esac
         check "pre-fill: a lock that is $shape is no lock, so the skeleton's own file is still no signal" \
-            '[ "$(skf_fill "$TMP/jc-$shape")" = "False/default False/default" ]'
+            '[ "$(skf_fill "$TMP/jc-$shape")" = "False/default" ]'
     done
     real questions --project "$TMP/empty" --format text
     check "the card shows the example line, after what the module installs" \
-        '[ "$(grep -c "^Par exemple : " "$TMP/out")" -eq 17 ] && grep -A1 "^Ce que ça installe : " "$TMP/out" | grep -q "^Par exemple : "'
+        '[ "$(grep -c "^Par exemple : " "$TMP/out")" -eq 16 ] && grep -A1 "^Ce que ça installe : " "$TMP/out" | grep -q "^Par exemple : "'
 
     # --- the README table ------------------------------------------------------------------------------
     # readme_table_check <root>: prints ok/FAIL lines; a missing table is a failure, never silence.
@@ -887,8 +871,6 @@ say(all(r[3] == ", ".join("`%s`" % d for d in mods[r[0].strip("`")]["requires"])
     "the Needs column is each module's requires")
 say(all(r[4] == ("on" if mods[r[0].strip("`")]["default"] else "**off**") for r in rows if r[0].strip("`") in mods),
     "the Default column is each module's default")
-say(all("déprécié" not in r[1] for r in rows) and "deprecated" in next(r for r in rows if r[0] == "`previews`")[1].lower(),
-    "the previews row says deprecated")
 PY
         readme_rc=$?
         while IFS= read -r line; do

@@ -62,7 +62,6 @@ no key anywhere that this header does not list:
                "small_runs_on": "ubuntu-slim",
                "timeouts": {"harness": <int>, "make_all": <int>,
                             "action_pins": <int>}}      optional; each key optional
-      "preview": {...}                         optional
       "action_pins": {...}                     optional
       "delivery": {...}                        optional
       "features": {...}                        optional
@@ -144,9 +143,6 @@ may skip `needs` it, and opens its `if` with `always()`, so a decision that
 failed, was skipped or was cancelled runs everything, and only an output of
 exactly `true` skips (decided_if).
 
-`preview` is validated and never rendered: no template reads it. Its schema
-lives in render_preview.py, loaded beside this file like render_gate.py.
-
 `action_pins` is validated and never rendered either: the orgs whose plain 403
 .github/scripts/verify-action-pins.sh accepts, under --require-resolution, as
 unverifiable rather than failed —
@@ -157,8 +153,8 @@ unverifiable rather than failed —
 Its schema, and the one reader the verifier runs (`render_pins.py --orgs`),
 live in render_pins.py, loaded the same way.
 
-`docs_check`, the signed `AGENTS.md` ceiling exception, is retired: a file still holding it is refused by name
-(RETIRED_TOP_KEYS), after the version check, before any other key is read.
+`docs_check`, the signed `AGENTS.md` ceiling exception, and `preview`, the retired `previews` module's block, are
+retired: a file still holding one is refused by name (RETIRED_TOP_KEYS), after the version check, before any other key is read.
 
 `delivery` is validated and never rendered: the size limits /specify and spec-check warn about
 (minutes of the implement step, production lines), every key optional —
@@ -449,9 +445,12 @@ ROLE_IF = types.MappingProxyType({
     "gate": "steps.targets.outputs.filled == 'true'",
 })
 
-TOP_KEYS = ("version", "toolchain", "runs_on", "shards", "gate", "preview", "action_pins", "delivery", "features", "release_tags")
+TOP_KEYS = ("version", "toolchain", "runs_on", "shards", "gate", "action_pins", "delivery", "features", "release_tags")
 # Top-level keys a project.json once held, refused by name with the hand edit (no figures: the key has no replacement).
 RETIRED_TOP_KEYS = types.MappingProxyType({
+    "preview": "the `previews` module is gone (it moved to Maestro, OSS-Ventures/oss-maestro#897): delete the `preview` "
+               "block, and the `previews` answer from `features` if it holds one; nothing else changes (oss-skeleton "
+               "docs/decisions/2026-11-25-previews-removed.md)",
     "docs_check": "the signed `AGENTS.md` ceiling exception is retired: delete the `docs_check` block; nothing "
                   "else changes (docs/project-json.md § The `AGENTS.md` ceilings)",
 })
@@ -737,8 +736,8 @@ def _check_version(data, path):
 def validate_config(data, path, module_answers=True):
     """Schema v3, as the header states it (`module_answers` False leaves the module answers beside their blocks to the caller); returns the read-only profiles, runner, shards and gate switches.
 
-    The optional `preview`, `action_pins`, `delivery`, `features` and `release_tags` blocks are validated by
-    render_preview.py, render_pins.py, render_delivery.py, render_features.py and render_tags.py and never rendered."""
+    The optional `action_pins`, `delivery`, `features` and `release_tags` blocks are validated by
+    render_pins.py, render_delivery.py, render_features.py and render_tags.py and never rendered."""
     if not isinstance(data, dict):
         _fail(path, "(top level)", "must be an object")
     _check_version(data, path)
@@ -760,8 +759,6 @@ def validate_config(data, path, module_answers=True):
         switches = dict(switches, **{GATE.GATE_CACHE: cache})
     if GATE.GATE_BLOCK in data:
         switches = dict(switches, **PROOF.validate_proof(data[GATE.GATE_BLOCK], path, switches, bool(shards)))
-    if "preview" in data:
-        PREVIEW.validate_preview(data["preview"], path)
     if PINS.BLOCK in data:
         PINS.validate_action_pins(data[PINS.BLOCK], path)
     if DELIVERY.BLOCK in data:
@@ -780,8 +777,8 @@ def validate_config(data, path, module_answers=True):
                                    "release_tags": release_tags})
 
 
-# The one module that owns a config key whose render calls its own files: `ci-tag` in gate.yml. `preview` and `delivery`
-# are never rendered, so their blocks beside their module off stay valid.
+# The one module that owns a config key whose render calls its own files: `ci-tag` in gate.yml. `delivery`
+# is never rendered, so their blocks beside their module off stay valid.
 TAGS_MODULE = "release-tags"
 
 
@@ -844,7 +841,6 @@ GATE = _load_sibling("render_gate")
 CACHE = _load_sibling("render_cache")
 # After render_gate.py, whose shapes and key names it reads.
 PROOF = _load_sibling("render_proof")
-PREVIEW = _load_sibling("render_preview")
 PINS = _load_sibling("render_pins")
 DELIVERY = _load_sibling("render_delivery")
 FEATURES = _load_sibling("render_features")

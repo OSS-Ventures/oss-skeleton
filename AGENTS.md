@@ -31,7 +31,6 @@ Every value the skeleton's rules leave to the project lives here, and only here
 - **Full-review doors**: `<default (three doors) | no door 3; offer: size rows, new module or public interface; run: <extra paths>; bot review: cross-family>` — how this project narrows § full-review's doors; it overrides the three doors of the block above for this project <!-- module:codex -->
 - **Demo data**: `<the seed command and the data How-to-test steps run against>`
 - **Accepted unverifiable action orgs**: `<none | the orgs listed in .skeleton/project.json action_pins.accepted_unverifiable, each with who accepted it and when — an accepted risk: every repo and tag of that org goes uncompared in CI (docs/project-json.md § Getting a uses SHA)>`
-- **Preview data**: `<demo | copy-staging, its accepted risk named here (docs/previews.md § Copy-staging data: an accepted risk)>` <!-- module:previews -->
 - **Post-deploy runbook** (step 10): `<none | path; optionally "no go on: <envs>">` <!-- module:post-deploy -->
 
 The docs named here and in the table below are examples and do not exist in a fresh copy: create each doc the project needs, and delete the rows and fields it does not.

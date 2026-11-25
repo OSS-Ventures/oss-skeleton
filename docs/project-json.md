@@ -46,7 +46,7 @@ Schema v3 is the header of `.skeleton/render`: a `toolchain.profiles` object —
 of shell lines or a `uses` action pinned by SHA with its tag — and optional
 keys: `runs_on` and `shards` (§ Runners and shards), the `gate` switches and
 `skip_paths` (§ Cheaper pull request runs), `gate.cache` (§ Restoring a toolchain
-cache in the gate), the `release_tags` block (rendered into `gate.yml`'s `push` trigger, its `tag verdict` job and its cache save condition, and with `skip_pull_requests` out of its `pull_request` trigger and its flake check job: `docs/release-tags.md`), and the `preview`, `action_pins`, `delivery` and `features` blocks, validated and never rendered (§ `project.json`, field by field). Nothing else is
+cache in the gate), the `release_tags` block (rendered into `gate.yml`'s `push` trigger, its `tag verdict` job and its cache save condition, and with `skip_pull_requests` out of its `pull_request` trigger and its flake check job: `docs/release-tags.md`), and the `action_pins`, `delivery` and `features` blocks, validated and never rendered (§ `project.json`, field by field). Nothing else is
 a key of the file. A hand edit of the rendered workflow fails `make harness`,
 which re-renders and compares, and the next sync would overwrite it anyway.
 `.skeleton/` is in the write boundary's deny core, so a Maestro run never edits
@@ -118,9 +118,9 @@ described in its own rows below the profiles.
 | a uses step: `tag` | string | yes | the `# <tag>` comment | the tag that `sha` is, for `make check-actions` to resolve (`TAG_RE`) |
 | a uses step: `with` | object of strings | no | `with:`, keys sorted | the action's inputs; keys match `WITH_KEY_RE`, no two differing only by letter case |
 | a step: `name` | non-empty string | no | `name:` | either kind of step |
-| `preview` | object | no | nothing: read by the preview workflows from the default branch | per-PR previews; `.skeleton/render_preview.py` validates it and refuses an unknown key at every level. Its fields, bounds and the cpu/memory table are in `docs/previews.md` § The `preview` block, the one place they are written |
 | `action_pins` | object | no | nothing: read by `verify-action-pins.sh` | `accepted_unverifiable`, a list (empty allowed) of `{org, accepted_by, accepted_on, reason}`: `org` a GitHub owner name, unique ignoring case; `accepted_by` and `reason` non-blank; `accepted_on` a real `YYYY-MM-DD`; any other key refused. `.skeleton/render_pins.py` is the one validator and reader; § Getting a `uses` SHA says what an entry accepts |
 | `docs_check` | retired | no | nothing | refused by name: delete the block (§ The `AGENTS.md` ceilings) |
+| `preview` | retired | no | nothing | refused by name: delete the block, and the `previews` answer from `features` if it holds one; the `previews` module moved to Maestro (the skeleton decision 2026-11-25-previews-removed) |
 | `delivery` | object | no | nothing: read by `/specify` and `spec-check` through `render_delivery.py --limits` | the size limits of a delivery unit, every key optional: `min_implement_minutes` (default 45), `max_implement_minutes` (90), integers with `0 <= min < max <= 120`; `max_production_lines` (1000) and `max_risk_production_lines` (400), integers from 50 to 2000, the risk one at most the other. A boolean, string or float is refused, and any other key. § Sizing a delivery unit |
 | `release_tags` | object | no | `gate.yml`'s `push` trigger (`tags:` from `kinds`, `branches: [main]` unless `skip_default_branch_push`), a last job `tag verdict`, a cache save a tag's run never meets, and with `skip_pull_requests` no `pull_request` trigger and no flake check job | exactly the seven keys below, any other refused; `skip_pull_requests` needs `skip_default_branch_push` and is refused beside eight gate keys; refused beside `gate.skip_make_all_job` and `gate.skip_tested_tree`; validated whatever the `release-tags` answer; `.skeleton/render_tags.py` is the one validator and reader: `docs/release-tags.md` § The `release_tags` block |
 | `release_tags.workflow` | string | yes | nothing: read by `ci-tag` | the workflow whose `required_jobs` make the verdict with gate.yml's `tag verdict`: `.github/workflows/<name>.yml` or `.yaml`, directly in that directory, opening with a letter or digit, at most 64 characters before the extension |
@@ -241,7 +241,7 @@ GitHub Actions run and prints where each job's time went, before a project turns
 on shards, `gate.cache` or a skip switch. It only reads: every `gh` call is a
 read, and it needs `gh` logged in with read access to the repository's Actions
 (`GH_REPO` names another repository). With no run id it takes the newest run of
-any workflow on the current branch, whatever its status, so a preview or
+any workflow on the current branch, whatever its status, so a
 close-done-issues run may come before the gate: pick a specific run by passing
 its id (`gh run list --workflow gate.yml --branch <branch>` lists them). A run
 id is digits; outside a git work tree, or on a detached HEAD, pass one.
@@ -650,7 +650,6 @@ tested, `make all` was not): the push skips the harness and the pins, and the
   reads any `**/.githooks/pre-commit.local`. That is harmless while this
   skeleton keeps `route_harness`, `skip_when_checked_by` and `skip_when_attested`
   off, and a retired owned doc added back later would route `docs`.
-  The classifier skips `skeleton-only` entries here too, so a change to the preview example root's `.terraform.lock.hcl`, which the preview suite's `terraform init` reads, would route `none` under `route_harness`: harmless for the same reason.
 
 #### Trusting a gate already run on the head
 
@@ -1426,6 +1425,5 @@ another env key, `packages: write`, or the step after the gate's last run.
   `release_tags.on_demand_packages_token: true`, which the project sets in
   writing: the same step and the same job grant, never a pull request from a
   fork (`docs/release-tags.md` § Private packages in the on-demand run).
-- **Not covered**: Maestro's runners (`.maestro.yml`'s `gate.setup`) and the
-  preview workflows need their own credential; so would a registry other than
+- **Not covered**: Maestro's runners (`.maestro.yml`'s `gate.setup`) need their own credential; so would a registry other than
   `npm.pkg.github.com`, or a personal access token, which are refused.

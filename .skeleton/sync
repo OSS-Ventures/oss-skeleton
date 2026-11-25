@@ -28,7 +28,7 @@
 #   skeleton-only
 #           tracked in the skeleton and never shipped to a project: its own
 #           decision history, which shares a conventional path with a project's,
-#           and the preview example root, say. It is
+#           say. It is
 #           not in the lock, so a path an earlier sync shipped is deleted by the
 #           rule for an owned file the skeleton dropped (unchanged only). Takes
 #           a path, a trailing-slash directory or a glob like owned.
