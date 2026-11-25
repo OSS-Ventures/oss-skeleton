@@ -86,8 +86,13 @@ issue it files in one run.
   graph; a unit still unnumbered, or a placeholder left in a body, is
   `session-partial`. The manifest's grammar is in the script's header.
 - **Labelled one unit at a time, in that order.** `maestro:go` is asked only for
-  a unit with no open `## Questions` whose real-seam predecessors have merged,
-  not merely been filed.
+  a unit with no open `## Questions` and no `label-hold-prose` warning, and whose
+  real-seam predecessors have merged, or carry `maestro:go` already or in the
+  same pass on the human's yes. Then Maestro queues the unit held and builds
+  its body as it stood at the label (a later change is a cancel and relaunch),
+  and `maestro:merge` applied with the go waives review before the
+  predecessor's result is seen. `/specify` runs only when started: a closed
+  `## Questions` relabels nothing by itself.
 
 ## The lot brief
 

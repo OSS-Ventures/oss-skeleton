@@ -405,6 +405,54 @@ check "…and the same epic without it does not (must remain allowed)" lacks "qu
 reset; lot 20 'src/a.py' ''; printf '\n## Questions\n- Which rate? — the owner\n' >> "$FIX/20.md"; run 20
 check "a standalone issue with an open Questions section warns too" has "^spec-check: #20: warning questions-open: "
 
+echo "spec-check: a label order written as prose"
+hold() { reset; lot 20 'src/a.py' ''; printf '\n%s\n' "$1" >> "$FIX/20.md"; }  # <a line of prose for #20>
+hold 'Sequencing (label order, not an edge): Joyd labels this unit only after #2259 merges'; run 20
+check "a label order after an issue outside Blocked by warns" has "^spec-check: #20: warning label-hold-prose: "
+check "…and the audit still passes: a warning never changes the exit code" eq "$RC" 0
+check "…saying to make it a real seam or let the human decide at step 10" has "label-hold-prose: .*needs: seam.*step 10"
+hold 'Sequencing (label order, not an edge): Joyd labels this unit only after #2259 merges'
+printf '\n### Blocked by\n- #2259\n' >> "$FIX/20.md"; echo CLOSED > "$FIX/2259.md"; echo CLOSED > "$FIX/2259.state"; run 20
+check "the same sentence with the issue under Blocked by is silent (must remain allowed)" lacks "label-hold-prose"
+hold 'Label: `standalone`'; run 20
+check "a Label line with no cited issue is silent (must remain allowed)" lacks "label-hold-prose"
+hold 'Joyd se labellise après #2259, qui pose la couture.'; run 20
+check "a French label order warns" has "^spec-check: #20: warning label-hold-prose: "
+hold "#2289 et #2300 ne sont labellisés qu'après."; run 20
+check "a French label order that cites the issues first warns, with the neutral message" has "^spec-check: #20: warning label-hold-prose: a sentence orders a label around #2289, .*whichever issue the sentence says waits"
+hold 'These are label holds, not edges (decision 3 of #2251).'; run 20
+check "a line naming a label hold and an issue warns" has "^spec-check: #20: warning label-hold-prose: "
+hold 'The label is documented in #2259; the unit builds after review.'; run 20
+check "a line citing an issue near the word label, with no order, is silent (must remain allowed)" lacks "label-hold-prose"
+hold '#30 is labelled only after #20 merges.'; run 20
+check "a sentence citing the body's own number as the blocker never names that number" lacks "label-hold-prose: .*#20,"
+check "…and still warns, naming the other issue it orders a label around" has "^spec-check: #20: warning label-hold-prose: a sentence orders a label around #30,"
+hold '#30 is labelled only after this unit merges.'; run 20
+check "a reverse-direction sentence warns with the neutral message" has "^spec-check: #20: warning label-hold-prose: a sentence orders a label around #30, .*whichever issue the sentence says waits"
+hold 'This unit is labelled after the epic merges, unlike #31.'; run 20
+check "a citation outside the ordering still warns with the neutral message, not a forward one" has "label-hold-prose: a sentence orders a label around #31,"
+hold 'Il se labellise seulement après #20 et #2259.'; run 20
+check "a French line citing the body's own number and another warns on the other only" has "around #2259,"
+hold '- After #2226, which owns `demo-sites.txt` (a label hold, decision 3).'; run 20
+check "a label hold line with a file name's dot still warns" has "^spec-check: #20: warning label-hold-prose: a sentence orders a label around #2226,"
+hold '#2223 has merged, so `a.tsx` has no open owner and there is no label hold.'; run 20
+check "a negated label hold is silent (must remain allowed)" lacks "label-hold-prose"
+hold 'Il se labellise après #20. Puis label après #2259.'; run 20
+check "a second hold on a line is not lost behind a self-citation" has "label-hold-prose: a sentence orders a label around #2259,"
+hold 'Label after #12 merges. Label after #2259 merges.'; printf '\n### Blocked by\n- #12\n' >> "$FIX/20.md"; echo CLOSED > "$FIX/12.md"; echo CLOSED > "$FIX/12.state"; run 20
+check "a second hold on a line is not lost behind a declared blocker" has "label-hold-prose: a sentence orders a label around #2259,"
+hold 'Label after #12 merges. Label after #12 again.'; printf '\n### Blocked by\n- #12\n' >> "$FIX/20.md"; run 20
+check "every hold on a line citing only declared blockers stays silent (must remain allowed)" lacks "label-hold-prose"
+hold '#2259 is not a label hold.'; run 20
+check "a hold negated by 'not a' is silent (must remain allowed)" lacks "label-hold-prose"
+hold 'There is no label hold on #2259.'; run 20
+check "a hold negated by 'no' is silent (must remain allowed)" lacks "label-hold-prose"
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes $'- [ ] #11 Show the field label after the save\n- [ ] #12 second'; run 10
+check "an epic task line that says label after is not a hold (must remain allowed)" lacks "label-hold-prose"
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes
+printf '\nJoyd labels this lot only after #2259 merges\n' >> "$FIX/12.md"; run 10
+check "an epic's lot with a label order warns under the lot's own number" has "^spec-check: #12: warning label-hold-prose: "
+
 echo "spec-check: the expected minimum reviewer tier line"
 tier() { printf '\nExpected minimum reviewer tier: %s\n' "$2" >> "$FIX/$1.md"; }  # <n> <rest of the line>
 reset; lot 20 'src/a.py' ''; tier 20 'Sonnet — copy only'; run 20
