@@ -323,7 +323,7 @@ def label_hold_prose(number, body):
     """The first other issue a body's prose orders a label around that is not under its `### Blocked by`, else None;
     the body's own number is never that issue, and an epic's task lines are not prose."""
     ignored = set(brief.blocked_by(body)[0]) | {number}
-    for line in (l for l in body.splitlines() if not brief.TASK_LINE.match(l)):
+    for line in (ln for ln in body.splitlines() if not brief.TASK_LINE.match(ln)):
         for match in (m for pattern in LABEL_HOLD_PROSE for m in pattern.finditer(line)):
             held = next((int(n) for n in re.findall(r"#(\d+)", match.group(0)) if int(n) not in ignored), None)
             if held is not None:
