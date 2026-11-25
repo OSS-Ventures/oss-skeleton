@@ -305,6 +305,45 @@ def question_warnings(bodies):
             for number, body in bodies.items() if brief.has_content(brief.section(body, "Questions", 2))]
 
 
+# A body line that orders a label around another issue (docs/lots.md § Delivery units): `label ... after ... #n`,
+# `#n ... labelled ... after` (English or French), or a "label hold" naming an issue. Which issue waits is not
+# read: the message names the number and leaves the direction to the reader. `[^.\n]` keeps a match inside one
+# sentence; the label-hold pattern also crosses a dot followed by a non-space (a file name) and ignores a negated "label hold".
+_LABEL, _AFTER = r"\blabel\w*", r"\b(?:after|once|until|apr[eè]s|d[eè]s que|jusqu\w*)\b"
+_SPAN = r"(?:[^.\n]|\.(?=\S)){0,80}"
+_HOLD = r"(?<!\bno )(?<!\bnot a )(?<!\bnot )\blabel[- ]holds?\b"
+LABEL_HOLD_PROSE = (
+    re.compile(r"%s[^.\n]{0,80}%s[^.\n]{0,80}#\d+" % (_LABEL, _AFTER), re.IGNORECASE),
+    re.compile(r"%s%s#\d+|#\d+%s%s" % (_HOLD, _SPAN, _SPAN, _HOLD), re.IGNORECASE),
+    re.compile(r"#\d+[^.\n]{0,80}%s[^.\n]{0,40}%s" % (_LABEL, _AFTER), re.IGNORECASE),
+)
+
+
+def label_hold_prose(number, body):
+    """The first other issue a body's prose orders a label around that is not under its `### Blocked by`, else None;
+    the body's own number is never that issue, and an epic's task lines are not prose."""
+    ignored = set(brief.blocked_by(body)[0]) | {number}
+    for line in (ln for ln in body.splitlines() if not brief.TASK_LINE.match(ln)):
+        for match in (m for pattern in LABEL_HOLD_PROSE for m in pattern.finditer(line)):
+            held = next((int(n) for n in re.findall(r"#(\d+)", match.group(0)) if int(n) not in ignored), None)
+            if held is not None:
+                return held
+    return None
+
+
+def label_hold_warnings(bodies):
+    """Warnings: an audited body with a sentence that orders a label around an issue it is not Blocked by. Maestro
+    reads only `### Blocked by`, so the order is lost; the human decides the label at step 10 of the `specify` skill."""
+    found = []
+    for number, body in bodies.items():
+        held = label_hold_prose(number, body)
+        if held is not None:
+            found.append((number, *brief.warning("label-hold-prose", "a sentence orders a label around #%d, which Maestro does not read; "
+                          "put the Blocked by entry on whichever issue the sentence says waits (a real needs: seam), or delete the sentence "
+                          "and let the human decide at step 10" % held)))
+    return found
+
+
 def blocker_cycles(lots):
     """(refusals, warnings) for a `### Blocked by` cycle of an audited lot that runs through issues outside the
     audit, which spec-audit cannot see: its cycle check reads only the bodies it is handed. The walk follows
@@ -733,7 +772,9 @@ def main(args):
                 refusals += audited + boundary_problems(lots, workdir, sha)
                 refusals += project_checks(resolve_ref(sha), lots, parent if number in lots else number, refusals)
                 warnings += audit_warnings
-            warnings += open_lot_warnings(lots) + blocker_warnings(lots, hints) + question_warnings(lots if number in lots else {**lots, number: body})
+            audited_bodies = lots if number in lots else {**lots, number: body}
+            warnings += open_lot_warnings(lots) + blocker_warnings(lots, hints) + question_warnings(audited_bodies)
+            warnings += label_hold_warnings(audited_bodies)
             cycles, cycle_warnings = blocker_cycles(lots)
             refusals += cycles
             warnings += cycle_warnings

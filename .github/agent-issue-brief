@@ -120,6 +120,7 @@ WARNINGS = {
     "blockers-truncated": "the Blocked by walk hit its limit of issues outside the audit and may have missed a cycle",
     "blocker-free-text": "a human or blocked lot's `### Blocked by` is free text, a question that belongs in `## Questions`",
     "questions-open": "a body's `## Questions` section is open, which holds it back from `maestro:go`",
+    "label-hold-prose": "a body orders a label around another issue in prose, which Maestro does not read; the issue is not under `### Blocked by`",
     "hot-file": "three or more issues of the session own one file they do not create; a split is suggested",
     "unit-below-floor": "a delivery unit's expected implement minutes are under the project's floor",
     "unit-above-ceiling": "a delivery unit's expected size is over the project's ceiling for a unit",

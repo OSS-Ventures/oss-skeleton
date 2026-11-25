@@ -274,6 +274,8 @@ check "a failed write stops the filing and reports what was filed" grep -q 'If a
 check "maestro:go is asked per unit, in order, only once its predecessors merged" \
     grep -q 'Ask per delivery unit, in the order the audit printed.*already \*\*merged\*\*, not merely filed' "$SKILL"
 check "…and never for a unit with an open Questions section" grep -q 'no open `## Questions`' "$SKILL"
+check "maestro:go may also be asked for a unit whose blockers are labelled, with the held and frozen-body risks named" \
+    grep -q 'carrying `maestro:go`.*queues the unit held.*as it stood at the label.*waives review before the blocker' "$SKILL"
 check "the auditor checks delivery units and hot files across the whole session" \
     grep -q 'Check the whole session: every epic and issue of the run' "$AGENTS/oss-spec-auditor.md"
 check "the planner tables hot files and flags three or more" grep -q 'one owned by three or more is flagged' <<<"$(flat "$AGENTS/oss-spec-planner.md")"

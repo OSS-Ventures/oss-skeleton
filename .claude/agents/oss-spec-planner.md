@@ -252,7 +252,7 @@ A lot is agent-ready only if every file it owns passes the write boundary the ru
 (a `write_paths` match, no `deny_paths` entry, nothing in the built-in deny core), it lands at
 least one named test if it is a behaviour lot or a bug-fix lot (`AGENTS.md` § TDD; a mechanical or
 docs-only lot may omit `## Tests to land`, unless it changes untested code, which owes a
-characterization test), and nothing it is blocked by is still open. A manifest is out for its own
+characterization test), and nothing it is blocked by is still open, except a blocker that is merged or carries `maestro:go`, which does not stop it. A manifest is out for its own
 reason. Anything else is a human lot, said plainly; the `AGENTS.md` line of a feature, and any
 operational step a release owes (a seed run, an apply), is always one. A lot that fixes a
 defect carries a `## Reproduction` section, never the epic.
