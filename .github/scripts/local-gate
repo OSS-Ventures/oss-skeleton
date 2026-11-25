@@ -420,6 +420,13 @@ flake_gate() {
     fi
 }
 
+# The three-line block every passing run ends on; $1 is its introduction.
+print_next() {
+    echo "next (.claude/skills/land/SKILL.md § Ready for review): $1"
+    echo "  bash .github/scripts/gate-attest post $HEADSHA"
+    echo "  gh pr ready <n>"
+}
+
 cmd_run() {
     local before_head rc
     TOP=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "cannot tell: not in a git worktree"; return 2; }
@@ -436,9 +443,7 @@ cmd_run() {
     flake_gate; rc=$?
     if [ "$rc" != 0 ]; then return "$rc"; fi
     if [ "$FLAKE_ONLY" = 1 ]; then
-        echo "next (.claude/skills/land/SKILL.md § Ready for review): check $HEADSHA is still the pull request's head, then"
-        echo "  bash .github/scripts/gate-attest post $HEADSHA"
-        echo "  gh pr ready <n>"
+        print_next "check $HEADSHA is still the pull request's head, then"
         refuse recorded "local-gate: the flake check passed on a tree make all had already recorded ($TREE) for HEAD $HEADSHA"
         return 0
     fi
@@ -461,16 +466,12 @@ cmd_run() {
         return 4
     fi
     if [ "$MODE" = on ]; then
-        echo "next (.claude/skills/land/SKILL.md § Ready for review): check $HEADSHA is still the pull request's head, then"
-        echo "  bash .github/scripts/gate-attest post $HEADSHA"
-        echo "  gh pr ready <n>"
+        print_next "check $HEADSHA is still the pull request's head, then"
         refuse recorded "local-gate: make all passed and recorded tree $TREE for HEAD $HEADSHA"
         return 0
     fi
     echo "local-gate: make all passed and recorded tree $TREE for HEAD $HEADSHA"
-    echo "next (.claude/skills/land/SKILL.md § Ready for review): wait for the draft-era runs of $HEADSHA, check it is still the pull request's head, then"
-    echo "  bash .github/scripts/gate-attest post $HEADSHA"
-    echo "  gh pr ready <n>"
+    print_next "wait for the draft-era runs of $HEADSHA, check it is still the pull request's head, then"
     echo "A default branch that moves from here is left to CI: never run this again to catch up."
     return 0
 }

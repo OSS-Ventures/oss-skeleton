@@ -294,6 +294,9 @@ git -C "$TMP/nm" rm -q Makefile skeleton.mk; git -C "$TMP/nm" commit -q -m nomak
 lg "$TMP/nm" check
 check "no Makefile: exit 2" '[ "$rc" = 2 ]'
 
+# The exact "next" block local-gate run prints: $1 repo, $2 the introduction after the land pointer.
+next_block() { printf '%s\n%s\n%s\n' "next (.claude/skills/land/SKILL.md § Ready for review): $2" "  bash .github/scripts/gate-attest post $(head_of "$1")" "  gh pr ready <n>"; }
+STILL_HEAD="is still the pull request's head, then"; NL=$'\n'
 echo "run, recording"
 fixture r || exit 1
 R=$TMP/r
@@ -304,6 +307,8 @@ RCD=$(common_dir "$R")
 check "pass: the record exists with head= equal to HEAD" '[ -f "$RCD/skeleton-gate-attest/$(tree_of "$R")" ] && grep -qx "head=$(head_of "$R")" "$RCD/skeleton-gate-attest/$(tree_of "$R")"'
 check "pass: output carries the full-sha line" 'grep -qxF "local-gate: make all passed and recorded tree $(tree_of "$R") for HEAD $(head_of "$R")" <<<"$out"'
 check "pass: output names gate-attest post and the land step" 'grep -q "bash .github/scripts/gate-attest post $(head_of "$R")" <<<"$out" && grep -q "§ Ready for review" <<<"$out"'
+check "pass: the next block is exact and the closing line follows it" \
+    '[[ "$out" == *"$(next_block "$R" "wait for the draft-era runs of $(head_of "$R"), check it $STILL_HEAD")"$NL"A default branch that moves from here is left to CI: never run this again to catch up."* ]]'
 check "pass: the gh log is empty, it never posts" '[ ! -s "$FAKE_GH_LOG" ]'
 check "pass: make all ran once" '[ "$(log_lines)" = 1 ]'
 LG_FIXTURE=pass lg "$R" run
@@ -648,6 +653,8 @@ check "mode, run pass: 0, the last line is the recorded token line ending HEAD <
     '[ "$rc" = 0 ] && [ "$(lastline)" = "local-gate: $TOKEN recorded: make all passed and recorded tree $(tree_of "$MR") for HEAD $(head_of "$MR")" ]'
 check "mode, run pass: names land and gate-attest post, never left to CI" \
     'grep -q "§ Ready for review" <<<"$out" && grep -q "gate-attest post $(head_of "$MR")" <<<"$out" && ! grep -q "left to CI" <<<"$out"'
+check "mode, run pass: the next block is exact and precedes the recorded line" \
+    '[[ "$out" == *"$(next_block "$MR" "check $(head_of "$MR") $STILL_HEAD")"$NL"local-gate: $TOKEN recorded: make all passed"* ]]'
 check "mode, run pass: the gh log is empty" '[ ! -s "$FAKE_GH_LOG" ]'
 modefix mx || exit 1
 LG_FIXTURE=fail lg "$TMP/mx" run
@@ -718,6 +725,8 @@ rm -f "$LG_FLAKE_LOG"
 LG_FIXTURE=pass lg "$TMP/mpr" run
 check "mode, that tree, flake green: 0, recorded, 3 flake runs, make all run zero times" \
     '[ "$rc" = 0 ] && grep -q "^local-gate: $TOKEN recorded: " <<<"$(lastline)" && [ "$(flake_runs)" = 3 ] && [ "$(log_lines)" = 0 ]'
+check "mode, that tree, flake green: the next block is exact and precedes the recorded line" \
+    '[[ "$out" == *"$(next_block "$TMP/mpr" "check $(head_of "$TMP/mpr") $STILL_HEAD")"$NL"local-gate: $TOKEN recorded: the flake check passed"* ]]'
 lg "$TMP/mpr" check
 check "mode, then check: recorded, no second flake run" '[ "$rc" = 1 ] && grep -q "^skip: $TOKEN recorded: " <<<"$out" && [ "$(flake_runs)" = 3 ]'
 modefix mpf || exit 1; flakefix "$TMP/mpf"; rm -f "$LG_FLAKE_LOG"; : > "$LG_LOG"
