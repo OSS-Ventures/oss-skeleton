@@ -30,7 +30,6 @@ CATALOGUE='{"version": 1, "modules": {
  "guards": {"default": true, "requires": []},
  "terraform": {"default": true, "requires": []},
  "post-deploy": {"default": true, "requires": ["pipeline"]},
- "previews": {"default": false, "requires": ["terraform"]},
  "agents-eval": {"default": false, "requires": []},
  "artifact-port": {"default": false, "requires": ["pipeline"]},
  "codegraph": {"default": true, "requires": []},
@@ -69,18 +68,17 @@ echo "catalogue-profiles"
 
 # --- the profiles --------------------------------------------------------------
 out=$(python3 -I "$CP" --list --catalogue "$SK/.skeleton/catalogue.json" 2>&1); rc=$?
-check "the v1 catalogue yields 19 profiles" '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = 19 ]'
+check "the v1 catalogue yields 18 profiles" '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = 18 ]'
 check "all, defaults and core come first" '[ "$(cut -d" " -f1 <<<"$out" | head -3 | tr "\n" " ")" = "all defaults core " ]'
 check "core alone turns on nothing but core" 'grep -qx "core core" <<<"$out"'
 check "maestro's profile is maestro and pipeline only" 'grep -qx "maestro core maestro pipeline" <<<"$out"'
 check "codex's profile closes over its requirements, transitively" 'grep -qx "codex core codex pipeline review" <<<"$out"'
-check "previews brings terraform" 'grep -qx "previews core previews terraform" <<<"$out"'
 check "defaults leave off what the catalogue does not recommend" \
-    'grep "^defaults " <<<"$out" | grep -qvwE "previews|agents-eval|artifact-port" && grep "^defaults " <<<"$out" | grep -qw ecc'
+    'grep "^defaults " <<<"$out" | grep -qvwE "agents-eval|artifact-port" && grep "^defaults " <<<"$out" | grep -qw ecc'
 check "every optional module has a profile of its own name" \
-    '[ "$(cut -d" " -f1 <<<"$out" | tail -n +4 | grep -vx template-copy | sort | tr "\n" " ")" = "agents-eval artifact-port codegraph codex conventions ecc guards lots maestro pipeline post-deploy previews review tdd terraform " ]'
+    '[ "$(cut -d" " -f1 <<<"$out" | tail -n +4 | grep -vx template-copy | sort | tr "\n" " ")" = "agents-eval artifact-port codegraph codex conventions ecc guards lots maestro pipeline post-deploy review tdd terraform " ]'
 # The tags-only profile exists only where the catalogue holds release-tags: the defaults plus that module.
-printf '{"modules": {"pipeline": {"default": true}, "release-tags": {"default": false, "requires": ["pipeline"]}, "previews": {"default": false}}}\n' > "$TMP/tags.json"
+printf '{"modules": {"pipeline": {"default": true}, "release-tags": {"default": false, "requires": ["pipeline"]}, "agents-eval": {"default": false}}}\n' > "$TMP/tags.json"
 out=$(python3 -I "$CP" --list --catalogue "$TMP/tags.json" 2>&1)
 check "a catalogue with release-tags yields a tags-only profile: the defaults plus release-tags" \
     'grep -qx "tags-only core pipeline release-tags" <<<"$out"'
@@ -190,7 +188,7 @@ check "a run fails when one profile fails, naming it, and keeps its project" \
     '[ "$rc" = 1 ] && grep -q "FAIL.*--one agents-eval" <<<"$out" && grep -q "ok .*--one maestro" <<<"$out" && grep -q "kept under" <<<"$out"'
 kept=$(sed -n 's/.*kept under //p' <<<"$out")
 check "…whose answers file holds every optional module, on or off" \
-    'python3 -c "import json, sys; a = json.load(open(sys.argv[1])); sys.exit(0 if len(a) == 15 and a[\"agents-eval\"] and not a[\"codex\"] and \"core\" not in a else 1)" "$kept/agents-eval.answers.json"'
+    'python3 -c "import json, sys; a = json.load(open(sys.argv[1])); sys.exit(0 if len(a) == 14 and a[\"agents-eval\"] and not a[\"codex\"] and \"core\" not in a else 1)" "$kept/agents-eval.answers.json"'
 [ -n "$kept" ] && rm -rf "$kept"
 
 # Profiles run one after another: each harness is parallel inside, and all of

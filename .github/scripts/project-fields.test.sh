@@ -140,29 +140,29 @@ cat > "$TMP/tagged" <<'EOF2'
 - **Coverage threshold**: `<x>` <!-- module:tdd -->
 - **Without lots**: `<y>` <!-- module:!lots -->
 
-### Preview data <!-- module:previews -->
+### Cloud data <!-- module:terraform -->
 
-- **Under previews**: `<z>`
+- **Under terraform**: `<z>`
 
 <!-- skeleton:begin -->
 <!-- skeleton:end -->
 EOF2
-fields --off "lots previews" "$TMP/tagged" "$TMP/proj3"; rc=$?
+fields --off "lots terraform" "$TMP/tagged" "$TMP/proj3"; rc=$?
 check "--off: a field tagged with an off module is not listed" \
-    '[ $rc -eq 0 ] && ! grep -q "Per-lot" "$TMP/out" && ! grep -q "Preview data" "$TMP/out"'
+    '[ $rc -eq 0 ] && ! grep -q "Per-lot" "$TMP/out" && ! grep -q "Cloud data" "$TMP/out"'
 check "--off: a field tagged with an on module is listed, its tag stripped" \
     'listed "- **Coverage threshold**: \`<x>\`"'
 check "--off: a field tagged !slug of an off module is listed" 'listed "- **Without lots**: \`<y>\`"'
-check "--off: a field under an off subsection is not listed either" '! grep -q "Under previews" "$TMP/out"'
+check "--off: a field under an off subsection is not listed either" '! grep -q "Under terraform" "$TMP/out"'
 check "--off: nothing listed carries a module tag" '! grep -q "module:" "$TMP/out"'
 fields "$TMP/tagged" "$TMP/proj3"; rc=$?
 check "without --off every tagged field is listed, untagged (must remain allowed)" \
-    '[ $rc -eq 0 ] && listed "- **Per-lot overrides**: \`<PORT>\`" && listed "### Preview data" && ! grep -q "Without lots" "$TMP/out" && ! grep -q "module:" "$TMP/out"'
+    '[ $rc -eq 0 ] && listed "- **Per-lot overrides**: \`<PORT>\`" && listed "### Cloud data" && ! grep -q "Without lots" "$TMP/out" && ! grep -q "module:" "$TMP/out"'
 check "and without --off a !slug field is not listed, every module being on" '! grep -q "Without lots" "$TMP/out"'
 # A project that filled a tagged field in carries it untagged: it is present.
-printf '## Project\n\n- **Stack**: Go\n- **Coverage threshold**: 80\n\n### Preview data\n\n<!-- skeleton:begin -->\n<!-- skeleton:end -->\n' > "$TMP/proj4"
+printf '## Project\n\n- **Stack**: Go\n- **Coverage threshold**: 80\n\n### Cloud data\n\n<!-- skeleton:begin -->\n<!-- skeleton:end -->\n' > "$TMP/proj4"
 fields "$TMP/tagged" "$TMP/proj4"
-check "a tagged field the project carries untagged is present" '! grep -q "Coverage" "$TMP/out" && ! grep -q "Preview data" "$TMP/out"'
+check "a tagged field the project carries untagged is present" '! grep -q "Coverage" "$TMP/out" && ! grep -q "Cloud data" "$TMP/out"'
 # A field tagged in the previous skeleton may have been off then: a module
 # turned on since brings its field, so a tagged old field is not "removed here".
 fields "$TMP/tagged" "$TMP/proj3" "$TMP/tagged"

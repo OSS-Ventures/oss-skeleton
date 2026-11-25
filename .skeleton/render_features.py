@@ -47,6 +47,15 @@ MODULE_KEYS = ("rev", "meaning") + CARD_KEYS + ("recommande", "recommande_pourqu
                                                 "maestro", "rules", "files", "active", "prefill")
 MAESTRO_VALUES = ("yes", "part", "no")
 ENTRY_KEYS = ("on", "rev")
+# Modules the catalogue once held, refused by name with the hand edit: (English, French).
+RETIRED_MODULES = {
+    "previews": ("the `previews` module is gone (it moved to Maestro, Maestro): delete the "
+                 "`previews` answer from `features`, and the `preview` block from .skeleton/project.json if it holds "
+                 "one; nothing else changes (oss-skeleton docs/decisions/2026-11-25-previews-removed.md)",
+                 "le module « previews » n'existe plus (il passe chez Maestro, Maestro) : "
+                 "supprimez la réponse « previews » de `features`, et le bloc `preview` de .skeleton/project.json "
+                 "s'il y en a un ; rien d'autre ne change (oss-skeleton docs/decisions/2026-11-25-previews-removed.md)"),
+}
 SLUG_RE = re.compile(r"[a-z][a-z0-9-]{0,29}")
 MEANING_RE = re.compile(r"[0-9a-f]{64}")
 # Each signal kind, and the keys a signal of that kind holds beside `kind` and `signal_fr`.
@@ -259,6 +268,9 @@ def shape_problems(block, catalogue):
         if slug == CORE:
             problems.append(Problem("%s.%s" % (BLOCK, slug), "`core` is never a choice: it is always on",
                                     "« core » n'est jamais un choix : il est toujours actif"))
+        elif slug in RETIRED_MODULES:
+            problems.append(Problem("%s.%s" % (BLOCK, slug), "retired module `%s`: %s" % (slug, RETIRED_MODULES[slug][0]),
+                                    "module retiré %s : %s" % (_q(slug), RETIRED_MODULES[slug][1])))
         elif slug not in catalogue["modules"]:
             problems.append(Problem("%s.%s" % (BLOCK, slug), "unknown module `%s`: not in the catalogue" % slug,
                                     "module inconnu %s : absent du catalogue" % _q(slug)))
@@ -332,6 +344,9 @@ def answers_problems(answers, catalogue):
         if slug == CORE:
             problems.append(Problem(where, "`core` is never a choice: it is always on",
                                     "« core » n'est jamais un choix : il est toujours actif"))
+        elif slug in RETIRED_MODULES:
+            problems.append(Problem(where, "retired module `%s`: %s" % (slug, RETIRED_MODULES[slug][0]),
+                                    "module retiré %s : %s" % (_q(slug), RETIRED_MODULES[slug][1])))
         elif slug not in catalogue["modules"]:
             problems.append(Problem(where, "unknown module `%s`: not in the catalogue" % slug,
                                     "module inconnu %s : absent du catalogue" % _q(slug)))

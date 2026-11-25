@@ -298,6 +298,32 @@ SYNC "$TMP/proj"; rc=$?
 check "a block naming an unknown module is still refused by the schema, and nothing is written" \
     '[ $rc -ne 0 ] && grep -q "is refused by the schema" "$TMP/out" && grep -q "unknown module" "$TMP/out" && untouched'
 
+# The retired `previews` module: a stale answer or a stale `preview` block is refused with the hand edit, naming
+# where it went and why, never as a cryptic unknown key; a project holding neither syncs clean.
+PV_MSG='Maestro'
+make_features_skeleton; make_project
+mkdir -p "$TMP/proj/.skeleton"; write_block "$TMP/proj/.skeleton/project.json" 'b["previews"] = {"on": False, "rev": 2}'; commit_all "$TMP/proj"
+SYNC --features-from "$TMP/all-answers.json" "$TMP/proj"; rc=$?
+check "a stale previews answer in features is refused, naming the answer to delete and where the module went, and nothing is written" \
+    '[ $rc -ne 0 ] && grep -qF "retired module \`previews\`" "$TMP/out" && grep -qF "delete the \`previews\` answer from \`features\`" "$TMP/out" && grep -qF "$PV_MSG" "$TMP/out" && grep -qF "oss-skeleton docs/decisions/2026-11-25-previews-removed.md" "$TMP/out" && untouched'
+make_features_skeleton; make_project
+mkdir -p "$TMP/proj/.skeleton"; write_block "$TMP/proj/.skeleton/project.json" ""
+python3 -I -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c["preview"]={}; open(p,"w").write(json.dumps(c, indent=2)+"\n")' "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+SYNC --features-from "$TMP/all-answers.json" "$TMP/proj"; rc=$?
+check "a stale preview block in project.json is refused, naming the block to delete and where the module went, and nothing is written" \
+    '[ $rc -ne 0 ] && grep -qF "unknown key \`preview\`" "$TMP/out" && grep -qF "delete the \`preview\` block" "$TMP/out" && grep -qF "$PV_MSG" "$TMP/out" && untouched'
+make_features_skeleton; make_project
+mkdir -p "$TMP/proj/.skeleton"; write_block "$TMP/proj/.skeleton/project.json" 'b["previews"] = {"on": True, "rev": 2}'
+python3 -I -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c["preview"]={}; open(p,"w").write(json.dumps(c, indent=2)+"\n")' "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+SYNC --features-from "$TMP/all-answers.json" "$TMP/proj"; rc=$?
+check "a project holding both the block and the answer is told, on the first refusal, to delete both" \
+    '[ $rc -ne 0 ] && grep -qF "delete the \`preview\` block, and the \`previews\` answer from \`features\`" "$TMP/out" && untouched'
+make_features_skeleton; make_project
+mkdir -p "$TMP/proj/.skeleton"; write_block "$TMP/proj/.skeleton/project.json" ""; commit_all "$TMP/proj"
+SYNC --features-from "$TMP/all-answers.json" "$TMP/proj"; rc=$?
+check "a project holding neither the answer nor the block syncs clean (must remain allowed)" \
+    '[ $rc -eq 0 ] && ! grep -qF "previews" "$TMP/out"'
+
 # A module turned off while the config still holds the block it owns: refused before any write, by the sync and by its preview.
 RT_PROJECT='{"version": 3, "toolchain": {"profiles": {"base": []}}, "release_tags": {"workflow": ".github/workflows/gate.yml", "kinds": ["production"], "required_jobs": ["tag verdict"]}}'
 write_tags_answers() {  # <file> <true|false> — every module on, release-tags as asked

@@ -349,7 +349,6 @@ An option of this module: `"skip_pull_requests": true` in the `release_tags` blo
 ### What still runs outside `gate.yml`
 - `close-done-issues.yml`, when a pull request or an issue is closed: it closes issues, on `ubuntu-slim`, and runs no test.
 - `gate-on-demand.yml`, by hand only.
-- The previews module's workflows, governed by that module (`docs/previews.md`).
 - The project's own workflows, until it strips them (install step 2).
 
 The mode is not a kill switch for Actions.

@@ -1,6 +1,6 @@
 # Per-PR previews: static trusted workflows, one lock, artifacts opened in-job
 
-Date: 2026-10-15. Reference: `docs/previews.md`.
+Date: 2026-10-15. Reference: the previews doc (removed 2026-11-25; git history at 2c26c7d).
 
 **Static, owned workflows instead of rendering.** The preview workflows are
 skeleton-owned files, not output of `.skeleton/project.json`. A rendered
