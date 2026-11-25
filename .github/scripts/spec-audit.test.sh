@@ -962,6 +962,23 @@ nbody user '- src/old.py' '' '' '- LOT-prod' "$NEED; needs: \`get\` in \`src/sto
 check "(preservation) a needs line holding a second needs claim, with no other proof of the edge, is seam-multiple and its Blocked-by entry is blocked-by-not-seam" eq "$(codes)" "blocked-by-not-seam seam-multiple "
 nbody prod '- src/store.py' '' '' '' ''
 
+echo "spec-audit: a serves seam, a wire contract that is no edge"
+SERVES='- serves: `status` from LOT-prod — a JSON field; sample `{"status":"ok"}`'
+nbody user '- src/old.py' '' '' '' "$SERVES"
+manifest 'user standalone - user.md' 'prod standalone - prod.md'; srun
+check "a consumer with a serves line, no Reads and Blocked by none is accepted" eq "$RC" 0
+check "…the manifest order is kept, so no edge was inferred" has "session order: user, prod"
+nbody user '- src/old.py' '' '' '' '- serves: `status` from #11 — a JSON field; sample `{"status":"ok"}`'
+manifest '#12 standalone - user.md' '#11 standalone - prod.md'; srun --filed
+check "the same under --filed with issue numbers is accepted" eq "$RC" 0
+nbody user '- src/old.py' '' '' '' "$SERVES"; run --standalone "$SES/user.md"
+check "the same serves line is accepted under --standalone" eq "$RC" 0
+nbody prod $'- src/store.py\n- src/status.json' '' '- src/status.json' '' ''
+nbody user '- src/old.py' '- src/status.json' '' '' "$SERVES"
+manifest 'user standalone - user.md' 'prod standalone - prod.md'; srun
+check "(must remain refused) a serves line does not excuse reading a file the producer creates: reads-needs-blocked-by, alone" eq "$(codes)" "reads-needs-blocked-by "
+nbody prod '- src/store.py' '' '' '' ''
+
 echo "spec-audit: needs line spellings, in standalone mode"
 sn() { nbody user '- src/old.py' '- src/store.py' '' '- LOT-prod' "$1"; run --standalone "$SES/user.md"; }
 sn "$NEED"

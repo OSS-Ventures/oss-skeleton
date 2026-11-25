@@ -730,6 +730,71 @@ A source document fetched from a web page or an app may hide content behind coll
 EOF
 check "step 1 closes with the web-page coverage rule (WEB1), on the same physical line as the paragraph E1 holds" grep -qxF "$E1 $WEB1" "$SKILL"
 
+echo "specify: a wire contract is a seam, order on one file is no edge, one open blocker"
+LOTSDOC=$ROOT/docs/lots.md; DECFILE=$ROOT/docs/decisions/2026-11-25-wire-seams-and-one-open-blocker.md
+read -r -d '' L1 <<'EOF'
+**A wire contract is a seam, never an edge.** An issue that reaches another's output only across a language or process boundary (an HTTP route, a JSON payload, a code another process reads) declares it under `### Seams` with ``serves: `<field or route>` from #<n> — <shape>; sample `<literal>` `` (`LOT-<slug>` before filing), lists none of that issue's files under `### Reads` and leaves it out of `### Blocked by`. It does so only when either merge order leaves the product usable: the feature stays inert, or the consumer shows its named absent state, until both issues have landed. A consumer that cannot work, or would show a wrong value, until the producer has landed carries a real edge: a `needs:` naming the route or payload symbol in the file that defines it, with that file under `### Reads` and the producer under `### Blocked by`, never a bare entry. Its How to test shows the absent state or the sample, never the other issue's live value. This is the one exception to a shared seam shipping first as an issue the units that read it are blocked by: here the shared part is the literal sample, not a file. Both issues pin that literal sample in a `## Tests to land` case, the sample carries the unit or the scale when the field has one, and the consumer adds a case where the field is absent, read as a named state, never as nothing declared. An import stays a `needs:` seam or a read of a file the other creates. spec-audit parses no `serves:` line and each side's tests pass on its own fixture, so a contract the two sides read differently is caught by no gate: the sample pinned in both is the only automatic guard. The rule holds across delivery units; the lots of one epic keep exclusive ownership and the registry files stay the integrator's.
+EOF
+check "docs/lots.md carries the wire-contract bullet (L1)" pin "$LOTSDOC" "$L1"
+read -r -d '' L2 <<'EOF'
+**Order on one file is no edge.** Two issues that write one file meet in the resync (`docs/maestro.md` § No file holds), never through a `### Blocked by` entry, nor by asking `maestro:go` for one only after the other merges; a project that holds files instead of resyncing meets the same two issues as a queue wait, not as an edge. A sentence that only orders two writers of one file is deleted, never turned into a `needs:` seam. A `needs:` seam names a symbol the dependant calls or reads (a consumer that calls a route reads the symbol that defines it); one that only says where the dependant's own line goes (a mount, a registry row, a route entry) is dropped with its Blocked-by entry. A line that registers one thing in the shared file (one route, one mount) has one owning issue, since two clean patches can both add it.
+EOF
+check "docs/lots.md carries the one-file bullet (L2)" pin "$LOTSDOC" "$L2"
+read -r -d '' L3 <<'EOF'
+**At most one open blocker that is not an ancestor of another.** An open blocker is one not yet merged, even if it carries `maestro:go`; an ancestor of a blocker is an issue that blocker is blocked by, directly or through others. Of an issue's open blockers, at most one is not an ancestor of another of them; a second is cut by a `serves:` seam, or the two are ordered on a real seam between them, and when neither applies the plan keeps both and says why. `### Blocked by` stays complete: an entry a real seam proves is never dropped because another blocker already orders it.
+EOF
+check "docs/lots.md carries the one-open-blocker bullet (L3)" pin "$LOTSDOC" "$L3"
+read -r -d '' PL1 <<'EOF'
+A wire contract is no edge either: a lot that reaches another's output only across a language or process boundary, and only when either merge order leaves the product usable, writes ``serves: `<field or route>` from LOT-<slug> — <shape>; sample `<literal>` `` under `### Seams`, lists none of its files under `### Reads` and leaves it out of `### Blocked by`, and both lots pin that sample in `## Tests to land`, the consumer with a case where the field is absent, the sample carrying the unit or the scale when the field has one, and its How to test showing the absent state or the sample, never the other's live value (`docs/lots.md` § Delivery units); this is the one exception to a shared seam shipping first. A consumer that cannot work, or would show a wrong value, until the producer has landed carries a real edge: a `needs:` naming the route or payload symbol in the file that defines it, with that file under `### Reads` and the producer under `### Blocked by`, never a bare entry. A `needs:` seam names a symbol the dependant calls or reads; one that only says where its own line goes is dropped with its Blocked-by entry. A lot keeps at most one open blocker that is not an ancestor of another of its blockers: a second is cut by a `serves:` seam or the two are ordered on a real seam, and when neither applies the plan says why; `### Blocked by` stays complete.
+EOF
+check "the planner carries the wire, one-file and one-blocker sentences (PL1)" pin "$PLANNER" "$PL1"
+read -r -d '' PL2 <<'EOF'
+A `serves:` line is untagged for spec-audit; the auditor locates it in the two bodies, never in the tree.
+EOF
+check "the planner says a serves line is untagged (PL2)" pin "$PLANNER" "$PL2"
+read -r -d '' TPL <<'EOF'
+serves: `<field or route>` from LOT-<slug> — <shape>; sample `<literal>` — <a wire contract: none of that issue's files under Reads, no Blocked-by entry for it>
+EOF
+check "the lot body template carries a serves line (TPL)" tpin "$TPL"
+read -r -d '' AU1 <<'EOF'
+A lot whose how-to-test or output reads another lot's work is blocked by it even if its unit tests use a fixture, unless it reads that work only through a `serves:` seam, and its How to test shows the absent state or the sample, never the producer's live value.
+EOF
+check "the auditor reads a lot through a serves seam as unblocked (AU1)" pin "$AUDITOR" "$AU1"
+read -r -d '' AU2 <<'EOF'
+An edge whose dependant reaches the blocker only across a language or process boundary, when either merge order leaves the product usable, is a gap, cut by a `serves:` seam; so is a `needs:` that only says where the dependant's own line goes, and a plan that asks `maestro:go` for one writer of a file only after another merges. A `serves:` seam whose consumer cannot work, or would show a wrong value, until the producer has landed is a gap too. A consumer that cannot work, or would show a wrong value, until the producer has landed carries a real edge: a `needs:` naming the route or payload symbol in the file that defines it, with that file under `### Reads` and the producer under `### Blocked by`, never a bare entry. An issue with more than one open blocker that is not an ancestor of another of its blockers is a gap, unless the plan says why no `serves:` seam cuts the second and no real seam orders the two.
+EOF
+check "the auditor flags a wire edge, a placement needs, a late go and a second open blocker (AU2)" pin "$AUDITOR" "$AU2"
+read -r -d '' AU3 <<'EOF'
+A `serves:` seam is located in the two bodies, not the tree: the same literal sample in a `## Tests to land` case of each, and the consumer's case where the field is absent; a sample that differs, or no absent-field case, is a gap, and the sample carries the unit or the scale when the field has one.
+EOF
+check "the auditor locates a serves seam in the two bodies (AU3)" pin "$AUDITOR" "$AU3"
+read -r -d '' SK1 <<'EOF'
+- **A wire contract or an order on one file is no edge, and a unit keeps at most one open blocker that is not an ancestor of another** (`docs/lots.md` § Delivery units): the contract is a `serves:` seam with one literal sample (the one exception to a shared seam shipping first), the two writers of one file meet in the resync, and a second such blocker is cut by a `serves:` seam or ordered on a real seam, or the plan says why both stay.
+EOF
+check "the skill step 3 carries the wire-contract check (SK1)" pin "$SKILL" "$SK1"
+read -r -d '' SK2 <<'EOF'
+a symbol reached only across a language or process boundary, when either merge order leaves the product usable, becomes a `serves:` seam, with no `### Blocked by` entry
+EOF
+check "the seam-symbol-missing row carries the wire clause (SK2)" pin "$SKILL" "$SK2"
+read -r -d '' SK3 <<'EOF'
+an entry that only orders two writers of one file leaves `### Blocked by`, its `needs:` line with it
+EOF
+check "the blocked-by-not-seam row carries the same-file clause (SK3)" pin "$SKILL" "$SK3"
+read -r -d '' SK4 <<'EOF'
+a sentence that only orders two writers of one file is deleted, never turned into a `needs:` seam
+EOF
+check "the label-hold-prose row carries the same-file clause (SK4)" pin "$SKILL" "$SK4"
+check "the decision file carries the wire exception" pin "$DECFILE" 'A wire contract is a `serves:` seam, never an edge.'
+check "the decision file carries the one-file rule" pin "$DECFILE" 'Order on one file is no edge.'
+check "the decision file carries the one-open-blocker rule" pin "$DECFILE" 'An issue keeps at most one open blocker that is not an ancestor of another.'
+read -r -d '' AU4 <<'EOF'
+A seam several units read ships first, as one standalone issue. A wire contract is the one exception: it is a `serves:` seam, not a shared seam issue.
+EOF
+check "the auditor excepts a wire contract from the shared seam issue (AU4)" pin "$AUDITOR" "$AU4"
+check "the decision file supersedes the shared-seam rule without editing it" pin "$DECFILE" 'for a wire contract only; that file is not edited.'
+check "the old auditor sentence end no longer ends the sentence (must remain refused)" absent "$AUDITOR" 'even if its unit tests use a fixture.'
+check "the auditor's rewritten sentence keeps its start" pin "$AUDITOR" "A lot whose how-to-test or output reads another lot's work is blocked by it even if its unit tests use a fixture, unless"
+
 echo
 echo "specify: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
