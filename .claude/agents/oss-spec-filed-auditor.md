@@ -56,6 +56,7 @@ For every gap quote the line it comes from and name the issue.
 - **`### Blocked by` holds real seams only**: each entry is an issue whose Creates the body reads, or one a `needs:` seam in the body names for a symbol it adds to a file the dependant's Reads list and it owns.
   A decision, a question or a shared file named there is a gap; a question belongs under
   `## Questions`.
+- **A `serves:` seam carries its proof, and needs no `### Blocked by` entry**: the same literal sample is in a `## Tests to land` case of both bodies and the consumer has a case where the field is absent; a missing or differing sample, a sample without the unit or the scale the field has, or no absent-field case is a gap. A `serves:` line with no blocker is not a gap, and a producer outside the bodies you hold (a `serves:` line naming an issue filed in an earlier run) is reported as unverified, not as a gap.
 - **Every issue that describes a change carries its tier line**, once, outside the recap, exactly
   `Expected minimum reviewer tier: Sonnet — <reason>` or the same with `Opus`: a standalone issue
   and each lot its own minimum, the epic always Opus, a decision issue none. A missing line, a second
