@@ -19,7 +19,7 @@ Every value the skeleton's rules leave to the project lives here, and only here
 - **Package registry** (pipeline step 0): `<npm | PyPI | crates.io | pkg.go.dev | …>`
 - **Per-lot overrides** (pipeline step 1): `<PORT, DATABASE_URL / schema, cache prefix, fixture dir, …>` <!-- module:lots -->
 - **Build conventions** (pipeline step 2): `<domain layering, seeding rules, i18n locales, config module, …>`
-- **What CI gates** (pipeline step 3): `<which workflow, which trigger, what it skips>`
+- **What CI gates** (pipeline step 3): a pull request and a push of `main` run nothing in Actions (the local gate, flake check included, or the on-demand run); a `v*.*.*` tag runs every `gate.yml` job, ending in `tag verdict`, plus the `artifact-port` browser suite; a deploy waits for `ci-tag green`.
 - **Coverage threshold** (§ TDD): `<vitest coverage.thresholds | pytest --cov-fail-under=80 | go test -coverprofile + threshold check | …>` <!-- module:tdd -->
 - **Cannot get wrong**: `<auth, payments, migrations — what this project cannot get wrong>`
 - **Decisions doc**: `<docs/history/>` — this project's history, one file per decision with the directory listing as the index, under the rule in § Docs map

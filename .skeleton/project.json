@@ -1,4 +1,19 @@
-{"version": 3, "toolchain": {"profiles": {"base": []}},
- "gate": {"cancel_superseded_pr_runs": true, "skip_draft_gate": true},
- "release_tags": {"workflow": ".github/workflows/gate.yml", "kinds": ["production"],
-                  "required_jobs": ["tag verdict"], "skip_default_branch_push": true}}
+{
+ "version": 3,
+ "toolchain": {
+  "profiles": {
+   "base": []
+  }
+ },
+ "release_tags": {
+  "workflow": ".github/workflows/gate.yml",
+  "kinds": [
+   "production"
+  ],
+  "required_jobs": [
+   "tag verdict"
+  ],
+  "skip_default_branch_push": true,
+  "skip_pull_requests": true
+ }
+}
