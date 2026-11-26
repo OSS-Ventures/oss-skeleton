@@ -14,7 +14,7 @@ says otherwise. `codex doctor`'s `config.toml` row prints only
 the truth:
 
 ```bash
-cd <repo> && codex doctor | grep -A1 '✓ config'   # → gpt-6.1-sol, the project file
+cd <repo> && codex doctor | grep -A1 '✓ config'   # → gpt-6.2-sol, the project file
 cd ~       && codex doctor | grep -A1 '✓ config'   # → whatever ~/.codex sets
 ```
 
@@ -48,7 +48,7 @@ hash of the prompt, and a finish time.
 
 `review` shells to `codex exec review --json -c 'sandbox_mode="read-only"' <scope>`
 with no prompt argument. `ask` shells to `codex exec --json --sandbox read-only`
-with the prompt. Both are read-only; the two spellings are the CLI's, not ours —
+with the prompt; `challenge` adds `-m gpt-6.2-astra` (specs), while `review` and `ask` (code) use the project config's `gpt-6.2-sol`. All are read-only; the two spellings are the CLI's, not ours —
 see the table.
 
 **A run codex-run launches never launches another.** Codex discovers the repo's

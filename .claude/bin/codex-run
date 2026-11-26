@@ -99,6 +99,8 @@ esac
 [ -z "${CODEX_RUN_ACTIVE:-}" ] \
     || die "CODEX_RUN_ACTIVE is set: this is already a Codex run launched by codex-run, and one never launches another"
 
+CHALLENGE_MODEL="gpt-6.2-astra"
+
 # Build the invocation. Nothing here is reachable from a permission prefix, which
 # is the point: the allowlist trusts this file, and this file pins the flags.
 PROMPT=""
@@ -122,7 +124,11 @@ case "$MODE" in
         # opinion, so accepting it would make any free-form turn a challenge.
         PROMPT="${1:-}"
         [ -n "$PROMPT" ] || die "$MODE needs a prompt"
-        CMD=(codex exec --json --sandbox read-only -c model_reasoning_effort=high "$PROMPT")
+        # The plan challenge reviews specs, not code: its own model, pinned here.
+        # `ask` (refuting code findings) and `review` keep .codex/config.toml's model.
+        MODEL_ARGS=()
+        [ "$MODE" = challenge ] && MODEL_ARGS=(-m "$CHALLENGE_MODEL")
+        CMD=(codex exec --json --sandbox read-only ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"} -c model_reasoning_effort=high "$PROMPT")
         ;;
 esac
 
