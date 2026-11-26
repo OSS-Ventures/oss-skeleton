@@ -21,10 +21,9 @@
 # gate-shard leg) on a draft pull request, and lists `ready_for_review` among
 # the pull request types, so the gate runs the moment the draft is marked
 # ready: without it, a job skipped on a draft would stay skipped, which a
-# required check reads as green. This project turns it on, so the harness,
-# action pins and flake check jobs skip on a draft too, under the same
-# condition, and all four run again when the draft is marked ready.
-# `cancel_superseded_pr_runs` is the `concurrency` below.
+# required check reads as green. The harness, action pins and flake check jobs
+# run on a draft as on anything else. `cancel_superseded_pr_runs` is the
+# `concurrency` below.
 name: gate
 
 # Least privilege, declared here rather than inherited: this file is copied into
@@ -35,10 +34,10 @@ permissions:
   contents: read
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+  # release_tags.skip_pull_requests (.skeleton/project.json, docs/release-tags.md): no run on a pull
+  # request; a merge waits for the commit status skeleton/local-gate (land, or gate-on-demand.yml).
   # release_tags (.skeleton/project.json, docs/release-tags.md): a tag of an accepted kind, pushed by
-  # hand on a commit of main, runs every job of this workflow once more; `tag verdict` is its verdict.
+  # hand on a commit of main, runs every job of this workflow, its only run; `tag verdict` is its verdict.
   push:
     # release_tags.skip_default_branch_push: no run on a push of main.
     tags:
@@ -52,9 +51,6 @@ on:
 # so no other run ever joins it, and only a pull request's runs share a group,
 # `gate-pr-<number>`, where a newer push cancels the run it supersedes. Every commit
 # on main still gets its gate.
-concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('gate-pr-{0}{1}', github.event.pull_request.number, github.event.pull_request.draft && '-draft' || github.event.action == 'ready_for_review' && '-ready' || '') || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Every checkout persists no credential: this workflow runs a pull request's
 # branch with no approval click, and a test on it could otherwise read this
@@ -64,7 +60,6 @@ concurrency:
 jobs:
   harness:
     name: make harness
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,7 +87,6 @@ jobs:
 
   gate:
     name: make all
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -133,39 +127,6 @@ jobs:
       - if: steps.targets.outputs.filled == 'true'
         run: make all
 
-  # The tests a pull request adds or changes, re-run SKELETON_FLAKE_RUNS times (`make
-  # flake-check`, docs/pipeline.md § Gate): a test that fails once in a few runs
-  # is caught before it reaches main. Pull requests only, and never a required
-  # check. One job whatever the gate's shards: it runs only the changed tests.
-  # fetch-depth 2 holds the merge commit GitHub tests and its first parent, the
-  # base branch's tip, so HEAD^1 is the pull request's base. No token: it is no
-  # verdict job, so a project installing private packages skips it.
-  flake-check:
-    name: flake check
-    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-      - id: targets
-        name: Is the flake check filled in?
-        run: |
-          # `make flake-ready` says whether the project's `test-changed` is filled
-          # in; a project synced before it existed has none, and skips here. A
-          # project installing private packages skips too: this job never holds
-          # the token, so its install could only fail.
-          not_ready=
-          if [ -z "$not_ready" ] && not_ready=$(make -s flake-ready 2>&1); then
-            echo "filled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "filled=false" >> "$GITHUB_OUTPUT"
-            echo "⏭️ Skipped — $not_ready" >> "$GITHUB_STEP_SUMMARY"
-          fi
-      - if: steps.targets.outputs.filled == 'true'
-        run: make flake-check SKELETON_FLAKE_BASE="$(git rev-parse HEAD^1)"
-
   # Every third-party action is pinned to a commit SHA, and the `# <tag>`
   # comment beside it must resolve to that SHA — a comment nobody checks is
   # decoration, and an attacker SHA beside a reassuring `# v7.0.1` reads as
@@ -181,7 +142,6 @@ jobs:
   # so a change to .github/scripts/ is trusted only through review.
   action-pins:
     name: action pins
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
