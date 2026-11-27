@@ -21,7 +21,10 @@ conflict), a human or blocked lot whose `### Blocked by` is free text, an audite
 `## Questions` section, a unit outside the project's delivery limits (unit-below-floor, unit-above-ceiling,
 step-above-ceiling), a `delivery` block that does not validate. Exit 0 no refusal, 1 refused, 2 usage or environment (`spec-check:
 <environment code>: <message>`). When the commit holds `.skeleton/project-spec-check`, each open lot audited is also
-run through it (project_check). Stdlib only."""
+run through it (project_check). With the `maestro` module off at the audited commit (agent-issue-brief's
+maestro_selected, read once), the write boundary is not checked and the migration config is not read, and spec-audit
+reads no `.maestro.yml`; the tier and size lines, the overlap, question and cycle checks are unchanged. A selection
+the reader refuses is exit 2, `features-unreadable`. Stdlib only."""
 import importlib.machinery
 import importlib.util
 import json
@@ -422,7 +425,7 @@ def tier_checks(number, body, lots):
     return found
 
 
-def size_checks(number, body, lots, standalone, sha):
+def size_checks(number, body, lots, standalone, sha, maestro):
     """(refusals, warnings), each (number, code, message), for the `Expected size` lines (docs/project-json.md § Sizing a
     delivery unit): a line that is there and bad is size-malformed on every audited body; a body with no line
     is the session audit's to refuse (size-missing), never this check's. The project's delivery limits are
@@ -430,7 +433,7 @@ def size_checks(number, body, lots, standalone, sha):
     lot of an epic is compared with the per-step ceiling alone. One issue is all this sees, so a shared seam is
     read off its own `### Creates`, an epic's off its lots' (the session audit uses the edges instead)."""
     limits, limits_warning = brief.delivery_limits(sha)
-    migrations = [m["dir"] for m in brief.migration_dirs(sha)]
+    migrations = [m["dir"] for m in brief.migration_dirs(sha)] if maestro else []  # the migration config is Maestro's
     epic = number not in lots
     audited = ([(number, body, "epic", list(lots.values()), any(map(brief.is_seam, lots.values())))] if epic else []) + [
         (n, text, "standalone" if standalone else "lot", None, None) for n, text in lots.items()]
@@ -764,12 +767,13 @@ def main(args):
         recap_refusals = recap_checks(number, body, lots, hints)
         warnings = list(parent_warnings)
         refusals += recap_refusals + tier_checks(number, body, lots)
-        sized, size_warnings = size_checks(number, body, lots, standalone, resolve_ref(sha))
+        maestro = brief.maestro_selected(resolve_ref(sha))  # the module at the audited commit, read once
+        sized, size_warnings = size_checks(number, body, lots, standalone, resolve_ref(sha), maestro)
         refusals, warnings = refusals + sized, warnings + size_warnings
         if lots:
             with tempfile.TemporaryDirectory() as workdir:
                 audited, audit_warnings = run_audit(lots, workdir, sha, standalone)
-                refusals += audited + boundary_problems(lots, workdir, sha)
+                refusals += audited + (boundary_problems(lots, workdir, sha) if maestro else [])
                 refusals += project_checks(resolve_ref(sha), lots, parent if number in lots else number, refusals)
                 warnings += audit_warnings
             audited_bodies = lots if number in lots else {**lots, number: body}

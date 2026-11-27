@@ -8,6 +8,12 @@ landed, so an edit made during the run is never read and only makes the issue di
   issue-edit --relaunch <n> [gh args...]   edit a ticket a run was building, once the run is released:
                                            the cancel and relaunch of docs/maestro.md
 
+With the `maestro` module off at HEAD of the working directory's repository (agent-issue-brief's
+maestro_selected, which reads the committed `.skeleton/project.json`), no run exists to hold anything: an
+ordinary edit skips every lookup below and goes straight to `gh issue edit`, keeping only its refusals for usage,
+`-R`/`--repo`, an unreadable reference and another repository's URL; `--check` exits 0; `--relaunch` exits 2;
+a selection that cannot be read exits 2 and edits nothing.
+
 A run holds #n when an open issue carrying `maestro:go` is #n itself, #n's parent in this repository
 (sub-issues API), or an epic whose `## Tasks` references #n (agent-issue-brief's listed_refs or task_hints). Every bare
 number or this repository's issue URL among the gh arguments is checked too, since `gh issue edit` takes
@@ -278,6 +284,20 @@ def main(argv):
     if not numbers or not all(a.isdigit() for a in numbers):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
+    try:
+        maestro = brief.maestro_selected("HEAD")  # read once: the module at HEAD of the working directory's repository
+    except brief.EnvError as exc:
+        print("issue-edit: %s: nothing was edited: %s" % (exc.code, exc), file=sys.stderr)
+        return 2
+    except OSError as exc:  # git itself cannot run: the selection is unknown, so fail closed
+        print("issue-edit: could not read the module selection at HEAD, so nothing was edited: %s" % exc, file=sys.stderr)
+        return 2
+    if not maestro and relaunch:
+        print("issue-edit: refused: the maestro module is off at HEAD, so no Maestro run holds anything and there is "
+              "none to release; use an ordinary edit", file=sys.stderr)
+        return 2
+    if not maestro and check:
+        return 0
     if relaunch and relabels(argv[1:]):
         print("issue-edit: refused: --relaunch with %s among the arguments; edit first, re-audit, and the "
               "relabel needs the human's go" % LABEL, file=sys.stderr)
@@ -294,8 +314,8 @@ def main(argv):
                       "repository per call", file=sys.stderr)
                 return 1
         every = [int(n) for n in numbers] + [n for _where, n in extra]
-        refused = refusals(every)
-        if not refused and not check:
+        refused = refusals(every) if maestro else []  # the run-hold lookups are Maestro's
+        if maestro and not refused and not check:
             check_one = relaunch_refusals if relaunch else built_refusals
             refused = [line for n in dict.fromkeys(int(n) for n in numbers) for line in check_one(n)]
             for n in dict.fromkeys(n for _where, n in extra if n not in map(int, numbers)):

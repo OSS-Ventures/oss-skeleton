@@ -1043,5 +1043,69 @@ nbody user '- src/old.py' $'- src/new.py\n- src/store.py' '' $'- #11\n- #13' "$N
 manifest '#11 standalone - prod.md' '#12 standalone - user.md' '#13 decision - dec.md'; srun --filed
 check "…and an unrelated refusal of the row, a decision under Blocked by, is still reported" eq "$(codes)" "blocked-by-not-seam session-partial "
 
+echo "spec-audit: the maestro module selection at the commit"
+CATALOGUE=$HERE/../../.skeleton/catalogue.json
+MAESTRO_REV=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["modules"]["maestro"]["rev"])' "$CATALOGUE")
+select_maestro() {  # <on|off|norev>: commit's project.json naming maestro only, with the catalogue
+    case $1 in
+        on) put .skeleton/project.json "{\"version\": 3, \"features\": {\"maestro\": {\"on\": true, \"rev\": $MAESTRO_REV}}}" ;;
+        off) put .skeleton/project.json "{\"version\": 3, \"features\": {\"maestro\": {\"on\": false, \"rev\": $MAESTRO_REV}}}" ;;
+        norev) put .skeleton/project.json '{"version": 3, "features": {"maestro": {"on": false}}}' ;;
+    esac
+    mkdir -p "$REPO/.skeleton"; cp "$CATALOGUE" "$REPO/.skeleton/catalogue.json"
+}
+nomaestroyml() { rm -f "$REPO/.maestro.yml"; }
+body a '- src/a.py' '' '' ''
+
+repo; put src/a.py x; nomaestroyml; select_maestro off; commit
+run --standalone "$BODIES/a.md"
+check "maestro off, no .maestro.yml committed: a lot body passes" eq "$RC" 0
+check "  ...with no config-invalid" lacks config-invalid
+
+repo; put src/a.py x; nomaestroyml; select_maestro on; commit
+run --standalone "$BODIES/a.md"
+check "maestro on, no .maestro.yml committed: config-invalid (must remain refused)" eq "$RC" 2
+check "  ...naming the file" has "config-invalid: .maestro.yml is not committed at HEAD"
+
+repo; put src/a.py x; nomaestroyml; select_maestro on; commit; select_maestro off
+run --ref HEAD --standalone "$BODIES/a.md"
+check "commit scoping: on committed, working tree edited to off: still refused (must remain refused)" eq "$RC" 2
+repo; put src/a.py x; nomaestroyml; select_maestro off; commit; select_maestro on
+run --ref HEAD --standalone "$BODIES/a.md"
+check "commit scoping: off committed, working tree edited to on: still allowed (must remain allowed)" eq "$RC" 0
+
+repo; put src/routes.py x; put .maestro.yml $'epic:\n  integrator_paths: [src/routes.py]'; select_maestro off; commit
+body a '- src/routes.py' '' '' ''
+run "$BODIES/a.md"
+check "maestro off, a dormant .maestro.yml listing src/routes.py: a lot owning it passes" eq "$RC" 0
+check "  ...with no owns-registry" lacks owns-registry
+select_maestro on; commit
+run "$BODIES/a.md"
+check "  ...its maestro-on twin is refused (must remain refused)" has owns-registry
+
+repo; put src/a.py x; put .github/agent-migrations "not a valid config ::"; select_maestro off; commit
+body a '- src/a.py' '' '' ''
+run --standalone "$BODIES/a.md"
+check "maestro off, a malformed .github/agent-migrations: exit 0, no config-invalid" eq "$RC" 0
+select_maestro on; commit
+run --standalone "$BODIES/a.md"
+check "  ...maestro on, the same file is config-invalid (must remain refused)" eq "$RC" 2
+
+repo; put src/a.py x; select_maestro norev; commit
+run --standalone "$BODIES/a.md"
+check "a maestro entry without rev: exit 2" eq "$RC" 2
+check "  ...features-unreadable, naming the file at the commit" has "spec-audit: features-unreadable: .*\.skeleton/project.json at"
+
+echo "spec-audit --session: the tier line stays required under every selection"
+tier_codes() { sbody t '- src/old.py' '' '' '' ''; manifest 't standalone - t.md'; srun; echo "$RC $(grep -o 'tier-[a-z]*' <<<"$OUT" | sort -u | tr '\n' ' ')"; }
+SEL_OUT=
+repo; put src/old.py x; commit; rm -rf "$SES"
+SEL_OUT="$(tier_codes)"
+check "no features block: tier-missing, exit 1" eq "$SEL_OUT" "1 tier-missing "
+repo; put src/old.py x; put .skeleton/project.json "{\"version\": 3, \"features\": {\"maestro\": {\"on\": true, \"rev\": $MAESTRO_REV}}}"; cp "$CATALOGUE" "$REPO/.skeleton/catalogue.json"; commit; rm -rf "$SES"
+check "a block naming only maestro on: the same refusals" eq "$(tier_codes)" "$SEL_OUT"
+repo; put src/old.py x; nomaestroyml; select_maestro off; commit; rm -rf "$SES"
+check "maestro off: the same refusals" eq "$(tier_codes)" "$SEL_OUT"
+
 echo "spec-audit: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

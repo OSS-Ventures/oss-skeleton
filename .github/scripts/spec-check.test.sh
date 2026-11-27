@@ -986,5 +986,55 @@ OLDPATH=$PATH; PATH="$COUNT:$PATH"; run 20; PATH=$OLDPATH
 check "a run with a lot still passes under the counting git" eq "$RC" 0
 check "…and resolves HEAD once, not once per check that needs the hash" eq "$(grep -c -- '--verify' "$COUNT/revparse.log" | tr -d ' ')" 1
 
+echo "spec-check: the maestro module selection at the commit"
+CATALOGUE=$HERE/../../.skeleton/catalogue.json
+MREV=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["modules"]["maestro"]["rev"])' "$CATALOGUE")
+# selproj <name> <on|off|norev> [file content for .github/agent-migrations]: a copy of $REPO committed with that selection
+selproj() {
+    local dir=$TMP/sel-$1 flag=$2
+    rm -rf "$dir"; cp -R "$REPO" "$dir"; mkdir -p "$dir/.skeleton"; cp "$CATALOGUE" "$dir/.skeleton/catalogue.json"
+    case $flag in
+        on) printf '{"version": 3, "features": {"maestro": {"on": true, "rev": %s}}}\n' "$MREV" ;;
+        off) printf '{"version": 3, "features": {"maestro": {"on": false, "rev": %s}}}\n' "$MREV" ;;
+        norev) printf '{"version": 3, "features": {"maestro": {"on": false}}}\n' ;;
+    esac > "$dir/.skeleton/project.json"
+    [ -n "${3-}" ] && printf '%s\n' "$3" > "$dir/.github/agent-migrations"
+    git -C "$dir" add -A; git -C "$dir" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m sel
+    SELDIR=$dir
+}
+reset; lot 20 'src/a.py' ''
+selproj off off 'not a valid config ::'; RUNREPO=$SELDIR run 20
+check "maestro off, a malformed .github/agent-migrations: a sound lot exits 0" eq "$RC" 0
+selproj on on 'not a valid config ::'; RUNREPO=$SELDIR run 20
+check "  ...maestro on, the same file exits 2 (must remain refused)" eq "$RC" 2
+lot 20 'src/a.py' ''; szl 20 '~60 implement minutes'
+selproj off off; RUNREPO=$SELDIR run 20
+check "maestro off, a malformed size line: size-malformed (must remain refused)" has "^spec-check: #20: size-malformed: "
+check "  ...exit 1" eq "$RC" 1
+lot 20 'src/a.py' ''; tier 20 'sonnet - lower case'
+RUNREPO=$SELDIR run 20
+check "maestro off, a malformed tier line: tier-malformed (must remain refused)" has "^spec-check: #20: tier-malformed: "
+check "  ...exit 1" eq "$RC" 1
+lot 20 'docs/x.md' ''
+RUNREPO=$SELDIR run 20
+check "maestro off, a lot outside the dormant write_paths: no boundary-refuses" lacks boundary-refuses
+check "  ...exit 0" eq "$RC" 0
+selproj on on; RUNREPO=$SELDIR run 20
+check "  ...the same project with maestro on: boundary-refuses (must remain refused)" has "^spec-check: #20: boundary-refuses: "
+check "  ...exit 1" eq "$RC" 1
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes
+printf '[{"number":40,"body":"### Owns\\n- src/a.py\\n"}]' > "$FIX/open-lots.json"
+selproj off off; RUNREPO=$SELDIR run 10
+check "maestro off, a lot overlapping another open lot issue: the warning is still printed" has "warning open-lot-overlap"
+reset; lot 20 'src/a.py' ''
+selproj bad norev; RUNREPO=$SELDIR run 20
+check "a maestro entry without rev: exit 2 features-unreadable" has "^spec-check: features-unreadable: "
+check "  ...exit 2" eq "$RC" 2
+reset; lot 20 'src/a.py' ''; SCRIPT=$STUB/.github/scripts/spec-check
+stub 'echo "spec-audit: features-unreadable: x" >&2; exit 2'; run 20
+check "spec-audit's features-unreadable keeps its code" has "^spec-check: features-unreadable: x"
+check "  ...exit 2" eq "$RC" 2
+unset SCRIPT
+
 echo "spec-check: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

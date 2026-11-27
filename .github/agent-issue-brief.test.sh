@@ -15,6 +15,7 @@ check() {  # <label> <command...>
 }
 eq() { [ "$1" = "$2" ]; }
 fails() { ! "$@"; }
+has_in() { grep -q -- "$2" <<<"$1"; }
 
 # call <python expression over `b`, the module>: prints its value; the module is
 # loaded by path under python3 -I, as the lane's scripts load it.
@@ -242,6 +243,46 @@ check "open-lot-overlap is information: its description never sends a Blocked by
 check "blocker-free-text points the question at a Questions section" eq "$(call '"## Questions" in b.WARNINGS["blocker-free-text"]')" "True"
 check "warning() returns the pair for a known warning code and refuses an unknown one" \
     eq "$(call 'b.warning("entry-points-absent", "m")')" "('entry-points-absent', 'm')"
+
+echo "agent-issue-brief maestro_selected"
+CATALOGUE=$HERE/../.skeleton/catalogue.json
+MREV=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["modules"]["maestro"]["rev"])' "$CATALOGUE")
+# a fixture repository under $TMP: <name> <project.json or -> <with catalogue: yes|no>; prints its path
+fixture() {
+    local dir=$TMP/repo-$1; rm -rf "$dir"; mkdir -p "$dir/.skeleton"; git -C "$dir" init -q
+    [ "$2" = - ] || printf '%s\n' "$2" > "$dir/.skeleton/project.json"
+    [ "$3" = yes ] && cp "$CATALOGUE" "$dir/.skeleton/catalogue.json"
+    printf x > "$dir/f"
+    git -C "$dir" add -A
+    git -C "$dir" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m base
+    echo "$dir"
+}
+# callat <dir> <python expression over b> [brief path]: the expression run with that repository as the working directory
+callat() {
+    (cd "$1" && python3 -I -c '
+import sys
+from importlib.machinery import SourceFileLoader
+sys.dont_write_bytecode = True
+loader = SourceFileLoader("b", sys.argv[1])
+b = type(sys)("b")
+loader.exec_module(b)
+print(eval(sys.argv[2]))' "${3:-$BRIEF}" "$2" 2>&1)
+}
+ON="{\"version\": 3, \"features\": {\"maestro\": {\"on\": true, \"rev\": $MREV}}}"
+OFF="{\"version\": 3, \"features\": {\"maestro\": {\"on\": false, \"rev\": $MREV}}}"
+check "no .skeleton/project.json at the commit: maestro is on" eq "$(callat "$(fixture a - yes)" 'b.maestro_selected("HEAD")')" "True"
+check "a block with maestro on: True" eq "$(callat "$(fixture b "$ON" yes)" 'b.maestro_selected("HEAD")')" "True"
+check "a block with maestro off: False" eq "$(callat "$(fixture c "$OFF" yes)" 'b.maestro_selected("HEAD")')" "False"
+check "the same block off but no catalogue at the commit: True" eq "$(callat "$(fixture d "$OFF" no)" 'b.maestro_selected("HEAD")')" "True"
+mkdir -p "$TMP/bare/.github"; cp "$BRIEF" "$TMP/bare/.github/agent-issue-brief"
+check "the brief in a tree with no .skeleton/features: True" \
+    eq "$(callat "$(fixture e "$OFF" yes)" 'b.maestro_selected("HEAD")' "$TMP/bare/.github/agent-issue-brief")" "True"
+NOREV=$(callat "$(fixture f '{"version": 3, "features": {"maestro": {"on": false}}}' yes)" 'b.maestro_selected("HEAD")')
+check "a maestro entry without rev raises features-unreadable" has_in "$NOREV" "features-unreadable"
+check "  ...naming .skeleton/project.json at the commit" has_in "$NOREV" ".skeleton/project.json at "
+NOREV_MSG=$(grep 'EnvError' <<<"$NOREV" | tail -n 1)  # the traceback above it names the checkout, which may itself sit under a temp directory
+check "  ...with no temp directory in the message" fails has_in "$NOREV_MSG" "/tmp\|/var/folders"
+check "features-unreadable is an environment code" eq "$(call 'b.CODES["features-unreadable"][0]')" "environment"
 
 # Every code a script spells is in its table, and every code in a table is spelled somewhere.
 SRC_CODES=$(cd "$HERE" && python3 -I - <<'PY'

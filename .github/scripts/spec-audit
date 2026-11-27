@@ -72,6 +72,12 @@ The tag opens the line, after any list marker or checkbox; a line opening with a
 Warnings, `spec-audit: <lot>: warning <code>: <message>`, never change the exit code: a lot with no
 `### Entry points`, or one whose line is not `path:<symbol or section>`.
 
+The maestro module is read at the audited commit (`.skeleton/features selected`, through agent-issue-brief's
+maestro_selected): with it off, none of what follows about `.maestro.yml` and `.github/agent-migrations` applies,
+the integrator paths and the migration directories are empty, and PyYAML is not needed; with it on, or with no
+selection committed, nothing changes. The tier and size lines are checked either way. A selection the reader
+refuses is exit 2, `features-unreadable`.
+
 Exit 2 on a usage error, or with no commit, a --ref that is not one, no `.maestro.yml` there (or one that
 is a symlink or a directory, too deeply nested, or not YAML), no `epic.integrator_paths` list in it (the
 registry files of AGENTS.md § Spec, which are never a lot's) or one holding an entry Maestro's loader
@@ -769,9 +775,12 @@ def main(args):
         os.chdir(top.stdout.strip())
         REF = resolve_ref(ref) if ref is not None else "HEAD"
         tracked = tracked_files()
-        listed = integrator_paths(committed_config())  # validated in both modes
+        # what Maestro owns (.maestro.yml, its integrator list, the migration config) is read only with the
+        # module on at REF; with it off there is no integrator path and no migration directory to protect
+        maestro = brief.maestro_selected(REF)
+        listed = integrator_paths(committed_config()) if maestro else set()  # validated in both modes
         integrator = set() if standalone else listed  # a standalone issue is its own integrator
-        migrations = migration_dirs()
+        migrations = migration_dirs() if maestro else []
         limits = brief.delivery_limits(REF) if rows else None
     except brief.EnvError as error:
         print("spec-audit: %s: %s" % (error.code, error), file=sys.stderr)
