@@ -6,7 +6,7 @@
 # `-app` names the GitHub App's check that gated the pull request instead of a CI harness run; `-route` a pull
 # request whose harness the router cut to scope none or docs, so only its `make all` proved the tree); this
 # script reads it back. A `-route` record skips `make all` alone (`skip_make_all=true`, never `skip=true`): the harness
-# and the action pins run on the push, where the router decides again, and an `-a0-route` record skips nothing. Conditions C1 to C5, ported from oss-maestro's scripts/ci-tested-tree.sh.
+# and the action pins run on the push, where the router decides again, and an `-a0-route` record skips nothing. Conditions C1 to C5, ported from Maestro.
 # Any doubt, error or invalid value is `skip=false` (the full run); the script never fails its job.
 #
 # Inputs, all from the environment (never an expression inside a `run:`):

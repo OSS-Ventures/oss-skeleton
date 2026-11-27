@@ -49,10 +49,10 @@ MAESTRO_VALUES = ("yes", "part", "no")
 ENTRY_KEYS = ("on", "rev")
 # Modules the catalogue once held, refused by name with the hand edit: (English, French).
 RETIRED_MODULES = {
-    "previews": ("the `previews` module is gone (it moved to Maestro, Maestro): delete the "
+    "previews": ("the `previews` module is gone (it moved to Maestro): delete the "
                  "`previews` answer from `features`, and the `preview` block from .skeleton/project.json if it holds "
                  "one; nothing else changes (oss-skeleton docs/decisions/2026-11-25-previews-removed.md)",
-                 "le module « previews » n'existe plus (il passe chez Maestro, Maestro) : "
+                 "le module « previews » n'existe plus (il passe chez Maestro) : "
                  "supprimez la réponse « previews » de `features`, et le bloc `preview` de .skeleton/project.json "
                  "s'il y en a un ; rien d'autre ne change (oss-skeleton docs/decisions/2026-11-25-previews-removed.md)"),
 }

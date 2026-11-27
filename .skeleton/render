@@ -448,7 +448,7 @@ ROLE_IF = types.MappingProxyType({
 TOP_KEYS = ("version", "toolchain", "runs_on", "shards", "gate", "action_pins", "delivery", "features", "release_tags")
 # Top-level keys a project.json once held, refused by name with the hand edit (no figures: the key has no replacement).
 RETIRED_TOP_KEYS = types.MappingProxyType({
-    "preview": "the `previews` module is gone (it moved to Maestro, Maestro): delete the `preview` "
+    "preview": "the `previews` module is gone (it moved to Maestro): delete the `preview` "
                "block, and the `previews` answer from `features` if it holds one; nothing else changes (oss-skeleton "
                "docs/decisions/2026-11-25-previews-removed.md)",
     "docs_check": "the signed `AGENTS.md` ceiling exception is retired: delete the `docs_check` block; nothing "

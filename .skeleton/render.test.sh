@@ -824,7 +824,7 @@ check "migrate: a v3 file holding release_tags comes back byte for byte" \
     '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-rtv3.json"'
 migrate_case v3preview '{"version":3,"toolchain":{"profiles":{"base":[]}},"preview":{}}'
 check "migrate: a v3 file holding the retired preview block is refused by name, with the hand edit, nothing passed through" \
-    '[ "$rc" -ne 0 ] && grep -qF "unknown key \`preview\`" "$TMP/merr" && grep -qF "delete the \`preview\` block" "$TMP/merr" && grep -qF "Maestro" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
+    '[ "$rc" -ne 0 ] && grep -qF "unknown key \`preview\`" "$TMP/merr" && grep -qF "delete the \`preview\` block" "$TMP/merr" && grep -qF "docs/decisions/2026-11-25-previews-removed.md" "$TMP/merr" && ! grep -qF "oss-maestro" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case v3nopreview '{"version":3,"toolchain":{"profiles":{"base":[]}}}'
 check "migrate: a v3 file with no preview block still comes back byte for byte (must remain allowed)" \
     '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3nopreview.json"'

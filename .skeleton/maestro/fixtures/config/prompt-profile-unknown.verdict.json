@@ -1,4 +1,4 @@
 {
   "verdict": "refused",
-  "reason": "prompt_profile: \"bogus\", want downstream-project or generic"
+  "reason": "prompt_profile: \"bogus\", want generic or empty"
 }
