@@ -142,7 +142,7 @@ def shown(path):
 
 
 def nameable(path):
-    """Mirrors Maestro's validRefusedPath, internal/publish/refusedpaths.go: a
+    """Mirrors Maestro's validRefusedPath: a
     repo-relative path of at most MAX_MARKER_PATH bytes, of MARKER_PATH_RE
     characters only, with no empty, `.` or `..` segment."""
     if not path or len(path.encode("utf-8", "surrogateescape")) > MAX_MARKER_PATH:

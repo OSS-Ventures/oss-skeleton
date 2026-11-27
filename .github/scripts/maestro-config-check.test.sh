@@ -213,6 +213,23 @@ out=$(run "$d"); rc=$?
 check "a write_paths that is not a list fails once, by the schema's type" \
     '[ $rc = 1 ] && [ "$(grep -c "^  - write_paths:" <<<"$out")" -eq 1 ] && grep -q "write_paths: must be array" <<<"$out"'
 
+# The vendored enum is pinned, never spelled value by value: a re-vendor that brings a project-named profile back fails here.
+check "the vendored schema's prompt_profile enum is exactly empty, generic, null, in that order" \
+    'python3 -I -c '"'"'import json,sys; e=json.load(open(sys.argv[1]))["properties"]["prompt_profile"]["enum"]; sys.exit(0 if e == ["", "generic", None] and [type(v) for v in e] == [str, str, type(None)] else 1)'"'"' "$ROOT/.skeleton/maestro/schema.json"'
+
+d=$(fixture profile-bogus); fill "$d" 'c["prompt_profile"] = "bogus"'
+out=$(run "$d"); rc=$?
+check "a prompt_profile outside the enum is refused, naming the three accepted values" \
+    '[ $rc = 1 ] && grep -qF "prompt_profile: must be one of \"\", \"generic\", null" <<<"$out"'
+
+d=$(fixture profile-empty); fill "$d" 'c["prompt_profile"] = ""'
+out=$(run "$d"); rc=$?
+check "an empty prompt_profile passes (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
+
+d=$(fixture profile-generic); fill "$d" 'c["prompt_profile"] = "generic"'
+out=$(run "$d"); rc=$?
+check "a generic prompt_profile passes (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
+
 d=$(fixture deny-core); fill "$d" 'c["deny_paths"] = [x for x in c["deny_paths"] if x not in (".github", "skeleton.mk")]'
 out=$(run "$d"); rc=$?
 check "deny_paths missing a DENY_ANYWHERE or DENY_CORE name fails, naming each" \

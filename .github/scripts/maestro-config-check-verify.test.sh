@@ -157,7 +157,7 @@ CASES = {
     "block-null-with-step": (with_verify(dict(B, verify=None), STEP), PAIR),
     "step-only": (with_verify(B, STEP), PAIR),
     "block-only": (with_verify(B, None, BLOCK), PAIR),
-    # Maestro's loader refuses s.Model != "" and s.IfReproduction != nil (internal/config/config.go): a YAML
+    # Maestro's loader refuses s.Model != "" and s.IfReproduction != nil: a YAML
     # null loads as "" or nil, so a null-valued key is absent to it, and to this check.
     "model-null": (with_verify(B, dict(STEP, model=None), BLOCK), None),
     "model-empty": (with_verify(B, dict(STEP, model=""), BLOCK), None),
