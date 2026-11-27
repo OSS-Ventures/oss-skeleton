@@ -42,7 +42,7 @@ fixture reason would come back with no check catching them.
 
 ## Not in this change
 
-`docs/maestro.md`, `docs/agent-loop.md`, `docs/sync.md`, both `.maestro.yml`
+docs/maestro.md, `docs/agent-loop.md`, `docs/sync.md`, both `.maestro.yml`
 copies and `docs/decisions/2026-11-25-previews-removed.md` also carry private
 references; the Maestro doc removal epic owns them. Until it lands,
 `docs/sync.md` still quotes the old wording of the refusal.

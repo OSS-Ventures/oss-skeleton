@@ -2,7 +2,7 @@
 
 The `previews` catalogue module (per-PR preview environments: three workflows,
 a Terraform module, its render schema and its doc) was already marked deprecated, "it moves to
-Maestro". Maestro now tracks taking it over (Maestro), so
+Maestro". Maestro now tracks taking it over, so
 the skeleton stops shipping it. The reference code stays in git history at
 2c26c7d. The two decisions that built it,
 `2026-10-15-per-pr-previews.md` and `2026-10-19-preview-copy-staging.md`, stay
@@ -35,7 +35,7 @@ as history.
 - **A `previews` answer in `features`**: refused by name
   (`RETIRED_MODULES` in `render_features.py`, beside the unknown-module check),
   in English and in French, with what to delete and a pointer to Maestro
-  #897 and this file. An unknown slug keeps its own message.
+  and this file. An unknown slug keeps its own message.
 - **A `preview` block**: refused as a retired top-level key
   (`RETIRED_TOP_KEYS` in `.skeleton/render`), the way `docs_check` was.
 - **Its `AGENTS.md` § Project field**: a project that copied the `Preview data`

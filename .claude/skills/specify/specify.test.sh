@@ -122,7 +122,7 @@ check "the auditor never requires How to test" \
 echo "specify: Tests to land, optional to Maestro, required of a behaviour or bug-fix lot"
 flat() { tr '\n' ' ' <"$1" | tr -s ' '; }
 for f in "$SKILL" "$AGENTS/oss-spec-planner.md" "$AGENTS/oss-spec-auditor.md" "$AGENTS/oss-spec-filed-auditor.md" \
-         "$ROOT/docs/lots.md" "$ROOT/docs/agent-loop.md" "$ROOT/docs/maestro.md"; do
+         "$ROOT/docs/lots.md" "$ROOT/docs/agent-loop.md"; do
     rel=${f#"$ROOT"/}
     check "$rel: a behaviour lot or a bug-fix lot still names its tests" \
         grep -q 'behaviour lot or a bug-fix lot' <<<"$(flat "$f")"
@@ -136,8 +136,8 @@ check "the filed auditor refuses a behaviour or bug-fix lot filed with no Tests 
     <<<"$(flat "$AGENTS/oss-spec-filed-auditor.md")"
 check "agent-loop.md says Maestro checks Reproduction at admission, not every section of the brief" \
     none "$(grep -o 'as `/specify` writes them and Maestro checks at admission' <<<"$(flat "$ROOT/docs/agent-loop.md")")"
-check "docs/maestro.md no longer says every issue carries a non-empty Tests to land" \
-    none "$(grep -n 'Every issue carries a non-empty' "$ROOT/docs/maestro.md")"
+check "docs/agent-loop.md holds no \"Every issue carries a non-empty\"" \
+    none "$(grep -n 'Every issue carries a non-empty' "$ROOT/docs/agent-loop.md")"
 check "docs/agent-loop.md no longer says Maestro refuses an issue with no Tests to land" \
     none "$(grep -n -A1 'Tests to land`, naming actual cases' "$ROOT/docs/agent-loop.md" | grep 'refuses')"
 check "the planner no longer makes Tests to land a heading every lot carries" \
@@ -236,11 +236,13 @@ check "the template's Blocked by names an issue whose Creates the lot reads" \
     grep -q 'whose Creates this lot reads' <<<"$TEMPLATE"
 
 echo "specify: a running ticket is cancelled and relaunched, never followed up"
-for f in "$SKILL" "$ROOT/.agents/skills/specify/SKILL.md" "$ROOT/docs/maestro.md"; do
+for f in "$SKILL" "$ROOT/.agents/skills/specify/SKILL.md" "$ROOT/docs/agent-loop.md"; do
     rel=${f#"$ROOT"/}
     check "$rel: no follow-up issue for a running ticket" none "$(grep -n -i 'file a follow-up' "$f")"
     check "$rel: names the relaunch preflight" grep -q 'issue-edit --relaunch' "$f"
 done
+check "no script, skill or adapter of the specify path names the deleted doc docs/maestro.md" \
+    none "$(grep -n 'docs/maestro\.md' "$ROOT/.github/scripts/issue-edit" "$ROOT/.github/scripts/spec-check" "$SKILL" "$ROOT/.agents/skills/specify/SKILL.md")"
 check "the skill's relaunch closes the pull request and relabels only on the human's go" \
     grep -q 'close its pull request unmerged.*relabel on the human.s go' "$SKILL"
 
@@ -738,7 +740,7 @@ read -r -d '' L1 <<'EOF'
 EOF
 check "docs/lots.md carries the wire-contract bullet (L1)" pin "$LOTSDOC" "$L1"
 read -r -d '' L2 <<'EOF'
-**Order on one file is no edge.** Two issues that write one file meet in the resync (`docs/maestro.md` § No file holds), never through a `### Blocked by` entry, nor by asking `maestro:go` for one only after the other merges; a project that holds files instead of resyncing meets the same two issues as a queue wait, not as an edge. A sentence that only orders two writers of one file is deleted, never turned into a `needs:` seam. A `needs:` seam names a symbol the dependant calls or reads (a consumer that calls a route reads the symbol that defines it); one that only says where the dependant's own line goes (a mount, a registry row, a route entry) is dropped with its Blocked-by entry. A line that registers one thing in the shared file (one route, one mount) has one owning issue, since two clean patches can both add it.
+**Order on one file is no edge.** Two issues that write one file meet in the resync (`docs/agent-loop.md` § No file holds), never through a `### Blocked by` entry, nor by asking `maestro:go` for one only after the other merges; a project that holds files instead of resyncing meets the same two issues as a queue wait, not as an edge. A sentence that only orders two writers of one file is deleted, never turned into a `needs:` seam. A `needs:` seam names a symbol the dependant calls or reads (a consumer that calls a route reads the symbol that defines it); one that only says where the dependant's own line goes (a mount, a registry row, a route entry) is dropped with its Blocked-by entry. A line that registers one thing in the shared file (one route, one mount) has one owning issue, since two clean patches can both add it.
 EOF
 check "docs/lots.md carries the one-file bullet (L2)" pin "$LOTSDOC" "$L2"
 read -r -d '' L3 <<'EOF'

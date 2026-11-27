@@ -581,7 +581,7 @@ say(ma["default"] is False and ma["recommande"] is False and ma["recommande_pour
     and ma["name_fr"] == "Maestro" and "OSS" in ma["c_est_quoi"]
     and not any(k in ma[f] for f in ("c_est_quoi", "installe", "exemple", "quotidien") for k in ("/specify", "make spec-check"))
     and set(ma["files"]) == {".github/agent-write-boundary*", ".github/agent-migration-check*", ".github/agent-migration-renumber*",
-                             ".github/scripts/maestro-config-check*", ".skeleton/maestro/", "docs/agent-loop.md", "docs/maestro.md",
+                             ".github/scripts/maestro-config-check*", ".skeleton/maestro/", "docs/agent-loop.md",
                              ".maestro.yml", ".github/agent-migrations"},
     "maestro is off by default, not recommended, active nothing, names no /specify or make spec-check, and owns only what only Maestro needs")
 say(not (set(sp["files"]) & set(ma["files"])), "specify and maestro claim no pattern in common")

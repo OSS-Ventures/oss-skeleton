@@ -155,10 +155,8 @@ the skeleton's § Project gained that yours lacks, to add by hand. `AGENTS.md`
 
 ## Maestro, when it is wanted
 
-One `maestro:go` issue becomes one pull request, built and opened by Maestro, an
-external publisher configured by `.maestro.yml`, and merged by it only when you also add `maestro:merge`. The
-file ships as an unfilled template: `spec-audit` reads its `epic.integrator_paths` at `HEAD` and `spec-check` runs the write boundary over its `write_paths`; `docs/maestro.md` is the
-onboarding, and `docs/agent-loop.md` says what the skeleton checks about it.
+One `maestro:go` issue becomes one pull request, built and opened by Maestro and merged by it only when you also add `maestro:merge`. Maestro is OSS Ventures' internal build service and is not public; the skeleton talks to it as a compatible external build service through `.maestro.yml`, the `maestro:go` and `maestro:merge` labels and the brief grammar; a project outside OSS Ventures leaves the `maestro` module off or points that contract at a compatible service of its own. The
+file ships as an unfilled template: `spec-audit` reads its `epic.integrator_paths` at `HEAD` and `spec-check` runs the write boundary over its `write_paths`; `docs/agent-loop.md` covers what a project sets, what Maestro refuses, drafts and waits on, and what the skeleton checks.
 
 ## Which agents it supports
 
