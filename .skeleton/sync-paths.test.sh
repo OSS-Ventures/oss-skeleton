@@ -325,6 +325,31 @@ if is_skeleton "$ROOT"; then
     check "the real skeleton syncs into a fresh project" '[ $rc -eq 0 ]'
     check "with no docs/decisions.md and no docs/decisions/ shipped" '[ ! -e "$TMP/proj/docs/decisions.md" ] && [ ! -e "$TMP/proj/docs/decisions" ]'
     check "and that project's docs-check passes" '(cd "$TMP/proj" && bash .claude/bin/docs-check >"$TMP/dc" 2>&1)'
+    check "the project holds .skeleton/LICENSE, byte for byte the skeleton's LICENSE" \
+        'cmp -s "$ROOT/LICENSE" "$TMP/proj/.skeleton/LICENSE"'
+    check "…and none of the root LICENSE, CONTRIBUTING.md or SECURITY.md" \
+        '[ ! -e "$TMP/proj/LICENSE" ] && [ ! -e "$TMP/proj/CONTRIBUTING.md" ] && [ ! -e "$TMP/proj/SECURITY.md" ]'
+
+    # A lockless project tracking the skeleton's own copies loses them; one with
+    # its own LICENSE keeps it.
+    make_project
+    for f in LICENSE CONTRIBUTING.md SECURITY.md; do cp "$TMP/real/$f" "$TMP/proj/$f"; done
+    commit_all "$TMP/proj"
+    "$TMP/real/.skeleton/sync" ${answers[@]+"${answers[@]}"} "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+    check "a template copy's LICENSE, CONTRIBUTING.md and SECURITY.md are deleted, each named" \
+        '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/LICENSE" ] && [ ! -e "$TMP/proj/CONTRIBUTING.md" ] && [ ! -e "$TMP/proj/SECURITY.md" ] && grep -qx "sync: removed a skeleton-only file, never shipped to projects: LICENSE" "$TMP/out" && grep -qx "sync: removed a skeleton-only file, never shipped to projects: CONTRIBUTING.md" "$TMP/out" && grep -qx "sync: removed a skeleton-only file, never shipped to projects: SECURITY.md" "$TMP/out"'
+    make_project
+    printf 'Proprietary, all rights reserved.\n' > "$TMP/proj/LICENSE"; commit_all "$TMP/proj"
+    "$TMP/real/.skeleton/sync" ${answers[@]+"${answers[@]}"} "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+    check "a project's own LICENSE is kept and printed as its own (must remain allowed)" \
+        '[ $rc -eq 0 ] && grep -qx "Proprietary, all rights reserved." "$TMP/proj/LICENSE" && grep -q "^sync: kept LICENSE: the project'"'"'s own file" "$TMP/out"'
+fi
+
+# The shipped notice is a byte copy of the root file.
+if is_skeleton "$ROOT"; then
+    check "LICENSE is the MIT text, copyright OSS Ventures" \
+        '[ "$(sed -n 1p "$ROOT/LICENSE")" = "MIT License" ] && grep -qx "Copyright (c) 2026 OSS Ventures" "$ROOT/LICENSE"'
+    check ".skeleton/LICENSE is byte for byte LICENSE" 'cmp -s "$ROOT/LICENSE" "$ROOT/.skeleton/LICENSE"'
 fi
 
 # Every kind a manifest line can carry covers its paths: a rendered output and
