@@ -10,7 +10,7 @@ validate(); the `specify` skill runs the command line on its body files before a
       one line per problem on stderr, `recap: <file>: <code>: <message>`, and for a body written before
       the recap format, `recap-missing`; exit 0 no problem, 1 a problem, 2 usage or an unreadable file. An epic's lots are read off its own `## Tasks`.
 
-The grammar mirrors Maestro's `run.CheckRecapSection` (OSS-Ventures/oss-maestro, internal/run/recap.go);
+The grammar mirrors Maestro's `run.CheckRecapSection`;
 the epic profile is this repository's extension, which Maestro does not read yet. A change to one is a
 change to the other. Stdlib only, no I/O in validate(), nothing runs on import.
 """
