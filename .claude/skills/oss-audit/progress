@@ -1,0 +1,369 @@
+#!/usr/bin/env python3
+"""oss-audit's progress helper: the order, the figure and the run file of `/oss-audit --progress`.
+
+    progress order  --root R --revision SHA
+    progress status --root R --revision SHA --budget N --enumerated F
+                    [--scope P --repo F]
+                    [--candidates F --audited F --read-count N --finding-files F]
+    progress record --root R --revision SHA --budget N --enumerated F
+                    [--scope P --repo F]
+                    --candidates F --audited F --read-count N --finding-files F
+                    --at YYYYMMDDTHHMMSSZ --confirm
+
+Run as `python3 -I`, standard library only. Exit 0 done, 1 refused with nothing
+written (the reason on stderr, naming the file), 2 usage. Only `record` writes,
+and only with `--confirm`; `order` and `status` never write and never create the
+directory.
+
+Inputs. R is the checkout's top level and SHA the audited revision. A listing
+file, and `order`'s stdin, holds `<lines>TAB<path>` lines. `--enumerated` and
+`--repo` list the files inside the scope and over the whole repository (the
+enumeration of grid.md § Measures, with `wc -l`); `--candidates` the `Candidates:`
+paths (with or without their counts); `--audited` and `--finding-files` one path
+per line, `--audited` being the `Audited:` line split on `, ` (`none` is an empty
+file). `--budget` is READ_BUDGET_LINES minus the measures' lines; `--at` is the
+output of `date -u +%Y%m%dT%H%M%SZ`.
+
+Run files live in R/docs/audit-progress/, one immutable file per recorded run,
+named `<at>-<first 12 hex of SHA>.tsv`. Line 1 is
+`# oss-audit progress v1 revision=<sha> scope=<path or .> recorded=<a>/<C> repository=<a2>/<C2>`;
+then `<path>TAB<blob id>` lines sorted by path, ids 40 or 64 hex, the blob of the
+path at SHA. The seed `# oss-audit progress v1 seed` reads as no record. Only
+regular `*.tsv` entries are read. An unknown header or version, a malformed line,
+conflict markers or a symlink (`docs`, the directory, a run file) is refused.
+
+The figure. A path counts as audited and unchanged when some recorded
+(path, blob) equals the path's blob at SHA. C is the enumerated files minus those
+over `--budget` (never auditable); a is the counted ones among them;
+p = floor(100 * a / C), `n/a` when C is 0. `order` puts the counted paths after
+all the others, each group in input order. A record can only under-count.
+
+`record` first runs the checks on the agent's report: every audited path is among
+the candidates and tracked at SHA, with no duplicate; their count equals
+`--read-count`; every finding file is audited. It cannot know that the agent read
+each file whole. `status` with the run inputs prints `Record: +<k> files if
+recorded`, or `Record: not possible — <check>`, and still exits 0.
+"""
+import argparse
+import os
+import re
+import stat
+import subprocess
+import sys
+
+EXIT_OK, EXIT_REFUSED, EXIT_USAGE = 0, 1, 2
+RECORDS_DIR = os.path.join("docs", "audit-progress")
+SEED_HEADER = "# oss-audit progress v1 seed"
+HEADER_RE = re.compile(
+    r"^# oss-audit progress v1 revision=([0-9a-f]{40}|[0-9a-f]{64}) scope=(.+) "
+    r"recorded=(\d+)/(\d+) repository=(\d+)/(\d+)$")
+ROW_RE = re.compile(r"^([^\t]+)\t([0-9a-f]{40}|[0-9a-f]{64})$")
+CONFLICT_RE = re.compile(r"^(<{7}|={7}|>{7})( |$)")
+REVISION_RE = re.compile(r"^[0-9a-f]{40}$|^[0-9a-f]{64}$")
+AT_RE = re.compile(r"^\d{8}T\d{6}Z$")
+LISTED_RE = re.compile(r"^(\d+)\t(.*)$")
+NAME_HEX = 12
+MAX_NAMED = 5
+
+
+class Refused(Exception):
+    """A refusal: the message names what was refused."""
+
+
+def refuse_link(path, shown):
+    if os.path.islink(path):
+        raise Refused(f"{shown} is a symlink")
+
+
+def read_text(path, shown):
+    try:
+        with open(path, "rb") as handle:
+            return handle.read().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as err:
+        raise Refused(f"{shown}: unreadable ({err.__class__.__name__})") from err
+
+
+def parse_run(shown, text):
+    """The (path, blob) pairs of one run file; a seed has none."""
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines = lines[:-1]
+    for number, line in enumerate(lines, 1):
+        if CONFLICT_RE.match(line):
+            raise Refused(f"{shown}:{number}: conflict marker")
+    if not lines:
+        raise Refused(f"{shown}: empty file, unknown header")
+    if lines[0] == SEED_HEADER:
+        return set()
+    if not HEADER_RE.match(lines[0]):
+        raise Refused(f"{shown}:1: unknown header or version")
+    pairs = set()
+    for number, line in enumerate(lines[1:], 2):
+        row = ROW_RE.match(line)
+        if not row:
+            raise Refused(f"{shown}:{number}: malformed line")
+        pairs.add((row.group(1), row.group(2)))
+    return pairs
+
+
+def load_records(root):
+    """Every recorded (path, blob) in the checkout, untracked run files included."""
+    refuse_link(os.path.join(root, "docs"), "docs")
+    directory = os.path.join(root, RECORDS_DIR)
+    refuse_link(directory, RECORDS_DIR)
+    if not os.path.isdir(directory):
+        return set()
+    pairs = set()
+    for name in sorted(os.listdir(directory)):
+        if not name.endswith(".tsv"):
+            continue
+        shown = f"{RECORDS_DIR}/{name}"
+        path = os.path.join(directory, name)
+        refuse_link(path, shown)
+        if stat.S_ISREG(os.lstat(path).st_mode):
+            pairs |= parse_run(shown, read_text(path, shown))
+    return pairs
+
+
+def tree_blobs(root, revision):
+    """path -> blob id of every tracked file at the revision."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", root, "ls-tree", "-r", "-z", "--full-tree", revision],
+            check=True, capture_output=True).stdout
+    except (OSError, subprocess.CalledProcessError) as err:
+        raise Refused(f"git ls-tree failed at {revision}") from err
+    blobs = {}
+    for entry in out.decode("utf-8", "surrogateescape").split("\0"):
+        meta, _, path = entry.partition("\t")
+        if path:
+            blobs[path] = meta.split()[2]
+    return blobs
+
+
+def audited_paths(records, blobs):
+    return {path for path, blob in records if blobs.get(path) == blob}
+
+
+def parse_listing(text, shown):
+    """`<lines>TAB<path>` lines as (lines, path) pairs."""
+    rows = []
+    for line in text.split("\n"):
+        if not line:
+            continue
+        row = LISTED_RE.match(line)
+        if not row:
+            raise Refused(f"{shown}: malformed line")
+        rows.append((int(row.group(1)), row.group(2)))
+    return rows
+
+
+def read_listing(path):
+    return parse_listing(read_text(path, path), path)
+
+
+def read_paths(path, strip_counts=False):
+    paths = []
+    for line in read_text(path, path).split("\n"):
+        counted = LISTED_RE.match(line) if strip_counts else None
+        if counted:
+            line = counted.group(2)
+        if line:
+            paths.append(line)
+    return paths
+
+
+def tally(rows, budget, audited):
+    over = [path for lines, path in rows if lines > budget]
+    countable = [path for lines, path in rows if lines <= budget]
+    return sum(1 for path in countable if path in audited), len(countable), over
+
+
+def percent(done, total):
+    return "n/a" if total == 0 else f"{100 * done // total}%"
+
+
+def progress_line(figures, budget, gain=None, repo=None):
+    done, total, over = figures
+    line = f"Progress: {done} of {total} files audited and unchanged ({percent(done, total)})"
+    if gain is not None:
+        line += f", +{gain} this run"
+    if repo is not None:
+        line += f"; repository: {repo[0]} of {repo[1]} ({percent(repo[0], repo[1])})"
+    line += f"; never auditable (over {budget} lines): {len(over)}"
+    if over:
+        line += " " + ", ".join(over[:MAX_NAMED])
+    return line
+
+
+def check_run(args, blobs):
+    """The first failed check on the agent's report, or None."""
+    candidates = set(read_paths(args.candidates, strip_counts=True))
+    audited = read_paths(args.audited)
+    if len(set(audited)) != len(audited):
+        return "an Audited path is listed twice"
+    for path in audited:
+        if "\t" in path or "\n" in path:
+            return f"an Audited path holds a control character: {path!r}"
+        if path not in candidates:
+            return f"Audited path is not among the Candidates: {path}"
+        if path not in blobs:
+            return f"Audited path is not tracked at the revision: {path}"
+    if len(audited) != args.read_count:
+        return f"Audited holds {len(audited)} paths but Read says {args.read_count}"
+    for path in read_paths(args.finding_files):
+        if path not in audited:
+            return f"a finding's file was not audited: {path}"
+    return None
+
+
+def run_state(args):
+    """Records, blobs and the figures before the run."""
+    records = load_records(args.root)
+    blobs = tree_blobs(args.root, args.revision)
+    return records, blobs, read_listing(args.enumerated)
+
+
+def figures_with(args, records, blobs, rows, repo_rows):
+    audited = audited_paths(records, blobs)
+    scope = tally(rows, args.budget, audited)
+    repo = tally(repo_rows, args.budget, audited) if repo_rows is not None else None
+    return scope, repo
+
+
+def cmd_order(args):
+    rows = parse_listing(sys.stdin.read(), "stdin")
+    audited = audited_paths(load_records(args.root), tree_blobs(args.root, args.revision))
+    first = [f"{n}\t{p}\n" for n, p in rows if p not in audited]
+    last = [f"{n}\t{p}\n" for n, p in rows if p in audited]
+    sys.stdout.write("".join(first + last))
+    return EXIT_OK
+
+
+def gather(args):
+    records, blobs, rows = run_state(args)
+    repo_rows = read_listing(args.repo) if args.repo else None
+    before = figures_with(args, records, blobs, rows, repo_rows)
+    return records, blobs, rows, repo_rows, before
+
+
+def new_pairs(args, blobs):
+    return {(path, blobs[path]) for path in read_paths(args.audited)}
+
+
+def cmd_status(args):
+    records, blobs, rows, repo_rows, before = gather(args)
+    print(progress_line(before[0], args.budget, repo=_repo_pair(before[1])))
+    if args.candidates:
+        failed = check_run(args, blobs)
+        if failed:
+            print(f"Record: not possible — {failed}")
+        else:
+            after = figures_with(args, records | new_pairs(args, blobs), blobs, rows, repo_rows)
+            print(f"Record: +{after[0][0] - before[0][0]} files if recorded")
+    return EXIT_OK
+
+
+def _repo_pair(repo):
+    return None if repo is None else (repo[0], repo[1])
+
+
+def record_target(args):
+    return os.path.join(
+        args.root, RECORDS_DIR, f"{args.at}-{args.revision[:NAME_HEX]}.tsv")
+
+
+def write_new_file(target, content):
+    """Create `target` (and its directory), never replacing a file."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with os.fdopen(os.open(target, flags, 0o644), "w", encoding="utf-8") as handle:
+            handle.write(content)
+    except OSError as err:
+        raise Refused(f"{RECORDS_DIR}: cannot write {os.path.basename(target)} ({err.strerror})") from err
+
+
+def cmd_record(args):
+    if not args.confirm:
+        raise Refused("record needs --confirm: the launcher has not said yes")
+    if not AT_RE.match(args.at):
+        raise Refused(f"--at is not YYYYMMDDTHHMMSSZ: {args.at}")
+    records, blobs, rows, repo_rows, before = gather(args)
+    failed = check_run(args, blobs)
+    if failed:
+        raise Refused(f"not recorded: {failed}")
+    pairs = new_pairs(args, blobs)
+    after = figures_with(args, records | pairs, blobs, rows, repo_rows)
+    gain = after[0][0] - before[0][0]
+    if not pairs:
+        print(progress_line(after[0], args.budget, gain, _repo_pair(after[1])))
+        print("Recorded: nothing to add")
+        return EXIT_OK
+    target = record_target(args)
+    if os.path.lexists(target):
+        raise Refused(f"{RECORDS_DIR}/{os.path.basename(target)} already exists")
+    repo_done = after[1] if after[1] is not None else after[0]
+    header = (f"# oss-audit progress v1 revision={args.revision} scope={args.scope or '.'} "
+              f"recorded={after[0][0]}/{after[0][1]} repository={repo_done[0]}/{repo_done[1]}\n")
+    body = "".join(f"{path}\t{blob}\n" for path, blob in sorted(pairs))
+    write_new_file(target, header + body)
+    print(progress_line(after[0], args.budget, gain, _repo_pair(after[1])))
+    print(f"Recorded: {RECORDS_DIR}/{os.path.basename(target)}")
+    return EXIT_OK
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(prog="progress", description=__doc__.split("\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--root", required=True)
+    common.add_argument("--revision", required=True)
+    sub.add_parser("order", parents=[common])
+    run = argparse.ArgumentParser(add_help=False)
+    run.add_argument("--budget", type=int, required=True)
+    run.add_argument("--enumerated", required=True)
+    run.add_argument("--scope")
+    run.add_argument("--repo")
+    status = sub.add_parser("status", parents=[common, run])
+    record = sub.add_parser("record", parents=[common, run])
+    for parser_with_inputs, needed in ((status, False), (record, True)):
+        parser_with_inputs.add_argument("--candidates", required=needed)
+        parser_with_inputs.add_argument("--audited", required=needed)
+        parser_with_inputs.add_argument("--read-count", type=int, required=needed)
+        parser_with_inputs.add_argument("--finding-files", required=needed)
+    record.add_argument("--at", required=True)
+    record.add_argument("--confirm", action="store_true")
+    return parser
+
+
+def usage_gaps(args):
+    """A usage message when an argument group is half given, else None."""
+    if args.command == "order":
+        return None
+    if bool(args.scope) != bool(args.repo):
+        return "--scope and --repo go together"
+    if args.command == "status":
+        given = [args.candidates, args.audited, args.read_count, args.finding_files]
+        if any(v is not None for v in given) and any(v is None for v in given):
+            return "--candidates, --audited, --read-count and --finding-files go together"
+    return None
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    gap = usage_gaps(args)
+    if gap:
+        parser.error(gap)
+    if not REVISION_RE.match(args.revision):
+        parser.error("--revision is not a full commit id")
+    try:
+        return {"order": cmd_order, "status": cmd_status, "record": cmd_record}[args.command](args)
+    except Refused as refusal:
+        print(f"progress: refused: {refusal}", file=sys.stderr)
+        return EXIT_REFUSED
+
+
+if __name__ == "__main__":
+    sys.exit(main())

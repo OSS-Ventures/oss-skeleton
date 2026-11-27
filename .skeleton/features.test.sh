@@ -641,10 +641,10 @@ PY
     real suites --config "$TMP/no-maestro-project.json" -- "$SPEC_SUITE" "$AUDIT_SUITE"
     check "suites with only maestro off drops neither (must remain allowed)" \
         '[ "$rc" -eq 0 ] && grep -qF "skills/specify/specify.test.sh" "$TMP/out" && grep -qF "spec-audit.test.sh" "$TMP/out"'
-    # oss-audit is prose only: a validator or an evaluation tree coming back would need its own suite and owner.
+    # oss-audit's judgement is prose; its one helper, the progress script, has its own suite. An evaluation tree coming back would need its own owner.
     SUITES_BLOCK=$(awk '/^(HARNESS_SUITES \+=|PROJECT_CHECK =)/ { on = 1 } on { print } on && !/\\$/ { on = 0 }' "$ROOT/.skeleton/harness-suites.mk" "$ROOT/skeleton.mk")
-    check "HARNESS_SUITES names no oss-audit suite" \
-        '! grep -qF "oss-audit" <<<"$SUITES_BLOCK"'
+    check "HARNESS_SUITES names exactly one oss-audit suite, the progress helper's" \
+        '[ "$(grep -cF "oss-audit" <<<"$SUITES_BLOCK")" -eq 1 ] && grep -qF "bash .claude/skills/oss-audit/progress.test.sh" <<<"$SUITES_BLOCK"'
     check "no oss-audit evaluation tree is shipped" \
         '[ ! -e "$ROOT/.skeleton/eval/oss-audit" ]'
     real sizes review
