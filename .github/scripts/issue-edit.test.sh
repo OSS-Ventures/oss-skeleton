@@ -49,7 +49,17 @@ GH
 chmod +x "$BIN/gh"
 export PATH="$BIN:$PATH" FIX
 reset() { rm -rf "$FIX"; mkdir -p "$FIX"; }
-run() { OUT=$("$EDIT" "$@" 2>&1); CODE=$?; }
+# The script reads the module selection at HEAD of its working directory, so every case runs in a fixture git
+# repository: $RUNDIR, with no .skeleton/project.json (every module on) unless a case sets another.
+CATALOGUE=$HERE/../../.skeleton/catalogue.json
+MREV=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["modules"]["maestro"]["rev"])' "$CATALOGUE")
+mkrepo() {  # <dir> [project.json content]: a fresh repository with one commit
+    rm -rf "$1"; mkdir -p "$1"; git -C "$1" init -q; printf x > "$1/f"
+    if [ -n "${2-}" ]; then mkdir -p "$1/.skeleton"; printf '%s\n' "$2" > "$1/.skeleton/project.json"; cp "$CATALOGUE" "$1/.skeleton/catalogue.json"; fi
+    git -C "$1" add -A; git -C "$1" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m base
+}
+RUNDIR=$TMP/rundir; mkrepo "$RUNDIR"
+run() { OUT=$(cd "$RUNDIR" && "$EDIT" "$@" 2>&1); CODE=$?; }
 
 echo "issue-edit"
 
@@ -147,9 +157,15 @@ check "a flag's numeric value naming no running issue: the edit goes through" ed
 reset; echo '[{"number":10,"body":""}]' > "$FIX/running.json"; echo 'not json' > "$FIX/12.parent"; run 12 --add-label x
 check "a parent answer that is not JSON: exit 2" [ "$CODE" = 2 ]
 # gh absent: a PATH holding python3 alone, so no gh further down it can answer.
-mkdir -p "$TMP/nogh"; ln -s "$(command -v python3)" "$TMP/nogh/python3"
-reset; OUT=$(PATH="$TMP/nogh" "$EDIT" 12 --add-label x 2>&1); CODE=$?
+mkdir -p "$TMP/nogh"; ln -s "$(command -v python3)" "$TMP/nogh/python3"; ln -s "$(command -v git)" "$TMP/nogh/git"
+reset; OUT=$(cd "$RUNDIR" && PATH="$TMP/nogh" "$EDIT" 12 --add-label x 2>&1); CODE=$?
 check "gh cannot run: exit 2, not 1" [ "$CODE" = 2 ]
+check "…and it is the gh failure that said so" grep -qF 'could not tell whether a Maestro run holds' <<<"$OUT"
+# git absent: the selection cannot be read, so nothing is edited (fail closed).
+mkdir -p "$TMP/nogit"; ln -s "$(command -v python3)" "$TMP/nogit/python3"
+reset; OUT=$(cd "$RUNDIR" && PATH="$TMP/nogit" "$EDIT" 12 --add-label x 2>&1); CODE=$?
+check "git cannot run: exit 2, nothing edited" [ "$CODE" = 2 ]
+check "…and it names the module selection" grep -qF 'could not read the module selection' <<<"$OUT"
 
 echo "issue-edit --relaunch: cancel and relaunch a running ticket"
 # status <n> <headline>...: the issue's Maestro status comments, oldest first, each as Maestro writes it.
@@ -305,6 +321,42 @@ check "an ordinary edit adding maestro:go is not this check's (must remain allow
 reset; run; check "no argument: usage, exit 2" [ "$CODE" = 2 ]
 reset; run abc; check "a non-number: usage, exit 2" [ "$CODE" = 2 ]
 reset; run --check; check "--check with no number: usage, exit 2" [ "$CODE" = 2 ]
+
+echo "issue-edit: the maestro module selection at HEAD"
+OFFB="{\"version\": 3, \"features\": {\"maestro\": {\"on\": false, \"rev\": $MREV}}}"
+ONB="{\"version\": 3, \"features\": {\"maestro\": {\"on\": true, \"rev\": $MREV}}}"
+no_hold_lookup() { ! grep -q '^issue list\|^pr list\|^issue view\|^api' "$FIX/calls.log"; }
+mkrepo "$RUNDIR" "$OFFB"
+reset; : > "$FIX/list-err"; : > "$FIX/prs-err"; run 12 --body-file b.md
+check "maestro off: the edit /specify makes is logged and exits 0" edited "12 --body-file b.md"
+check "  ...exit 0" [ "$CODE" = 0 ]
+check "  ...with no issue list, pr list, issue view or api call" no_hold_lookup
+reset; run --check 12 13
+check "maestro off, --check: exit 0" [ "$CODE" = 0 ]
+check "  ...no gh call logged" bash -c "[ ! -e '$FIX/calls.log' ]"
+reset; run 12 -R o/r --add-label x
+check "maestro off, -R: refused, exit 1" [ "$CODE" = 1 ]
+check "  ...nothing edited" not_edited
+reset; run 12 https://github.com/other/repo/issues/13 --add-label x
+check "maestro off, another repository's issue URL: refused, exit 1" [ "$CODE" = 1 ]
+check "  ...nothing edited" not_edited
+reset; run 12 https://github.com/acme/widgets/issues/13 --add-label x
+check "maestro off, this repository's issue URL: the edit goes through (must remain allowed)" edited "12 https://github.com/acme/widgets/issues/13 --add-label x"
+reset; run --relaunch 12 --body-file b.md
+check "maestro off, --relaunch: exit 2" [ "$CODE" = 2 ]
+check "  ...naming the maestro module" has "maestro module is off"
+check "  ...nothing edited" bash -c "[ ! -e '$FIX/calls.log' ] || ! grep -q '^issue edit' '$FIX/calls.log'"
+mkrepo "$RUNDIR" "$ONB"
+reset; : > "$FIX/prs-err"; run 12 --body-file b.md
+check "maestro on with the pull request list failing: exit 2 (must remain refused)" [ "$CODE" = 2 ]
+check "  ...nothing edited" not_edited
+reset; echo '[{"number":12,"body":""}]' > "$FIX/running.json"; run 12 --body-file b.md
+check "maestro on, a run holds the issue: refused (must remain refused)" [ "$CODE" = 1 ]
+mkrepo "$RUNDIR" '{"version": 3, "features": {"maestro": {"on": false}}}'
+reset; run 12 --body-file b.md
+check "a maestro entry without rev at HEAD: exit 2" [ "$CODE" = 2 ]
+check "  ...features-unreadable" has "features-unreadable"
+check "  ...nothing edited" bash -c "[ ! -e '$FIX/calls.log' ] || ! grep -q '^issue edit' '$FIX/calls.log'"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
