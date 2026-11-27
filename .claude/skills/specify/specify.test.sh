@@ -799,6 +799,61 @@ check "the decision file supersedes the shared-seam rule without editing it" pin
 check "the old auditor sentence end no longer ends the sentence (must remain refused)" absent "$AUDITOR" 'even if its unit tests use a fixture.'
 check "the auditor's rewritten sentence keeps its start" pin "$AUDITOR" "A lot whose how-to-test or output reads another lot's work is blocked by it even if its unit tests use a fixture, unless"
 
+echo "specify: the skill runs without Maestro"
+# section <file> <heading line>: the lines from the heading to the next level-2 heading, folded to one line.
+section() {
+    awk -v h="$2" '$0 == h { on = 1; print; next } on && /^## / { exit } on { print }' "$1" | tr -s ' \n' ' '
+}
+WM=$(section "$SKILL" '## Without Maestro')
+check "SKILL.md holds exactly one line '## Without Maestro'" eq "$(grep -c '^## Without Maestro$' "$SKILL")" 1
+for token in '.maestro.yml' 'agent-write-boundary' 'agent-migrations' 'integrator' 'agent-ready' 'boundary-refuses' 'migration-dir-' 'issue-edit --relaunch' 'maestro:go'; do
+    check "§ Without Maestro names $token" grep -qF -- "$token" <<<"$WM"
+done
+check "§ Without Maestro says the module adds the steps back when it is on" \
+    grep -qF 'With the maestro module on, every step runs as written' <<<"$WM"
+check "§ Without Maestro keeps the tier and size lines on every change issue (H7)" \
+    grep -qF 'The `Expected minimum reviewer tier` line and the `Expected size` line stay on every change issue whatever the selection' <<<"$WM"
+TIERPARA=$(flat "$PLANNER" | grep -o 'The tier line is exactly.*a decision issue carries none' | sed -n 1p)
+check "the planner's tier paragraph exists (must remain)" test -n "$TIERPARA"
+check "…and names no module (H7)" none "$(grep -o 'maestro' <<<"$TIERPARA")"
+STEP0=$(section "$SKILL" '## 0. Preflight: the run facts')
+for token in 'git show HEAD:.skeleton/project.json' 'HEAD:.skeleton/catalogue.json' 'features selected --config'; do
+    check "step 0 holds $token" grep -qF -- "$token" <<<"$STEP0"
+done
+check "step 0 reads the selection before the write boundary" python3 -I - "$SKILL" <<'PY3'
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+sel = next(i for i, l in enumerate(lines) if "features selected --config" in l)
+wb = next(i for i, l in enumerate(lines) if "agent-write-boundary --print" in l)
+sys.exit(0 if sel < wb else 1)
+PY3
+check "the run facts carry the maestro module line" grep -qF 'maestro module: on' <<<"$STEP0"
+for heading in '## 0. Preflight: the run facts' '## 3. Write the plan, in lots' '## 6. Present the final plan' '## 7. File the issues' '## 9. The filing audit loop' '## 10. Reconcile, then the `maestro:go` question'; do
+    check "$heading points to § Without Maestro" grep -qF '§ Without Maestro' <<<"$(section "$SKILL" "$heading")"
+done
+check "step 10's heading is exactly the renamed one" eq "$(grep -c '^## 10. Reconcile, then the `maestro:go` question$' "$SKILL")" 1
+S10=$(section "$SKILL" '## 10. Reconcile, then the `maestro:go` question')
+MARK='**Only with the maestro module on: the question.**'
+BEFORE=${S10%%"$MARK"*}; AFTER=${S10#*"$MARK"}
+check "step 10 holds the marker line" grep -qF -- "$MARK" <<<"$S10"
+check "step 10 compares before the marker" grep -qF "Before asking, compare each eligible unit's body with the latest answers" <<<"$BEFORE"
+check "step 10 says every filed unit is eligible with the module off, before the marker" grep -qF 'with the maestro module off, every unit this run filed is eligible' <<<"$BEFORE"
+check "…and asks per unit after it" grep -qF 'Ask per delivery unit' <<<"$AFTER"
+check "…and applies only on an explicit yes after it" grep -qF 'Apply it only on an explicit yes' <<<"$AFTER"
+check "…and does not compare after it" none "$(grep -o 'Before asking, compare' <<<"$AFTER")"
+check "the adapter's unasked-labels line holds no maestro:go" none "$(grep 'are the only labels set unasked' "$ADAPTER" | grep 'maestro:go')"
+check "the adapter's reconciliation line is not tied to asking" none "$(grep 'compared with the latest answers' "$ADAPTER" | grep 'is asked on')"
+check "the old adapter phrase is gone (must remain refused)" absent "$ADAPTER" '**`maestro:go` is asked on a body compared with the latest answers**'
+check "the adapter names § Without Maestro" grep -qF '§ Without Maestro' "$ADAPTER"
+check "the adapter keeps its step list (preservation)" grep -qF 'Its steps 0, 1, 2, 6, 7, 9 and 10 are yours exactly as written' "$ADAPTER"
+check "the planner's Who can build a lot names the maestro module" grep -qF 'maestro module' <<<"$(section "$PLANNER" '## Who can build a lot')"
+check "the auditor's agent-ready bullet names the maestro module" grep -qF 'maestro module' <<<"$(flat "$AUDITOR" | grep -o 'The agent-ready claims hold.*Data files land first')"
+check "the filed auditor's project-doc bullet names the maestro module" grep -qF 'maestro module' <<<"$(flat "$FILED" | grep -o 'An incidental project-doc change is routed.*Placeholders are resolved')"
+check "the planner still says a lot is agent-ready only if it passes the write boundary (must remain)" \
+    phrase "$PLANNER" 'A lot is agent-ready only if every file it owns passes the write boundary'
+check "the description holds the module condition on maestro:go" grep -qF 'with the maestro module on' <<<"$(fm "$SKILL" description)"
+check "the description stays within 1024 characters" test "$(fm "$SKILL" description | wc -c)" -le 1025
+
 echo
 echo "specify: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
