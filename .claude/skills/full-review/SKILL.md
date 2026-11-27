@@ -39,7 +39,7 @@ Read it off `git diff --stat main...HEAD` rather than off how much work the chan
 
 A **run** row opens the door: run this skill and say which row opened it. An **offer** row is size alone, where an automatic dual review cost more wall-clock than it found (the oss-skeleton decision history, OSS-Ventures/oss-skeleton docs/decisions.md): say in one sentence that a full review is available, then carry on with the ordinary cycle without waiting for an answer. Tests, fixtures and docs do not count toward the counts: a large test file is not a large risk, and counting it would make the threshold trip on exactly the diffs `AGENTS.md` § Review cycle says to stop reviewing.
 
-**Which tier the Claude side runs at is a separate question from whether this skill runs at all** — `AGENTS.md` § Reviewer tiers answers the first, the doors the second. A full review at Sonnet is still two reviewers and a cross-challenge, which is the whole of what a door buys.
+**Which tier the Claude side runs at is a separate question from whether this skill runs at all** — `AGENTS.md` § Reviewer tiers answers the first where that section is on (else `oss-reviewer` runs at the model its file pins), the doors the second. A full review at Sonnet is still two reviewers and a cross-challenge, which is the whole of what a door buys.
 
 Below every run row the ordinary review cycle (pipeline step 4) is the default, but door three is open: a small diff in the wrong place is exactly what it is for, as long as the report names it ("full review, door three — this is the auth path").
 
@@ -73,11 +73,11 @@ git diff --stat <base>...HEAD
 
 Concurrency is the point; two tool calls in a single message, never sequentially.
 
-**The Claude review** — the `oss-reviewer` agent, at the tier `AGENTS.md` § Reviewer tiers gives this diff. Its frontmatter pins `opus`, so Opus needs no override and Sonnet is an explicit one:
+**The Claude review** — the `oss-reviewer` agent, at the tier `AGENTS.md` § Reviewer tiers gives this diff where that section is on, else at the model its frontmatter pins. That pin is `opus`, so Opus needs no override and Sonnet is an explicit one:
 
 ```
 Agent(subagent_type: "oss-reviewer", prompt: "<scope + file list + what the branch is trying to do>")
-Agent(subagent_type: "oss-reviewer", model: "sonnet", prompt: "<same>")   # presentation front-end, or a mechanical diff
+Agent(subagent_type: "oss-reviewer", model: "sonnet", prompt: "<same>")   # only where § Reviewer tiers is on: presentation front-end, or a mechanical diff
 ```
 
 **Where `oss-reviewer` is not installed** (the review module is off: `.claude/agents/oss-reviewer.md` is absent), run a `general-purpose` agent on Opus instead, here and wherever the skill says `oss-reviewer` below. Its prompt carries the scope and file list, what the branch is trying to do, `AGENTS.md` § Conventions and § Security, and `docs/review-gate.md`, which it reads whole before it reports, and the instruction to flag any weakened or deleted test assertion:
@@ -86,7 +86,7 @@ Agent(subagent_type: "oss-reviewer", model: "sonnet", prompt: "<same>")   # pres
 Agent(subagent_type: "general-purpose", model: "opus", prompt: "<scope + file list + what the branch is trying to do + AGENTS.md § Conventions and § Security + read docs/review-gate.md whole before reporting + flag any weakened or deleted test assertion>")
 ```
 
-An assembled lot diff is Opus whatever its lots ran at — a composition defect is the one no lot review could have seen. **Name the tier you ran in the report**; a review whose model is not stated cannot be weighed.
+An assembled lot diff is Opus whatever its lots ran at — a composition defect is the one no lot review could have seen. **Name the model you ran in the report**; a review whose model is not stated cannot be weighed.
 
 **Codex review** — `.claude/bin/codex-run`, the repo's only Codex entry point (`AGENTS.md` § Codex, and `docs/codex.md` for the flags it pins):
 
@@ -118,7 +118,7 @@ Batch per side, not per finding: one call carrying that side's whole list. Both 
 **Codex findings → the Claude reviewer:**
 
 ```
-Agent(subagent_type: "oss-reviewer" (or the §2 fallback), model: <same tier as §2>, prompt: "Refute each of these findings against the real code. For each: quote the code that confirms or refutes it, and state a concrete failure (inputs/state → wrong output) or say there is none. Default to REFUTED when uncertain. <findings>")
+Agent(subagent_type: "oss-reviewer" (or the §2 fallback), model: <same model as §2>, prompt: "Refute each of these findings against the real code. For each: quote the code that confirms or refutes it, and state a concrete failure (inputs/state → wrong output) or say there is none. Default to REFUTED when uncertain. <findings>")
 ```
 
 **Claude findings → Codex** — `ask` is correct here (a free-form claim, not a diff review); it forces `--sandbox read-only`:

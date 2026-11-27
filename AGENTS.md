@@ -377,13 +377,10 @@ every change, naming each destroy and replace** (`docs/guards.md` § Infrastruct
 
 ## Sub-agents `[Claude Code]`
 
-Capability tiers, not model names: fan-out and build to the cheapest model that works, plan and judgement to the most capable (`docs/pipeline.md` § Sub-agents).
-
-- The pick per step (research, plan, build): `docs/pipeline.md` § Sub-agents.
 - Review (step 4): **never the agent that built it**; `oss-reviewer`, with Codex under `full-review`. <!-- module:codex -->
 - Review (step 4): **never the agent that built it**; `oss-reviewer` on every diff. <!-- module:review+!codex -->
 
-**Build is delegated** to a **Sonnet** sub-agent, except a one-line or mechanical edit; the main agent holds the plan, the seams, the diff and the decisions.
+**Build is delegated** to a sub-agent, except a one-line or mechanical edit; the main agent holds the plan, the seams, the diff and the decisions.
 One sub-agent **per lot**, **a wave spawned in a single message**. <!-- module:lots -->
 
 <!-- /module -->
@@ -392,7 +389,8 @@ One sub-agent **per lot**, **a wave spawned in a single message**. <!-- module:l
 **The review runs in a sub-agent; the judgement around it does not.** The
 main agent decides **which depth** (§ full-review's to say), <!-- module:codex -->
 main agent decides <!-- module:!codex -->
-**which tier**, **which findings survive** and **whether another cycle is owed**; the builder never reviews its own slice (`docs/standards.md` § The review runs in a sub-agent).
+**which tier**, <!-- module:model-routing -->
+**which findings survive** and **whether another cycle is owed**; the builder never reviews its own slice (`docs/standards.md` § The review runs in a sub-agent).
 <!-- /module -->
 <!-- module:pipeline -->
 
@@ -400,6 +398,14 @@ main agent decides <!-- module:!codex -->
 
 **Delegate work whose output is the work, not a claim about work**: never the commits, pushes and PRs (a code-writing sub-agent's own narrative-free commit, in its own worktree, aside), nor running the gate and reporting what it printed (`docs/pipeline.md` § What is not worth delegating).
   **A lot commit is outside this** (step 2). <!-- module:lots -->
+<!-- /module -->
+<!-- module:model-routing -->
+
+## Model routing `[Claude Code]`
+
+Capability tiers, not model names: fan-out and build to the cheapest model that works, plan and judgement to the most capable; the pick per task: `docs/pipeline.md` § The pick per task.
+
+**Build runs on a Sonnet sub-agent**, except a one-line or mechanical edit.
 <!-- /module -->
 <!-- module:review -->
 
@@ -415,7 +421,8 @@ finds something → freeze → docs → gate (§ Gate).
 <!-- /module -->
 <!-- module:review+lots -->
 
-**Two budgets, and they do not share.** Each lot gets **one review, once**, before it merges, at its tier; its fixes buy no second pass.
+**Two budgets, and they do not share.** Each lot gets **one review, once**, before it merges, at its tier; its fixes buy no second pass. <!-- module:model-routing -->
+**Two budgets, and they do not share.** Each lot gets **one review, once**, before it merges; its fixes buy no second pass. <!-- module:!model-routing -->
 The assembled diff gets **`full-review` on Opus, always**, then at most two more cycles, each owed by the re-review rule. <!-- module:codex -->
 The assembled diff gets **the ordinary cycle on Opus, always**, three cycles at most. <!-- module:!codex -->
 **Neither budget is spent from the other**; the integrator, not the builder, fixes what a review finds. **A lot's review is given the worktree's absolute path and the lot's base commit, and a lot whose review never finishes does not merge.** Procedure: `docs/standards.md` § Review budgets.
@@ -434,6 +441,8 @@ not a cycle. Say which model actually ran.
 **Hitting the cap is never silent**: it writes a named residual into the PR's `## Limitations`; an unresolved finding on a security boundary does not land.
 
 Every finding is a claim to verify; accept no fix that weakens a test or a guard (`docs/standards.md` § Review cycle).
+<!-- /module -->
+<!-- module:review+model-routing -->
 
 ### Reviewer tiers
 
