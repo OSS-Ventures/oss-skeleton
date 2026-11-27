@@ -123,6 +123,10 @@ need_features = $(if $(findstring __FEATURES_ERROR__,$(SKELETON_FEATURES)),@pyth
 # need_module <slug>: a target that belongs to one module refuses while it is off.
 need_module = $(if $(call module_on,$(1)),,@printf '%s\n' 'make $@ is off here: module `$(1)` is deselected in .skeleton/project.json (docs/sync.md § Modules)' >&2; exit 1)
 
+# need_any_module <slug>…: a target two or more modules share refuses only while every one of them
+# is off, naming each (.skeleton/features reads this spelling into the meaning of every slug it lists).
+need_any_module = $(if $(strip $(foreach m,$(1),$(call module_on,$(m)))),,@printf '%s\n' 'make $@ is off here: every module of `$(strip $(1))` is deselected in .skeleton/project.json (docs/sync.md § Modules)' >&2; exit 1)
+
 # The gate is attested (gate-attest) only when the whole of it truly ran: the
 # project's own PARALLEL, not one overridden by the environment (-e), no variable
 # at all on the command line (MAKEOVERRIDES: `COVERAGE_MIN=0` reaches the project's
@@ -244,7 +248,7 @@ NO_DOCKER_MSG = Docker not available: make all will refuse here (harness-linux n
 # (.skeleton/catalogue.json says which module owns what).
 DOCTOR_GUARDS = grep -q "block-secret-dump.py" .claude/settings.json 2>/dev/null || { echo "✗ .claude/settings.json does not register .claude/hooks/block-secret-dump.py — the secret-dump guard is installed and inert (docs/secret-dump-guard.md)"; fail=1; };
 DOCTOR_MAESTRO_CONFIG = python3 .github/scripts/maestro-config-check --doctor || fail=1;
-DOCTOR_MAESTRO_SPEC = python3 .github/scripts/spec-check --doctor || fail=1;
+DOCTOR_SPEC_CHECK = python3 .github/scripts/spec-check --doctor || fail=1;
 DOCTOR_CODEX = .claude/bin/codex-run check >/dev/null 2>&1 || { echo "✗ codex: $$(.claude/bin/codex-run check 2>&1 | tail -1) — codex-run and the plan gate cannot run (docs/codex.md § The version floor)"; fail=1; };
 DOCTOR_CODEGRAPH = [ -d .codegraph ] || echo "· codegraph init not run — pipeline step 0 falls back to grep";
 DOCTOR_TERRAFORM = .claude/bin/tf-apply check >/dev/null 2>&1 || echo "· terraform or a sha256 tool missing — § Applying cannot run here";
@@ -294,7 +298,7 @@ doctor:
 	$(DOCTOR_SCHEMA) \
 	$(if $(call module_on,maestro),$(DOCTOR_MAESTRO_CONFIG)) \
 	if [ -e .skeleton/settings-lift ] || [ -L .skeleton/settings-lift ]; then lifted=$$(.skeleton/settings-merge --lifted .skeleton/required-settings.json .skeleton/settings-lift $$([ -f .claude/settings.json ] && echo .claude/settings.json) 2>&1); lrc=$$?; if [ $$lrc -eq 3 ]; then echo "✗ .claude/settings.json could not be read to compare with the lift list: $$lifted"; fail=1; lifted=; elif [ $$lrc -ne 0 ]; then echo "✗ .skeleton/settings-lift: $$lifted"; fail=1; lifted=; fi; [ -z "$$lifted" ] || printf '%s\n' "$$lifted" | awk -F'\t' '{ printf "· lifted by .skeleton/settings-lift (the project decided this path is safe; applies to every matching path on this machine): %s", $$1; if ($$2 == "held") printf " — lifted, but still held in .claude/settings.json — delete it by hand to take effect"; printf "\n" }'; fi; \
-	$(if $(call module_on,maestro),$(DOCTOR_MAESTRO_SPEC)) \
+	$(if $(or $(call module_on,specify),$(call module_on,maestro)),$(DOCTOR_SPEC_CHECK)) \
 	$(if $(call module_on,codex),$(DOCTOR_CODEX)) \
 	$(if $(FEATURES_PRESENT),$(DOCTOR_FEATURES)) \
 	[ -z "$(UNFILLED_IN_GATE)" ] || echo "· gate targets still unfilled: $(UNFILLED_IN_GATE) — make all is red until they are"; \
@@ -479,7 +483,7 @@ artifact-port-browser:
 ## read-only, audits HEAD of this checkout, or the commit ref names (.github/scripts/spec-check)
 spec-check:
 	$(need_features)
-	$(call need_module,maestro)
+	$(call need_any_module,specify maestro)
 	@.github/scripts/spec-check $(if $(ref),--ref "$(ref)") "$(issue)"
 
 ## check-docs: fail on a relative markdown link to a file that does not exist

@@ -78,11 +78,11 @@ except subprocess.TimeoutExpired:
 # The module selection, through a stand-in for .skeleton/features with the
 # same interface: `selected` prints the on slugs, core first, or fails with
 # nothing on stdout; `check` prints its refusal on stderr; `suites -- <entry>…`
-# prints the entries shell-quoted, minus the specify suite when maestro is off.
+# prints the entries shell-quoted, minus the specify suite when specify is off.
 # The stub reads the selection from .skeleton/stub-selected — the word ERROR
 # makes `selected` and `check` fail — and fails `check` alone, with the file's
 # text, while .skeleton/stub-check-fails exists.
-ALL_ON='core pipeline conventions tdd review codex lots maestro guards terraform post-deploy agents-eval artifact-port codegraph ecc'
+ALL_ON='core pipeline conventions tdd review codex lots specify maestro guards terraform post-deploy agents-eval artifact-port codegraph ecc'
 off_list() {  # off_list <slug>…: ALL_ON without them
     local s out=
     for s in $ALL_ON; do case " $* " in *" $s "*) ;; *) out="$out $s" ;; esac; done
@@ -111,7 +111,7 @@ elif cmd == "check":
         sys.exit(1)
 elif cmd == "suites":
     entries = sys.argv[sys.argv.index("--") + 1:]
-    if "maestro" not in state:
+    if "specify" not in state:
         entries = [e for e in entries if ".claude/skills/specify/" not in e]
     print(" ".join(shlex.quote(e) for e in entries))
 else:
@@ -792,6 +792,18 @@ if [ "$rc" = 0 ] && grep -q "clone is set up" <<<"$out"; then
     inner "$TMP/hooked-spec" doctor
     check "doctor notes a committed project spec checker as a · line and still passes" \
         '[ "$rc" = 0 ] && grep -q "^· project spec checker: .skeleton/project-spec-check$" <<<"$out"'
+    features_stub "$TMP/hooked-spec"
+    for on in "specify" "maestro"; do
+        select_modules "$TMP/hooked-spec" "core $on"
+        inner "$TMP/hooked-spec" doctor
+        check "doctor with only $on on shows the project spec checker line" \
+            '[ "$rc" = 0 ] && grep -q "^· project spec checker: .skeleton/project-spec-check$" <<<"$out"'
+    done
+    select_modules "$TMP/hooked-spec" "core pipeline"
+    inner "$TMP/hooked-spec" doctor
+    check "doctor with specify and maestro both off omits the project spec checker line" \
+        '! grep -q "project spec checker" <<<"$out"'
+    rm -f "$TMP/hooked-spec/.skeleton/features" "$TMP/hooked-spec/.skeleton/stub-selected"
     (cd "$TMP/hooked-spec" && rm .skeleton/project-spec-check && ln -s /bin/true .skeleton/project-spec-check \
         && git add -A && git -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -qm link)
     inner "$TMP/hooked-spec" doctor
@@ -1175,18 +1187,23 @@ chmod +x "$TMP/features/.claude/bin/lot" "$TMP/features/.claude/bin/agents-eval"
 inner "$TMP/features" -s harness HARNESS_RUN="$TMP/launch/count"
 check "every module on: make harness launches exactly the $listed suites HARNESS_SUITES lists" \
     '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$listed" ]'
+select_modules "$TMP/features" "$(off_list specify)"
+inner "$TMP/features" -s harness HARNESS_RUN="$TMP/launch/count"
+check "specify off: make harness launches one suite entry fewer, the specify suite" \
+    '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$((listed - 1))" ] && ! grep -q "skills/specify/" <<<"$out"'
 select_modules "$TMP/features" "$(off_list maestro)"
 inner "$TMP/features" -s harness HARNESS_RUN="$TMP/launch/count"
-check "maestro off: make harness launches one suite entry fewer, the specify suite" \
-    '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$((listed - 1))" ] && ! grep -q "skills/specify/" <<<"$out"'
+check "maestro off: make harness launches every listed suite (must remain allowed)" \
+    '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$listed" ] && grep -q "skills/specify/" <<<"$out"'
+select_modules "$TMP/features" "$(off_list specify)"
 check "…and an entry holding spaces, && and quotes reaches the launcher as one argument (must remain)" \
     'grep -qx "bash -n .claude/hooks/dangerous-actions-blocker.sh && bash -n .claude/hooks/plan-challenge-gate.sh" <<<"$out"'
 # The module filter drops the skeleton's suites an off module owns, never a suite the project appended.
 cp -R "$TMP/features" "$TMP/features_own"
 printf 'include skeleton.mk\nPARALLEL = a\nHARNESS_SUITES += "bash .claude/skills/specify/own.sh"\n%s' "$TARGETS" > "$TMP/features_own/Makefile"
-select_modules "$TMP/features_own" "$(off_list maestro)"
+select_modules "$TMP/features_own" "$(off_list specify)"
 inner "$TMP/features_own" -s harness HARNESS_RUN="$TMP/launch/count"
-check "maestro off: a project's own suite naming an off module's path is still launched, the skeleton's specify suite dropped (must remain allowed)" \
+check "specify off: a project's own suite naming an off module's path is still launched, the skeleton's specify suite dropped (must remain allowed)" \
     '[ "$rc" = 0 ] && grep -qx "bash .claude/skills/specify/own.sh" <<<"$out" && ! grep -q "specify.test.sh" <<<"$out" && [ "$(wc -l <<<"$out" | tr -d " ")" = "$listed" ]'
 select_modules "$TMP/features" ERROR
 inner "$TMP/features" -s harness HARNESS_RUN="$TMP/launch/count"
@@ -1201,7 +1218,7 @@ check "…and so does a gated target, before it asks which module it needs" \
 
 # Gated targets: each refuses while its module is off, naming the module, and
 # runs while it is on.
-for spec in "lot|lots|name=x n=1" "lot-list|lots|" "lot-remove|lots|name=x" "agents-eval|agents-eval|" "spec-check|maestro|issue=1"; do
+for spec in "lot|lots|name=x n=1" "lot-list|lots|" "lot-remove|lots|name=x" "agents-eval|agents-eval|"; do
     IFS='|' read -r target slug args <<<"$spec"
     select_modules "$TMP/features" "$(off_list "$slug")"
     # shellcheck disable=SC2086
@@ -1213,6 +1230,20 @@ for spec in "lot|lots|name=x n=1" "lot-list|lots|" "lot-remove|lots|name=x" "age
     inner "$TMP/features" -s "$target" $args
     check "$slug on: make $target runs (must remain allowed)" '[ "$rc" = 0 ] && grep -q "^ran-" <<<"$out"'
 done
+# spec-check belongs to two modules: it refuses only while both are off, naming both.
+for on in "specify" "maestro" "specify maestro"; do
+    select_modules "$TMP/features" "core $on"
+    inner "$TMP/features" -s spec-check issue=1
+    check "only $on on: make spec-check runs (must remain allowed)" '[ "$rc" = 0 ] && grep -q "^ran-spec-check" <<<"$out"'
+done
+select_modules "$TMP/features" "$ALL_ON"
+inner "$TMP/features" -s spec-check issue=1
+check "every module on: make spec-check runs (must remain allowed)" '[ "$rc" = 0 ] && grep -q "^ran-spec-check" <<<"$out"'
+select_modules "$TMP/features" "$(off_list specify maestro)"
+inner "$TMP/features" -s spec-check issue=1
+check "specify and maestro both off: make spec-check refuses, naming both modules, and runs nothing" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "make spec-check is off here" <<<"$out" && grep -qF "specify" <<<"$out" && grep -qF "maestro" <<<"$out" && ! grep -q "^ran-" <<<"$out"'
+select_modules "$TMP/features" "$ALL_ON"
 # artifact-port-browser: the module's browser suite, outside every gate. Off, it
 # says so and exits 0 (nothing to run); on, it runs the module's collect suite
 # and surfaces its failure.
