@@ -98,9 +98,12 @@ and every enforcement file exists. The scan covers the root and nested
 instruction files, `.claude/rules/`, `.claude/skills/`, `.agents/skills/` and
 the agents, and a pointer written `<path> § <heading>` resolves only against
 that file's headings. In the skeleton's source, and a template copy until its first sync, it also fails any
-tracked file outside `.skeleton/maestro/` that names a project listed in
-`.skeleton/downstream-names` (word match, case-insensitive); a missing or empty
-list fails too, so the guard cannot switch itself off. In a synced project — a tree with a `.skeleton/lock`,
+tracked file outside `.skeleton/maestro/` that names a project listed in the
+clone's own list, `<git-common-dir>/info/downstream-names` (word match,
+case-insensitive), which sits inside `.git` and is never committed. No list
+prints `docs-check: no downstream-names list at <path>, the downstream-name check skipped`
+(CI and outside contributors have none); an empty list fails, and so does a
+tracked `.skeleton/downstream-names`. In a synced project — a tree with a `.skeleton/lock`,
 which the skeleton and an unsynced template copy never have — only the
 skeleton's own pointers are judged: those of the files `.skeleton/manifest`
 marks owned, read through `owned-files --manifest`, and of `AGENTS.md`'s
