@@ -161,8 +161,9 @@ behaviour, not a setting to copy:
   content is refused: it
   belongs on the lot that fixes the bug.
 - **The body is frozen when `maestro:go` lands**, so an edit during the run is
-  never read. `/specify` edits through `.github/scripts/issue-edit`, which
-  refuses while the issue, its parent or an epic listing it carries the label,
+  never read. `.github/scripts/issue-edit` is the `specify` module's tool, which
+  ships whether or not `specify` is on, and `/specify` uses it where it is
+  installed; it refuses while the issue, its parent or an epic listing it carries the label,
   and says how to proceed: wait for the run, or `/maestro stop`.
 - **A running ticket is changed by cancel and relaunch, never by a follow-up
   issue**, and only once the human approves it. This is the **live run** case,

@@ -3,7 +3,7 @@
   "modules": {
     "pipeline": {
       "rev": 2,
-      "meaning": "d6997abff8cec0201b49b4a5dda75193a23bb9c36a435ed107a83b03935a5990",
+      "meaning": "7d5c9760c3a85eb89c4fc2ed91bada604eeed682cfdafc17e67ef088199b8bdd",
       "name_fr": "Pipeline",
       "accroche": "le chemin de chaque changement",
       "c_est_quoi": "une marche à suivre fixe pour tout changement : chercher ce qui existe, planifier, construire, faire relire, valider, ouvrir une demande de fusion (PR), livrer. Chaque PR et chaque ticket commence par un court récap en français simple.",
@@ -261,20 +261,20 @@
         "weak": []
       }
     },
-    "maestro": {
+    "specify": {
       "rev": 1,
-      "meaning": "29d87d07aa264a294553c13c6a85d147ec659e7f050d12dea1667108f7868a6f",
-      "name_fr": "Maestro et /specify",
-      "accroche": "des tickets que des agents construisent seuls",
-      "c_est_quoi": "Maestro est un service qui prend un ticket GitHub validé et le fait construire par des agents, jusqu'à une PR qu'un humain fusionne, ou que Maestro fusionne seul quand l'humain a aussi posé `maestro:merge`. La commande `/specify` transforme une idée en plan, puis en tickets au format que Maestro accepte.",
-      "installe": "la compétence `/specify` et ses agents, les contrôles des tickets (`make spec-check`), le fichier `.maestro.yml` qui dit ce qu'un agent a le droit de modifier.",
-      "exemple": "`/specify` transforme une idée en tickets au bon format ; `make spec-check` refuse un ticket mal formé ; `.maestro.yml` liste ce qu'un agent a le droit de modifier (`write_paths`).",
-      "quotidien": "un plan validé devient des tickets, puis des PR, sans ressaisie. Exemple : vous posez l'étiquette `maestro:go` sur un ticket, et une PR arrive.",
-      "si_non": "les tickets s'écrivent à la main et rien n'est construit automatiquement ; le fichier `.maestro.yml` reste à vous s'il existe.",
-      "cout": "un `.maestro.yml` à remplir, des tickets au format attendu",
-      "benefice": "moins de travail manuel entre la décision et la PR.",
+      "meaning": "505f96490aa6694774ac0bbc6bb3e4bb948f6d0389f27b4c39186c3267b093a0",
+      "name_fr": "Specify",
+      "accroche": "de l'idée aux tickets, avec ou sans Maestro",
+      "c_est_quoi": "la commande `/specify` transforme une idée en plan discuté avec vous, challengé et audité, puis en tickets GitHub au format que Maestro accepte. Elle marche sans Maestro ; quand le module Maestro est actif, elle propose en plus l'étiquette `maestro:go` sur les tickets déposés.",
+      "installe": "la compétence `/specify` et ses quatre agents, les contrôles des tickets (`make spec-check`), l'outil qui modifie un ticket déposé et le lecteur du format des tickets.",
+      "exemple": "`/specify` transforme une idée en tickets au bon format ; `make spec-check` refuse un ticket mal formé ; avec Maestro actif, elle demande aussi si vous posez `maestro:go`.",
+      "quotidien": "un plan validé devient des tickets bien formés, sans ressaisie. Exemple : vous décrivez une fonctionnalité, et des tickets prêts à construire arrivent sur GitHub.",
+      "si_non": "les tickets s'écrivent à la main ; les contrôles de tickets restent livrés, inutilisés.",
+      "cout": "quelques agents de plus à charger, des tickets au format attendu",
+      "benefice": "des tickets complets et vérifiés avant que quelqu'un ne construise dessus.",
       "recommande": true,
-      "recommande_pourquoi": "si le projet est relié à Maestro.",
+      "recommande_pourquoi": "parce que des tickets bien formés servent à tout projet, avec ou sans Maestro.",
       "default": true,
       "requires": [],
       "maestro": "no",
@@ -286,19 +286,10 @@
         ".claude/agents/oss-spec-auditor.md",
         ".claude/agents/oss-spec-filed-auditor.md",
         ".claude/agents/oss-spec-extractor.md",
-        ".github/agent-write-boundary*",
         ".github/agent-issue-brief*",
-        ".github/agent-migration-check*",
-        ".github/agent-migration-renumber*",
         ".github/scripts/issue-edit*",
-        ".github/scripts/maestro-config-check*",
         ".github/scripts/spec-audit*",
         ".github/scripts/spec-check*",
-        ".skeleton/maestro/",
-        "docs/agent-loop.md",
-        "docs/maestro.md",
-        ".maestro.yml",
-        ".github/agent-migrations",
         ".skeleton/project-spec-check"
       ],
       "active": [
@@ -309,6 +300,52 @@
         ".claude/agents/oss-spec-filed-auditor.md",
         ".claude/agents/oss-spec-extractor.md"
       ],
+      "prefill": {
+        "strong": [
+          {
+            "kind": "maestro-filled",
+            "signal_fr": ".maestro.yml rempli"
+          }
+        ],
+        "weak": [
+          {
+            "kind": "path",
+            "path": ".claude/skills/specify/",
+            "signal_fr": ".claude/skills/specify/ présent"
+          }
+        ]
+      }
+    },
+    "maestro": {
+      "rev": 2,
+      "meaning": "ab66201604a48e660993ad68acec7e8142c511e811fa01b45d70f7e922c3603d",
+      "name_fr": "Maestro",
+      "accroche": "des tickets que des agents construisent seuls",
+      "c_est_quoi": "Maestro est le service de construction interne d'OSS Ventures, que le squelette atteint comme un service de construction externe compatible : il prend un ticket GitHub validé et le fait construire par des agents, jusqu'à une PR qu'un humain fusionne, ou que Maestro fusionne seul quand l'humain a aussi posé `maestro:merge`.",
+      "installe": "le fichier `.maestro.yml` qui dit ce qu'un agent a le droit de modifier, la vérification de cette limite d'écriture, les migrations et la documentation de la boucle d'agents.",
+      "exemple": "`.maestro.yml` liste ce qu'un agent a le droit de modifier (`write_paths`) ; vous posez l'étiquette `maestro:go` sur un ticket, et une PR arrive.",
+      "quotidien": "un ticket validé devient une PR, sans ressaisie. Exemple : vous posez l'étiquette `maestro:go` sur un ticket, et une PR arrive.",
+      "si_non": "rien n'est construit automatiquement ; le fichier `.maestro.yml` reste à vous s'il existe, et `/specify` marche sans lui.",
+      "cout": "un `.maestro.yml` à remplir, des tickets au format attendu",
+      "benefice": "moins de travail manuel entre la décision et la PR.",
+      "recommande": false,
+      "recommande_pourquoi": "seulement utile avec un service de construction compatible.",
+      "default": false,
+      "requires": [],
+      "maestro": "no",
+      "rules": [],
+      "files": [
+        ".github/agent-write-boundary*",
+        ".github/agent-migration-check*",
+        ".github/agent-migration-renumber*",
+        ".github/scripts/maestro-config-check*",
+        ".skeleton/maestro/",
+        "docs/agent-loop.md",
+        "docs/maestro.md",
+        ".maestro.yml",
+        ".github/agent-migrations"
+      ],
+      "active": [],
       "prefill": {
         "strong": [
           {

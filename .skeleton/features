@@ -230,8 +230,9 @@ def settings_block(root, slug):
 
 def make_lines(root, slug):
     """skeleton.mk's lines gated on the module: `$(call module_on,<slug>)`, `$(call need_module,<slug>)`
-    or `filter <slug>,…` — every spelling skeleton.mk uses, so none escapes the meaning hash."""
-    gate = re.compile(r"(?:module_on|need_module|filter)[ ,]+%s(?=[ ,)]|$)" % re.escape(slug))
+    or `filter <slug>,…`, or `need_any_module <slug> <slug>…` whose list holds the slug — every spelling
+    skeleton.mk uses, so none escapes the meaning hash."""
+    gate = re.compile(r"(?:(?:module_on|need_module|filter)[ ,]+|need_any_module,(?:[a-z][a-z0-9-]* )*)%s(?=[ ,)]|$)" % re.escape(slug))
     return [line.strip() for line in _read_lines(os.path.join(root, "skeleton.mk")) if gate.search(line)]
 
 

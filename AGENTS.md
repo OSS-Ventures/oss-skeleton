@@ -26,8 +26,8 @@ Every value the skeleton's rules leave to the project lives here, and only here
 - **Infrastructure doc**: `<docs/infrastructure.md>` — managed where, deploy, rollback <!-- module:terraform -->
 - **Operational gotchas**: `<docs/operational-gotchas.md>` — states that look green while broken (a gate passing over skipped tests, a stale cache, a service that answers but is misconfigured), each with how to notice it and the remedy
 - **E2E suite**: `<command, where it runs (CI job or nightly), and its quarantine list>` <!-- module:tdd -->
-- **Spec checker**: `<what .skeleton/project-spec-check enforces on a lot body; the keyword how-to-test: required makes ## How to test mandatory for a lot that changes behaviour>` <!-- module:maestro -->
-- **Delivery sizing**: `<minutes per task kind, this project's own estimates>` — what `Expected size` is estimated from; the limits themselves are the `delivery` block of `.skeleton/project.json` <!-- module:maestro -->
+- **Spec checker**: `<what .skeleton/project-spec-check enforces on a lot body; the keyword how-to-test: required makes ## How to test mandatory for a lot that changes behaviour>` <!-- module:specify -->
+- **Delivery sizing**: `<minutes per task kind, this project's own estimates>` — what `Expected size` is estimated from; the limits themselves are the `delivery` block of `.skeleton/project.json` <!-- module:specify -->
 - **Full-review doors**: `<default (three doors) | no door 3; offer: size rows, new module or public interface; run: <extra paths>; bot review: cross-family>` — how this project narrows § full-review's doors; it overrides the three doors of the block above for this project <!-- module:codex -->
 - **Demo data**: `<the seed command and the data How-to-test steps run against>`
 - **Accepted unverifiable action orgs**: `<none | the orgs listed in .skeleton/project.json action_pins.accepted_unverifiable, each with who accepted it and when — an accepted risk: every repo and tag of that org goes uncompared in CI (docs/project-json.md § Getting a uses SHA)>`
@@ -145,15 +145,16 @@ Codex challenges the plan first (§ Plan challenge). <!-- module:codex -->
 **Every issue and PR body opens with a plain French recap, then carries all its detail in English only.** <!-- rule:pr-body-recap-three-sections -->
 Its very first line is `## Récap en français`; anything a human must act on, or a residual risk that matters, also goes under « À savoir ». The labels and the grammar: `.claude/skills/land/SKILL.md` § The recap.
 <!-- /module -->
-<!-- module:maestro -->
+<!-- module:specify -->
 
-**A feature built in lots goes through `/specify`**, which asks before `maestro:go`.
+**A feature built in lots goes through `/specify`**. <!-- module:!maestro -->
+**A feature built in lots goes through `/specify`**, which asks before `maestro:go`. <!-- module:maestro -->
 <!-- /module -->
 <!-- module:pipeline -->
 
 **A medium or large feature gets a GitHub issue once its plan is settled —
-signed off — <!-- module:!maestro -->
-signed off, or under `/specify` decided while brainstorming — <!-- module:maestro -->
+signed off — <!-- module:!specify -->
+signed off, or under `/specify` decided while brainstorming — <!-- module:specify -->
 and that is where its plan lives.** A fix or a small feature does not: its PR body is the whole record. When to open one, and its `## Tasks` checklist: `docs/pipeline.md` § 1. Spec.
 <!-- /module -->
 <!-- module:lots -->
@@ -227,8 +228,9 @@ no issue-reference footer.
 `gh pr create --draft --body-file <file>`, never inline `--body`: English title, French recap, then the English detail with `## Next steps`, `## What you need to know` and `## Limitations`, each written out even when "None". Marked ready once (`land`): `.claude/skills/land/SKILL.md` § 9. The PR.
 
 `.github/scripts/recap.py` is the grammar, mirrored by Maestro's own check.
-It is enforced by `make spec-check` on issues and by `/specify` before it files. <!-- module:maestro -->
-`recap.py --profile <pr|issue|epic> <file>` checks a body before it is filed. <!-- module:!maestro -->
+It is enforced by `make spec-check` on issues and by `/specify` before it files. <!-- module:specify -->
+It is enforced by `make spec-check` on issues; `recap.py --profile <pr|issue|epic> <file>` checks a body before it is filed. <!-- module:maestro+!specify -->
+`recap.py --profile <pr|issue|epic> <file>` checks a body before it is filed. <!-- module:!specify+!maestro -->
 <!-- /module -->
 
 ### 10. Land
@@ -479,7 +481,9 @@ The ordinary single-reviewer cycle is the default. **Three doors:** <!-- rule:fu
 
 ## Autonomous agent
 
-**The `maestro:go` label authorises the issue body as it stands**: Maestro builds a pull request and merges it only on `maestro:merge` too (`docs/agent-loop.md`); `/specify` asks first. **A run has no human to answer**: a step that waits for one stops the run there (`docs/agent-loop.md` § Unattended runs).
+**The `maestro:go` label authorises the issue body as it stands**: Maestro builds a pull request and merges it only on `maestro:merge` too (`docs/agent-loop.md`).
+`/specify` asks first. <!-- module:specify -->
+**A run has no human to answer**: a step that waits for one stops the run there (`docs/agent-loop.md` § Unattended runs).
 
 ### Before a bot pull request merges
 
