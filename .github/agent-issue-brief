@@ -20,6 +20,7 @@ rather than each other. Stdlib only. The only I/O is fold() loading
   expected_size(body)             ((minutes, lines), None) from the `Expected size` line, or (None, (code, message))
   size_findings(...)              the size line's refusals and warnings for one body, against the project's limits
   delivery_limits(ref)            (limits, warning or None) read at a commit; I/O: git, python3
+  maestro_selected(ref)           whether the `maestro` module is on at a commit; I/O: git, python3
   migration_dirs(ref)             the migration directories .github/agent-migrations configures at a commit; I/O: git
   task_hints(epic_body)           {issue: hint} from the epic's `## Tasks`
   listed_refs(body, repo)         every same-repository number a `## Tasks` item references
@@ -103,6 +104,7 @@ CODES = {
     "ref-invalid": ("environment", "--ref does not name a commit"),
     "git-failed": ("environment", "git could not read the tree"),
     "gh-failed": ("environment", "gh failed"),
+    "features-unreadable": ("environment", "the module selection at the commit could not be read: .skeleton/features selected refused its project.json or catalogue"),
     "audit-failed": ("environment", "spec-audit failed or printed what spec-check cannot read"),
     "project-check-failed": ("environment", "the project's spec checker crashed, timed out or exited with a code that is not a verdict"),
     "project-check-config": ("environment", "`.skeleton/project-spec-check` is present but not a regular executable file"),
@@ -411,6 +413,7 @@ def expected_size(body):
 RISK_DIRS = (".github/", "terraform/", ".githooks/", ".claude/hooks/")
 GIT_LITERAL = dict(os.environ, GIT_LITERAL_PATHSPECS="1")
 PROJECT_JSON = ".skeleton/project.json"
+CATALOGUE_JSON = ".skeleton/catalogue.json"
 
 def here():
     """This file's directory, from the code object: a module run with exec_module() on a bare module has no __file__."""
@@ -519,6 +522,29 @@ def delivery_limits(ref):
     if not defaults:
         raise EnvError("audit-failed", "the delivery limits reader printed nothing readable")
     return defaults, warning("delivery-limits-invalid", "%s; the default limits apply" % reason)
+
+
+def maestro_selected(ref):
+    """Whether the `maestro` module is on at `ref`, read by the catalogue's own reader (`.skeleton/features
+    selected`) on the commit's project.json and catalogue. True, without running it, when the commit lacks
+    either file or the checkout has no reader: a project with no selection runs every module. Raises
+    EnvError(features-unreadable) when the reader refuses. One reader run per call; callers call it once."""
+    reader = here().parent / ".skeleton" / "features"
+    project, catalogue = git_show(ref, PROJECT_JSON), git_show(ref, CATALOGUE_JSON)
+    if project is None or catalogue is None or not reader.is_file():
+        return True
+    with tempfile.TemporaryDirectory() as workdir:
+        config, cat = Path(workdir) / "project.json", Path(workdir) / "catalogue.json"
+        config.write_bytes(project)
+        cat.write_bytes(catalogue)
+        done = subprocess.run([sys.executable, "-I", str(reader), "selected", "--config", str(config),
+                               "--catalogue", str(cat)], capture_output=True, text=True)
+        label = "%s at %s" % (PROJECT_JSON, ref[:12])
+        if done.returncode != 0:
+            reason = (done.stderr.strip().splitlines() or ["the selection reader failed"])[-1][:600]
+            reason = reason.replace(str(config), label).replace(str(cat), "%s at %s" % (CATALOGUE_JSON, ref[:12]))
+            raise EnvError("features-unreadable", reason)
+    return "maestro" in done.stdout.split()
 
 
 def migration_dirs(ref):
