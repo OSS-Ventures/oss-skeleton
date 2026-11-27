@@ -113,6 +113,8 @@ goes through `AGENTS.md` § Port the skeleton into a project instead.
    then the required `skeleton/local-gate` status): `docs/release-tags.md` § Tags only, with a merge lock.
 8. `codegraph init` once the clone has real code in it.
 9. Replace this `README.md` with the project's own: it is not managed (not in `.skeleton/manifest`).
+   The first sync (step 3) removed `LICENSE`, `CONTRIBUTING.md` and `SECURITY.md`.
+   `.skeleton/LICENSE` stays, and it covers the skeleton's files only, never the project's code.
 
 `make all` is **red until step 5 is done, on purpose** (`AGENTS.md` § Gate);
 `make harness` is green from the first copy.
@@ -190,3 +192,12 @@ agents [agents.md](https://agents.md) lists. The guards are not portable:
 | `.claude/bin/` | Launchers: `codex-run`, `tf-apply`, `gcloud-read`, `lot`, and the `docs-check` and `allowlist-reach` checks |
 | `.claude/agents/`, `.claude/skills/` | The `oss-reviewer` and `oss-audit` agents, and the `full-review`, `specify`, `artifact-port` and `oss-audit` skills |
 | `.codex/` | Codex model, sandbox and permission defaults |
+| `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md` | The MIT licence, how to contribute and how to report a vulnerability; never shipped to a project, which gets the notice as `.skeleton/LICENSE` |
+
+## License
+
+MIT, copyright OSS Ventures: see `LICENSE`. Every project receives the notice as `.skeleton/LICENSE`, which covers the skeleton's files only.
+
+## Contributing
+
+See `CONTRIBUTING.md`; report a vulnerability as `SECURITY.md` says.

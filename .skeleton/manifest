@@ -16,10 +16,12 @@
 #   never shipped to a project. Members today: the decision history (a project
 #   keeps its own), the agents-eval baselines (they
 #   measure the skeleton's own AGENTS.md), the artifact-port extractor's
-#   browser workflow (advisory, run in the skeleton only) and the skeleton's own
+#   browser workflow (advisory, run in the skeleton only), the skeleton's own
 #   gate (`.skeleton/self.mk`, read by skeleton.mk only where is-skeleton says so),
-#   and the skeleton's own test suites with their fixtures and tooling, which run
-#   upstream only (docs/sync.md § A harness suite reads no file the project owns).
+#   the skeleton's own test suites with their fixtures and tooling, which run
+#   upstream only (docs/sync.md § A harness suite reads no file the project owns),
+#   and the root LICENSE, CONTRIBUTING.md and SECURITY.md; the MIT notice still
+#   ships to every project as the owned `.skeleton/LICENSE`.
 # AGENTS.md is handled apart: only its marked block is the skeleton's.
 
 owned .skeleton/
@@ -103,3 +105,7 @@ skeleton-only .claude/skills/artifact-port/extract/fixtures/
 skeleton-only .skeleton/sync.test.lib.sh
 skeleton-only .github/scripts/catalogue-profiles
 skeleton-only .skeleton/harness-suites.mk
+# The open-source files at the root: never shipped; the notice ships as .skeleton/LICENSE.
+skeleton-only LICENSE
+skeleton-only CONTRIBUTING.md
+skeleton-only SECURITY.md
