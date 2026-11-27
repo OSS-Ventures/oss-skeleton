@@ -3,7 +3,7 @@
   "modules": {
     "pipeline": {
       "rev": 2,
-      "meaning": "1992cef385b500de3d699afab23c70f3ebea1529aee0ac53a9f886341eea6357",
+      "meaning": "d6997abff8cec0201b49b4a5dda75193a23bb9c36a435ed107a83b03935a5990",
       "name_fr": "Pipeline",
       "accroche": "le chemin de chaque changement",
       "c_est_quoi": "une marche à suivre fixe pour tout changement : chercher ce qui existe, planifier, construire, faire relire, valider, ouvrir une demande de fusion (PR), livrer. Chaque PR et chaque ticket commence par un court récap en français simple.",
@@ -111,7 +111,7 @@
     },
     "review": {
       "rev": 1,
-      "meaning": "50e841c8b8c4c5f7f38d2bb6e06c317e3a526e82057cb9098e6f8b7a57b946e6",
+      "meaning": "4b06885b07ece53bc0b866b0ff6b02421e8b782991d4ff593f2c739874f94bf1",
       "name_fr": "Relecture",
       "accroche": "un second regard sur chaque changement",
       "c_est_quoi": "un agent relecteur, qui n'a pas écrit le code, relit chaque changement et signale les défauts par gravité. On corrige et on relit au plus trois fois.",
@@ -146,6 +146,31 @@
             "signal_fr": ".claude/agents/oss-reviewer.md présent"
           }
         ]
+      }
+    },
+    "model-routing": {
+      "rev": 1,
+      "meaning": "b2f2d56a8e6258ce04625e44684961138487af5a5b0ebda3422d2df170cc9edc",
+      "name_fr": "Routage des modèles",
+      "accroche": "quel modèle fait quel travail",
+      "c_est_quoi": "le choix du modèle d'IA de chaque agent : les paliers de capacité (le moins cher qui suffit pour chercher et construire, le plus capable pour planifier et juger), la construction sur Sonnet, le modèle choisi tâche par tâche et la baisse de niveau du relecteur. Fonctionne sans le reste du pipeline.",
+      "installe": "des règles de texte dans `AGENTS.md` ; aucun fichier n'est installé.",
+      "exemple": "un agent qui construit tourne sur Sonnet, le plan sur le modèle le plus capable ; le relecteur peut descendre d'un cran pour un changement purement visuel ou mécanique, jamais l'inverse.",
+      "quotidien": "avant de lancer un agent, on choisit son modèle selon la tâche. Exemple : une recherche en parallèle part sur le modèle le moins cher, la relecture d'un changement délicat sur le plus capable.",
+      "si_non": "chaque agent tourne sur le modèle qu'on lui donne, et le relecteur reste sur le modèle que son fichier fixe.",
+      "cout": "quelques lignes de plus dans `AGENTS.md`, que tout agent lit",
+      "benefice": "le travail simple ne paie pas le modèle le plus cher, et le jugement ne passe jamais au moins capable.",
+      "recommande": true,
+      "recommande_pourquoi": "",
+      "default": true,
+      "requires": [],
+      "maestro": "part",
+      "rules": [],
+      "files": [],
+      "active": [],
+      "prefill": {
+        "strong": [],
+        "weak": []
       }
     },
     "codex": {
@@ -202,7 +227,7 @@
     },
     "lots": {
       "rev": 1,
-      "meaning": "57876650cfa0ca251410a1592f08de4fdea77e20651567e59c829d60d5c34958",
+      "meaning": "0b6717845e5212dad6d14170cadf789b804f2ebda2043d843b64cc666437c851",
       "name_fr": "Lots",
       "accroche": "construire à plusieurs en parallèle",
       "c_est_quoi": "une grosse fonctionnalité est découpée en « lots », chacun confié à un agent qui travaille dans sa propre copie du dépôt (un « worktree »), avec ses ports et sa base de données. Un intégrateur assemble ensuite les lots.",

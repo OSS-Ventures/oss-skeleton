@@ -1,7 +1,7 @@
 # Pipeline — reference
 
 The rules are in `AGENTS.md` § Setup (the code index), § LLM Docs, § Pipeline, § Gate, § TDD,
-§ Conventions, § Sub-agents and § Review cycle. This is what sits behind them: why each rule
+§ Conventions, § Sub-agents, § Model routing and § Review cycle. This is what sits behind them: why each rule
 has its shape, the measured figures, and the full gate target table. The
 headings below mirror those sections, so a rule and its reason are found under
 the same name. The procedure of steps 7 to 10 is the `land` skill
@@ -496,18 +496,7 @@ The `Makefile`'s `lint` and `types` hints name Oxlint and TypeScript 7's native
 
 ## Sub-agents
 
-Fan-out is cheap by cost policy, not by a measured claim about what a dearer
-model would return. Say which model you picked when it is not obvious; an agent with no sub-agent
-mechanism does every phase itself. The picks under § The pick per step are the current instantiation, not the
-rule; research fan-out passes the `Agent` tool `model: "haiku"` to find, list or quote, and
-`model: "sonnet"` when its result feeds a decision.
-
-### The pick per step
-
-- Research and fan-out (step 0): **Haiku** to find or list, **Sonnet** to weigh.
-- Plan (step 1): `oss-spec-planner`, whose file sets model and effort, with
-  Maestro on; otherwise the main agent, on Opus at `xhigh` effort.
-- Build (step 2): **delegated**, a **Sonnet** sub-agent, one per lot with lots on.
+An agent with no sub-agent mechanism does every phase itself.
 
 ### What is not worth delegating
 
@@ -527,11 +516,29 @@ rule; research fan-out passes the `Agent` tool `model: "haiku"` to find, list or
   § Gate names first.
 
 Bulk mechanical git with no narrative (which of thirty PRs are green) has no claim in it, so it is
-ordinary fan-out, on Sonnet like step 0.
+ordinary fan-out, on the model § The pick per task gives research.
 
 **Any code-writing sub-agent works in its own worktree**, from an explicit base (`AGENTS.md` § 1.
 Spec), and is merged back as a narrative-free commit on its own branch, folded by you into the
-branch you are working on. **The tiers** are capability tiers, not model names: fan-out goes to the
+branch you are working on.
+
+## Model routing
+
+This section applies with the model-routing module on; off, each agent runs on the model it is given.
+
+Fan-out is cheap by cost policy, not by a measured claim about what a dearer
+model would return. Say which model you picked when it is not obvious. The picks under § The pick per task are the current instantiation, not the
+rule; research fan-out passes the `Agent` tool `model: "haiku"` to find, list or quote, and
+`model: "sonnet"` when its result feeds a decision.
+
+### The pick per task
+
+- Research and fan-out: **Haiku** to find or list, **Sonnet** to weigh.
+- Plan: the `/specify` planner where the skill is installed; otherwise the main
+  agent, on the most capable model.
+- Build: **delegated**, a **Sonnet** sub-agent.
+
+**The tiers** are capability tiers, not model names: fan-out goes to the
 cheapest model that can do it (the build included), the plan and the judgement to the most capable one available, and
 names date fast.
 
