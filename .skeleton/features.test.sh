@@ -551,9 +551,9 @@ import json, sys
 c = json.load(open(sys.argv[1], encoding="utf-8"))["modules"]
 def say(ok, what):
     print(("ok   " if ok else "FAIL ") + what)
-say(list(c) == ["pipeline", "conventions", "tdd", "review", "model-routing", "codex", "lots", "maestro", "guards", "terraform",
+say(list(c) == ["pipeline", "conventions", "tdd", "review", "model-routing", "codex", "lots", "specify", "maestro", "guards", "terraform",
                 "post-deploy", "release-tags", "agents-eval", "artifact-port", "oss-audit", "codegraph", "ecc"],
-    "the real catalogue holds today's modules in today's order, model-routing right after review")
+    "the real catalogue holds today's modules in today's order, model-routing right after review, specify right before maestro")
 m = c["model-routing"]
 say(m["rev"] == 1 and m["requires"] == [] and m["default"] is True and m["recommande"] is True and m["maestro"] == "part"
     and m["rules"] == [] and m["files"] == [] and m["active"] == []
@@ -563,12 +563,32 @@ say({s: m["requires"] for s, m in c.items() if m["requires"]} == {},
     "the real catalogue declares no dependency: every module stands alone")
 say(all("Nécessite" not in m["recommande_pourquoi"] for m in c.values()),
     "no card stores its dependency sentence: it is generated from requires")
-say({s: m["rev"] for s, m in c.items() if m["rev"] != 1} == {"pipeline": 2, "tdd": 2},
-    "pipeline is at rev 2 (its workflows became active), tdd at 2 (no-flaky-tests), every other at rev 1")
+say({s: m["rev"] for s, m in c.items() if m["rev"] != 1} == {"pipeline": 2, "tdd": 2, "maestro": 2},
+    "pipeline is at rev 2 (its workflows became active), tdd at 2 (no-flaky-tests), maestro at 2 (specify left it), every other at rev 1")
+sp, ma = c["specify"], c["maestro"]
+say(sp["rev"] == 1 and sp["requires"] == [] and sp["default"] is True and sp["recommande"] is True and sp["maestro"] == "no"
+    and sp["rules"] == [] and sp["recommande_pourquoi"].strip() and sp["exemple"].strip()
+    and "sans Maestro" in sp["c_est_quoi"] and "maestro:go" in sp["c_est_quoi"]
+    and sp["prefill"] == {"strong": [{"kind": "maestro-filled", "signal_fr": ".maestro.yml rempli"}],
+                          "weak": [{"kind": "path", "path": ".claude/skills/specify/", "signal_fr": ".claude/skills/specify/ présent"}]},
+    "specify is rev 1, requires nothing, on and recommended, works without Maestro, and pre-fills from a filled .maestro.yml or the skill's own directory")
+say(sp["active"] == [".claude/skills/specify/", ".agents/skills/specify/", ".claude/agents/oss-spec-planner.md",
+                     ".claude/agents/oss-spec-auditor.md", ".claude/agents/oss-spec-filed-auditor.md", ".claude/agents/oss-spec-extractor.md"]
+    and all(p in sp["files"] for p in (".github/agent-issue-brief*", ".github/scripts/issue-edit*", ".github/scripts/spec-audit*",
+                                        ".github/scripts/spec-check*", ".skeleton/project-spec-check")),
+    "specify's active paths are the two skill directories and the four agents only: the scripts stay for Maestro's re-audit")
+say(ma["default"] is False and ma["recommande"] is False and ma["recommande_pourquoi"].strip() and ma["active"] == []
+    and ma["name_fr"] == "Maestro" and "OSS" in ma["c_est_quoi"]
+    and not any(k in ma[f] for f in ("c_est_quoi", "installe", "exemple", "quotidien") for k in ("/specify", "make spec-check"))
+    and set(ma["files"]) == {".github/agent-write-boundary*", ".github/agent-migration-check*", ".github/agent-migration-renumber*",
+                             ".github/scripts/maestro-config-check*", ".skeleton/maestro/", "docs/agent-loop.md", "docs/maestro.md",
+                             ".maestro.yml", ".github/agent-migrations"},
+    "maestro is off by default, not recommended, active nothing, names no /specify or make spec-check, and owns only what only Maestro needs")
+say(not (set(sp["files"]) & set(ma["files"])), "specify and maestro claim no pattern in common")
 say(all(p in m["active"] for m in c.values() for p in m["files"] if p.startswith(".github/workflows/")),
     "every GitHub workflow a module owns is active: off, it is withheld like a skill")
-say([s for s, m in c.items() if not m["recommande"]] == ["release-tags", "agents-eval"],
-    "release-tags and agents-eval are the modules not recommended: artifact-port and oss-audit are on by default")
+say([s for s, m in c.items() if not m["recommande"]] == ["maestro", "release-tags", "agents-eval"],
+    "maestro, release-tags and agents-eval are the modules not recommended: artifact-port and oss-audit are on by default")
 say(all(c[s]["default"] is True and c[s]["recommande"] is True and c[s]["recommande_pourquoi"].strip() for s in ("oss-audit", "artifact-port")),
     "oss-audit and artifact-port are recommended and on by default, each with its reason")
 say(all(isinstance(m.get("exemple"), str) and m["exemple"].strip() for m in c.values()),
@@ -594,6 +614,33 @@ PY
     real describe post-deploy
     check "describe post-deploy keeps its two regions, the Project field and the runbook rule, which the adjacent region does not absorb" \
         '[ "$rc" -eq 0 ] && python3 -I -c '"'"'import json,sys; a=json.load(open(sys.argv[1]))["projection"]["agents"]; sys.exit(not (len(a)==2 and all("Post-deploy runbook" in r["text"] for r in a) and not any("release tag" in r["text"] for r in a)))'"'"' "$TMP/out"'
+    real describe specify
+    check "describe specify: the two skill directories and the four agents active, the spec-check gate and the doctor line in its make lines" \
+        '[ "$rc" -eq 0 ] && python3 -I -c '"'"'import json,sys; d=json.load(open(sys.argv[1]))["projection"]; a=d["active"]; m=d["make"]
+sys.exit(not (".claude/skills/specify/SKILL.md" in a and ".claude/agents/oss-spec-planner.md" in a and ".claude/agents/oss-spec-extractor.md" in a
+    and not any(p.startswith(".github/") or p.startswith(".skeleton/") for p in a)
+    and any("need_any_module,specify maestro" in l for l in m) and any("DOCTOR_SPEC_CHECK" in l for l in m)
+    and not any("DOCTOR_MAESTRO_CONFIG" in l for l in m)))'"'"' "$TMP/out"'
+    real describe maestro
+    check "describe maestro: nothing active, the same gate and doctor lines plus the maestro-config-check doctor line" \
+        '[ "$rc" -eq 0 ] && python3 -I -c '"'"'import json,sys; d=json.load(open(sys.argv[1]))["projection"]; m=d["make"]
+sys.exit(not (d["active"]==[] and any("need_any_module,specify maestro" in l for l in m) and any("DOCTOR_SPEC_CHECK" in l for l in m)
+    and any("DOCTOR_MAESTRO_CONFIG" in l for l in m)))'"'"' "$TMP/out"'
+    python3 -I - "$TMP" "$ROOT/.skeleton/catalogue.json" <<'PY'
+import json, sys
+tmp, cat = sys.argv[1:3]
+mods = json.load(open(cat, encoding="utf-8"))["modules"]
+for off in ("specify", "maestro"):
+    json.dump({"version": 3, "toolchain": {"profiles": {"base": []}},
+               "features": {s: {"on": s != off, "rev": m["rev"]} for s, m in mods.items()}}, open("%s/no-%s-project.json" % (tmp, off), "w"))
+PY
+    SPEC_SUITE="bash .claude/skills/specify/specify.test.sh"; AUDIT_SUITE="bash .github/scripts/spec-audit.test.sh"
+    real suites --config "$TMP/no-specify-project.json" -- "$SPEC_SUITE" "$AUDIT_SUITE"
+    check "suites with only specify off drops the specify suite and keeps spec-audit's, whose script stays for Maestro" \
+        '[ "$rc" -eq 0 ] && ! grep -qF "skills/specify/specify.test.sh" "$TMP/out" && grep -qF "spec-audit.test.sh" "$TMP/out"'
+    real suites --config "$TMP/no-maestro-project.json" -- "$SPEC_SUITE" "$AUDIT_SUITE"
+    check "suites with only maestro off drops neither (must remain allowed)" \
+        '[ "$rc" -eq 0 ] && grep -qF "skills/specify/specify.test.sh" "$TMP/out" && grep -qF "spec-audit.test.sh" "$TMP/out"'
     # oss-audit is prose only: a validator or an evaluation tree coming back would need its own suite and owner.
     SUITES_BLOCK=$(awk '/^(HARNESS_SUITES \+=|PROJECT_CHECK =)/ { on = 1 } on { print } on && !/\\$/ { on = 0 }' "$ROOT/.skeleton/harness-suites.mk" "$ROOT/skeleton.mk")
     check "HARNESS_SUITES names no oss-audit suite" \
@@ -628,7 +675,7 @@ PY
     check "sizes refuses an unknown slug like describe does" \
         '[ "$rc" -eq 1 ] && grep -qF "is not a module of the catalogue" "$TMP/err"'
     # --- each module stands alone ------------------------------------------------------------------
-    ALONE="review model-routing codex lots maestro artifact-port post-deploy oss-audit"
+    ALONE="review model-routing codex lots specify maestro artifact-port post-deploy oss-audit"
     for m in $ALONE; do
         python3 -I - "$TMP/only-$m.json" "$m" "$ROOT/.skeleton/catalogue.json" <<'PY'
 import json, sys
@@ -649,7 +696,8 @@ NEEDLES = {
     "model-routing": [r"§ Model routing", r"\bSonnet\b", r"\bHaiku\b", r"which tier", r"at its tier", r"pick per task"],
     "codex": [r"§ Plan challenge", r"`full-review`", r"codex-run"],
     "lots": [r"make lot", r"lot/\*", r"docs/lots\.md", r"\.claude/bin/lot\b", r"(?<!built in )\blots?\b"],
-    "maestro": [r"/specify", r"maestro:"],
+    "specify": [r"/specify", r"skills/specify"],
+    "maestro": [r"maestro:", r"\.maestro\.yml"],
     "artifact-port": [r"artifact-port"],
     "oss-audit": [r"oss-audit"],
     "post-deploy": [r"Post-deploy runbook"],
@@ -782,7 +830,7 @@ PY
     # A suite that ships with a module's dormant files runs in projects where the module is off: its AGENTS.md
     # reads must follow the composed block. Each pair is <module off> <suite that reads AGENTS.md>.
     for pair in "codex .claude/hooks/plan-challenge-gate.test.sh" "lots .claude/bin/lot.test.sh" \
-                "maestro .github/agent-issue-brief.test.sh"; do
+                "specify .github/agent-issue-brief.test.sh" "maestro .github/agent-issue-brief.test.sh"; do
         off=${pair%% *}; suite=${pair#* }
         TREE=$TMP/dormant-$off
         scratch_tree "$TREE" "$off"
@@ -801,6 +849,33 @@ PY
     check "the plan-challenge pin lives in the codex-owned suite, not in full-review.test.sh" \
         '! grep -q "rule:plan-challenge" "$ROOT/.claude/skills/full-review/full-review.test.sh" && grep -q "rule:plan-challenge" "$ROOT/.claude/hooks/plan-challenge-gate.test.sh"'
 
+    # --- specify without Maestro, and Maestro without specify, end to end in a scratch tree -------------
+    # A lot body owning README.md, with the tier line and the size line a body carries.
+    printf '## Brief\n\nExpected minimum reviewer tier: Sonnet — a README edit\nExpected size: ~10 implement minutes, ~10 production lines\n\n### Owns\n- README.md\n' > "$TMP/lot-body.md"
+    git_scratch() {  # <tree>: a repository of the tree as it stands, hooks off, no maestro config committed
+        rm -rf "$1/.maestro.yml" "$1/.github/agent-migrations"
+        git -C "$1" init -q && git -C "$1" add -A &&
+            git -C "$1" -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm scratch
+    }
+    TREE=$TMP/tree-maestro-off; scratch_tree "$TREE" maestro; git_scratch "$TREE"
+    (cd "$TREE" && .github/scripts/spec-audit --ref HEAD --standalone "$TMP/lot-body.md" > "$TMP/audit-off.out" 2>&1); rc=$?
+    check "maestro off, specify on, no .maestro.yml: spec-audit accepts a lot body, with no config-invalid" \
+        '[ "$rc" -eq 0 ] && ! grep -qF config-invalid "$TMP/audit-off.out"'
+    [ "$rc" -eq 0 ] || sed 's/^/      /' "$TMP/audit-off.out"
+    (cd "$TREE" && bash .claude/skills/specify/specify.test.sh > "$TMP/specify-off.out" 2>&1); rc=$?
+    check "specify.test.sh passes in the tree without the maestro module" '[ "$rc" -eq 0 ]'
+    [ "$rc" -eq 0 ] || grep FAIL "$TMP/specify-off.out" | sed 's/^/      /'
+    check "the maestro-off tree's composed block holds no maestro: and still names /specify" \
+        '! grep -qF "maestro:" "$TREE/AGENTS.md" && grep -qF "/specify" "$TREE/AGENTS.md"'
+    TREE=$TMP/tree-specify-off; scratch_tree "$TREE" specify; git_scratch "$TREE"
+    (cd "$TREE" && .github/scripts/spec-audit --ref HEAD --standalone "$TMP/lot-body.md" > "$TMP/audit-on.out" 2>&1); rc=$?
+    check "maestro on, specify off, no .maestro.yml: the same call is refused with config-invalid (must remain refused)" \
+        '[ "$rc" -eq 2 ] && grep -qF config-invalid "$TMP/audit-on.out"'
+    check "the specify-off tree's composed block names no /specify and still names make spec-check" \
+        '! grep -qF "/specify" "$TREE/AGENTS.md" && grep -qF "make spec-check" "$TREE/AGENTS.md"'
+    check "the specify-off tree really lacks the skill and keeps the audit script" \
+        '[ ! -e "$TREE/.claude/skills/specify/SKILL.md" ] && [ -f "$TREE/.github/scripts/spec-audit" ]'
+
     # --- defaults ----------------------------------------------------------------------------------
     real questions --project "$TMP/empty" --format json
     check "questions pre-fills oss-audit and artifact-port on for a project with no answer" \
@@ -808,14 +883,17 @@ PY
 import json,sys; m={x[\"slug\"]: x for x in json.load(open(sys.argv[1]))[\"modules\"]}
 assert all(m[s][\"prefill\"][\"answer\"] is True and m[s][\"prefill\"][\"source\"] == \"default\" for s in (\"oss-audit\", \"artifact-port\"))
 assert m[\"agents-eval\"][\"prefill\"][\"answer\"] is False
-assert m[\"model-routing\"][\"prefill\"][\"answer\"] is True and m[\"model-routing\"][\"prefill\"][\"source\"] == \"default\"" "$TMP/out"'
+assert m[\"model-routing\"][\"prefill\"][\"answer\"] is True and m[\"model-routing\"][\"prefill\"][\"source\"] == \"default\"
+assert m[\"specify\"][\"prefill\"][\"answer\"] is True and m[\"specify\"][\"prefill\"][\"source\"] == \"default\"
+assert m[\"maestro\"][\"prefill\"][\"answer\"] is False and m[\"maestro\"][\"prefill\"][\"source\"] == \"default\"" "$TMP/out"'
     mkdir -p "$TMP/answered/.skeleton"
-    printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "features": {"oss-audit": {"on": false, "rev": 1}, "artifact-port": {"on": false, "rev": 1}}}\n' > "$TMP/answered/.skeleton/project.json"
+    printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "features": {"oss-audit": {"on": false, "rev": 1}, "artifact-port": {"on": false, "rev": 1}, "maestro": {"on": true, "rev": 1}}}\n' > "$TMP/answered/.skeleton/project.json"
     real questions --project "$TMP/answered" --format json
     check "…and leaves a module the project answered off untouched (must remain allowed)" \
         'python3 -I -c "
 import json,sys; m={x[\"slug\"]: x for x in json.load(open(sys.argv[1]))[\"modules\"]}
-assert all(m[s][\"prefill\"] == {\"answer\": False, \"today\": \"non\", \"signal\": \"réponse enregistrée\", \"source\": \"stored\"} and m[s][\"status\"] == \"inchangé\" for s in (\"oss-audit\", \"artifact-port\"))" "$TMP/out"'
+assert all(m[s][\"prefill\"] == {\"answer\": False, \"today\": \"non\", \"signal\": \"réponse enregistrée\", \"source\": \"stored\"} and m[s][\"status\"] == \"inchangé\" for s in (\"oss-audit\", \"artifact-port\"))
+assert m[\"maestro\"][\"prefill\"][\"answer\"] is True and m[\"maestro\"][\"prefill\"][\"source\"] == \"stored\"" "$TMP/out"'
     # A json-key signal reads .skeleton/project.json. With no lock it proves nothing while that file is one the
     # skeleton shipped (a template copy holds the skeleton's own); the project's own file keeps its signal.
     SKF=$TMP/skf; mkdir -p "$SKF/.skeleton"
@@ -908,6 +986,11 @@ say(header == ["Module", "What it does, in plain words", "Example", "Default"], 
 say(sorted(r[0] for r in rows) == sorted("`%s`" % s for s in mods), "the README table has exactly one row per module of the catalogue")
 say(all(len(r) == 4 and r[2] for r in rows), "every row holds an example")
 say([r[0] for r in rows[-2:]] == ["`release-tags`", "`agents-eval`"], "the README table ends with release-tags, then agents-eval")
+order = [r[0] for r in rows]
+say("`specify`" in order and "`maestro`" in order and order.index("`specify`") + 1 == order.index("`maestro`"),
+    "the specify row sits immediately before the maestro row")
+say(all(r[3] == "on" for r in rows if r[0] == "`specify`") and all(r[3] == "**off**" for r in rows if r[0] == "`maestro`"),
+    "specify's Default cell reads on and maestro's reads **off**")
 say(all(r[3] == ("on" if mods[r[0].strip("`")]["default"] else "**off**") for r in rows if r[0].strip("`") in mods),
     "the Default column is each module's default")
 sys.exit(1 if failed else 0)

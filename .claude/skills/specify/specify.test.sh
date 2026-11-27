@@ -172,7 +172,8 @@ missing_paths() {  # <file...>
     local f p
     for f in "$@"; do
         grep -oE '`(\.claude|\.github|\.agents|docs)/[A-Za-z0-9_./*-]+`' "$f" | tr -d '`' | sort -u | while read -r p; do
-            case $p in *'*'*|*/) [ -e "$ROOT/${p%/}" ] || [ -d "$ROOT/${p%/}" ] || echo "$f: $p" ;; *) [ -e "$ROOT/$p" ] || echo "$f: $p" ;; esac
+            case $p in .github/agent-migrations) [ ! -e "$ROOT/.maestro.yml" ] || [ -e "$ROOT/$p" ] || echo "$f: $p" ;;  # the maestro module's: checked wherever the module's .maestro.yml ships (§ Without Maestro)
+                *'*'*|*/) [ -e "$ROOT/${p%/}" ] || [ -d "$ROOT/${p%/}" ] || echo "$f: $p" ;; *) [ -e "$ROOT/$p" ] || echo "$f: $p" ;; esac
         done
     done
 }
