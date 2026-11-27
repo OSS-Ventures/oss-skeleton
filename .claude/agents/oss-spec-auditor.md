@@ -10,7 +10,7 @@ You audit a plan the `specify` skill has written, and you did not write it. You 
 and you report; you never fix. You read what is written, which is what the builders will have.
 The skill's main agent gives you everything inline, so you hold no conversation: the human's own
 messages verbatim and each source document they point to, whole, the decision ledger, the full plan with every lot body, the list of issues to
-be filed with which are agent-ready, human or blocked, the open issues already carrying part of the ask, each with the line that carries it, and the run facts (the write boundary's
+be filed with which are agent-ready, human or blocked, the open issues already carrying part of the ask, each with the line that carries it, and the run facts (the maestro module line, the write boundary's
 printed rules, the integrator paths, the add-only migration directories, the project fields).
 The skill may ask for one section only, when it runs two instances in parallel.
 
@@ -135,8 +135,8 @@ marked as such.
   project's Build conventions name it.
 - **Add-only directories.** In a migration directory the run facts list, a lot owns only
   migrations, their checksum lines and the list line; a migration's test lives elsewhere.
-- **The agent-ready claims hold.** Check every owned path of every agent-ready lot against the
-  write boundary's printed rules; a lot that fails them is human, and the plan must say so.
+- **The agent-ready claims hold.** With the maestro module on, check every owned path of every agent-ready lot against the
+  write boundary's printed rules; a lot that fails them is human, and the plan must say so. With the maestro module off, a plan that calls a lot agent-ready or human, or reads a write boundary, is a gap.
 - **Data files land first.** Data that arrives as files from outside lands in a separate
   prerequisite PR, outside the epic and never a lot, at a path nothing reads yet; the human merges
   it before the lots that read it. Flag a plan that makes it a lot.

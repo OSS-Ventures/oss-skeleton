@@ -49,7 +49,7 @@ For every gap quote the line it comes from and name the issue.
 - **A guarantee is enforced inside its lot's Owns.**
 - **No scope question is left open**: where a lot touches part of a wider surface, the body says
   whether it converts the whole surface and which precedent it follows.
-- **An incidental project-doc change is routed**: an agent-ready lot that implies a line in a file
+- **An incidental project-doc change is routed**: an agent-ready lot (which exists only with the maestro module on) that implies a line in a file
   it cannot own says to put it in a doc the lot owns and name the line in the pull request body.
 - **Placeholders are resolved.** No `LOT-<slug>` placeholder survives in any body; every blocker names
   an issue; a task line names only its own issue; a struck task keeps no number.
