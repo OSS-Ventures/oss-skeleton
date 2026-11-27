@@ -262,7 +262,7 @@ def boundary_problems(lots, workdir, ref):
 
 def open_lot_warnings(lots):
     """Warnings, (number, code, message): an audited lot owning what another open `lot` issue owns. Maestro
-    holds no issue on a shared file and the resync owns the conflict (docs/maestro.md § No file holds), so this
+    holds no issue on a shared file and the resync owns the conflict (docs/agent-loop.md § No file holds), so this
     is information, never a reason to order the two; best effort, never a refusal."""
     try:
         listed = json.loads(gh("issue", "list", "--label", "lot", "--state", "open", "--json", "number,body",

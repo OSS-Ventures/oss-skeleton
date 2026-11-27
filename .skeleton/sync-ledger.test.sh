@@ -244,6 +244,34 @@ paths = {r[2] for r in rows}
 need = {\".github/workflows/preview-build.yml\", \".github/workflows/preview-deploy.yml\", \".github/workflows/preview-lifecycle.yml\", \".skeleton/render_preview.py\", \"docs/previews.md\", \"terraform/modules/preview/wif.tf\", \"terraform/modules/preview/tests/wif_condition.tftest.hcl\"}
 sys.exit(0 if need <= paths and all(r[1] == \"owned\" and not r[2].endswith(\"/\") for r in rows) and not any(p.startswith(\"module-\") for p in [r[0] for r in rows]) else 1)" "$ROOT/.skeleton/retired"'
 
+# The `maestro-doc` group, as the real ledger names it: a doc the skeleton shipped and no longer does. The scratch
+# skeleton first ships docs/maestro.md, a project syncs it, then the skeleton drops it from its manifest and takes
+# the real ledger line.
+check "the real ledger holds the maestro-doc line and the real manifest no longer ships the doc" \
+    'grep -qx "maestro-doc owned docs/maestro.md" "$ROOT/.skeleton/retired" && ! grep -qx "owned docs/maestro.md" "$ROOT/.skeleton/manifest"'
+maestro_doc_world() {
+    make_skeleton
+    printf 'owned docs/maestro.md\n' >> "$TMP/skel/.skeleton/manifest"
+    mkdir -p "$TMP/skel/docs"; printf 'onboarding\n' > "$TMP/skel/docs/maestro.md"
+    commit_all "$TMP/skel"
+    make_project; SYNC "$TMP/proj"; commit_all "$TMP/proj"
+    rm -rf "$TMP/proj.v1"; cp -R "$TMP/proj" "$TMP/proj.v1"
+    git -C "$TMP/skel" rm -q docs/maestro.md
+    sed -i.bak '/docs\/maestro.md/d' "$TMP/skel/.skeleton/manifest" && rm "$TMP/skel/.skeleton/manifest.bak"
+    ledger "$(grep -x 'maestro-doc owned docs/maestro.md' "$ROOT/.skeleton/retired")"
+    fresh_proj
+}
+maestro_doc_world
+SYNC "$TMP/proj"; rc=$?
+check "a project still holding docs/maestro.md is refused naming maestro-doc and --retire maestro-doc, and nothing is written" \
+    '[ $rc -ne 0 ] && grep -q "maestro-doc: docs/maestro.md" "$TMP/out" && grep -q -- "--retire maestro-doc" "$TMP/out" && untouched'
+SYNC --retire maestro-doc "$TMP/proj"; rc=$?
+check "--retire maestro-doc deletes the unchanged doc and the sync passes" '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/docs/maestro.md" ]'
+fresh_proj; printf 'local\n' >> "$TMP/proj/docs/maestro.md"; commit_all "$TMP/proj"
+SYNC --retire maestro-doc "$TMP/proj"; rc=$?
+check "a locally edited docs/maestro.md is kept and reported (must remain allowed)" \
+    '[ $rc -eq 0 ] && grep -q local "$TMP/proj/docs/maestro.md" && grep -q "docs/maestro.md (group maestro-doc, owned)" "$TMP/out"'
+
 # The argument loop.
 ledger; fresh_proj
 SYNC --bogus "$TMP/proj"; rc=$?

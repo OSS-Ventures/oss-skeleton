@@ -6,7 +6,7 @@ landed, so an edit made during the run is never read and only makes the issue di
   issue-edit --check <n>...                exit 0 when no run holds any of them; gate a sub-issue add or
                                            remove on it, epic and lot both
   issue-edit --relaunch <n> [gh args...]   edit a ticket a run was building, once the run is released:
-                                           the cancel and relaunch of docs/maestro.md
+                                           the cancel and relaunch of docs/agent-loop.md § What Maestro refuses, drafts and waits on
 
 With the `maestro` module off at HEAD of the working directory's repository (agent-issue-brief's
 maestro_selected, which reads the committed `.skeleton/project.json`), no run exists to hold anything: an
@@ -27,7 +27,7 @@ theirs — its branch `maestro/<project>-<n>-<attempt>`, or its body saying `Clo
 them: the label is gone while that pull request is open, and the edit is a cancel and relaunch.
 The refusal covers the issue body only: a review finding on the pull request's code is fixed on its branch once the
 run has finished; a stopped run is not finished, and when in doubt an agent asks the human. The definition is owned by
-docs/maestro.md § A finished run is not relaunched for a code finding.
+docs/agent-loop.md § What Maestro refuses, drafts and waits on: A finished run is not relaunched for a code finding.
 
 --relaunch refuses on those, and also while the newest Maestro status comment on any of them still reads
 `**Running.**` (the stop has not reached the run, so it is not released), and when its gh arguments add
@@ -222,8 +222,8 @@ def built_refusals(number):
     return ["issue-edit: refused: %s; the change is a cancel and relaunch: %s, then `issue-edit --relaunch %d`"
             ". This covers the issue body only: a review finding on the pull request's code is fixed on its branch "
             "once the run has finished; a stopped run is not finished, and when in doubt (a resync may be running, or "
-            "the status belongs to the epic) ask the human; see docs/maestro.md § A finished run is not relaunched "
-            "for a code finding" % (why, RELAUNCH, number) for why in unreleased(number, live=False)]
+            "the status belongs to the epic) ask the human; see docs/agent-loop.md § What Maestro refuses, drafts and waits on: "
+            "A finished run is not relaunched for a code finding" % (why, RELAUNCH, number) for why in unreleased(number, live=False)]
 
 
 def relabels(args):

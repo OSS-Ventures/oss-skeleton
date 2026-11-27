@@ -155,7 +155,7 @@ if c.get("caps") != {"open_prs": 15, "concurrent_runs": 5, "review_cycles": 3}:
     problems.append("caps are not the maxima")
 if c.get("epic") != {"enabled": True, "max_lots": 16, "concurrency": 5, "integrator_paths": []}:
     problems.append("epic is not enabled at Maestro's maxima with no integrator paths")
-# No file holds (docs/maestro.md § No file holds): an overlapping issue is admitted and its conflict left to
+# No file holds (docs/agent-loop.md § No file holds): an overlapping issue is admitted and its conflict left to
 # the resync, which runs only under conflicts: resolve, and that needs steps.resolve.
 if c.get("merge") != {"hold_files": False}:
     problems.append("merge is not exactly hold_files: false")
@@ -579,7 +579,9 @@ PY
 d=$(fixture doc-absent); rm "$d/.maestro.yml"
 out=$(doctor "$d"); rc=$?
 check "doctor: no .maestro.yml is one dot line, exit 0" \
-    '[ $rc = 0 ] && [ "$out" = "· no .maestro.yml — this project does not use Maestro (docs/maestro.md)" ]'
+    '[ $rc = 0 ] && [ "$out" = "· no .maestro.yml — this project does not use Maestro (docs/agent-loop.md)" ]'
+check "maestro-config-check names no docs/maestro.md" \
+    '! grep -q "docs/maestro\.md" "$ROOT/.github/scripts/maestro-config-check"'
 
 d=$(fixture doc-unfilled)
 out=$(doctor "$d"); rc=$?

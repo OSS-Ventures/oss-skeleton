@@ -26,7 +26,7 @@ What is checked:
     missing required key, each reported as `<dotted.path>: <message>`. A bool
     is never a number; patterns match with re.search, compiled as RE2 reads them (compile_pattern). The schema cannot express
     all of Maestro's load rules, so Maestro's own loader stays the full check
-    (docs/maestro.md).
+    (docs/agent-loop.md).
   * how_to_test_path, when set, is a literal relative file: the grammar of an
     integrator_paths entry (integrator_entry_problem).
   * version is the integer 1; any `<…>` placeholder left once `project` is
@@ -295,7 +295,7 @@ def unknown_key(key, known, path, where, problems, advisories):
         (problems if advisories is None else advisories).append(
             "%s: is not a key the vendored schema knows, and no key of %s is within edit distance 2 — read as a "
             "key newer than .skeleton/maestro/schema.json, not a typo; Maestro's loader is the full check "
-            "(docs/maestro.md)" % (where, path))
+            "(docs/agent-loop.md)" % (where, path))
 
 
 def validate_object(value, schema, path, problems, advisories=None):
@@ -524,8 +524,8 @@ def check_epic(epic, problems):
             problems.append("epic.integrator_paths: %s is refused by Maestro's loader: %s" % (quote(entry), why))
 
 
-# What Maestro's loader refuses on steps.verify, whose model is fixed: s.Model != "" and
-# s.IfReproduction != nil (internal/config/config.go). A YAML null loads as "" or nil, so a
+# What Maestro's loader refuses on steps.verify, whose model is fixed: a model set, or an
+# if_reproduction set. A YAML null loads as "" or nil, so a
 # null-valued key, or an empty model, is absent to it.
 VERIFY_STEP_ABSENT = {"model": (None, ""), "if_reproduction": (None,)}
 VERIFY_LISTS = ("gate", "qa")
@@ -738,14 +738,14 @@ def doctor_lines(config):
     lines = []
     if epic.get("integrator_paths") == []:
         lines.append(("· .maestro.yml epic.integrator_paths is empty — a registry file two lots add to fails the "
-                      "change (docs/maestro.md)", False))
+                      "change (docs/agent-loop.md)", False))
     if not listed(config.get("ui_paths")):
-        lines.append(("· .maestro.yml ui_paths is empty — the mount gate is off (docs/maestro.md)", False))
+        lines.append(("· .maestro.yml ui_paths is empty — the mount gate is off (docs/agent-loop.md)", False))
     named = config.get("how_to_test_path")
     named = named if isinstance(named, str) and named else HOW_TO_TEST_DEFAULT
     if not integrator_entry_problem(named) and not os.path.isfile(at(named)):
         lines.append(("· %s is absent — Maestro's implement and review prompts find no How-to-test parser "
-                      "(docs/maestro.md)" % named, False))
+                      "(docs/agent-loop.md)" % named, False))
     return lines
 
 
@@ -766,7 +766,7 @@ def doctor():
 
 def doctor_lines_of_file():
     if not os.path.isfile(at(CONFIG)):
-        print("· no .maestro.yml — this project does not use Maestro (docs/maestro.md)")
+        print("· no .maestro.yml — this project does not use Maestro (docs/agent-loop.md)")
         return emit(lane_lines(False))
     if yaml is None:
         print("· .maestro.yml not read: PyYAML missing")
@@ -782,7 +782,7 @@ def doctor_lines_of_file():
         return 1
     project = config.get("project")
     if isinstance(project, str) and PLACEHOLDER.match(project):
-        print("· .maestro.yml is the unfilled template — the project is not onboarded onto Maestro (docs/maestro.md)")
+        print("· .maestro.yml is the unfilled template — the project is not onboarded onto Maestro (docs/agent-loop.md)")
         return emit(lane_lines(False))
     advisories = []
     try:
