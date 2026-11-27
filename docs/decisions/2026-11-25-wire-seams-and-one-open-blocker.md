@@ -30,7 +30,7 @@ producer it only meets across a language or process boundary.
    decision 6 of the earlier file, for a wire contract only; that file is not
    edited.
 2. **Order on one file is no edge.** Two issues that write one file meet in the
-   resync (`docs/maestro.md` § No file holds). A sentence that only orders two
+   resync (`docs/agent-loop.md` § No file holds). A sentence that only orders two
    writers is deleted, a `needs:` seam that only says where the dependant's own
    line goes is dropped with its Blocked-by entry, and a line that registers one
    thing in the shared file has one owning issue.
@@ -54,7 +54,7 @@ producer it only meets across a language or process boundary.
   only automatic guard, and it cannot catch a differing unit, so the sample
   carries the unit or the scale.
 - **The cost of resyncs when two issues write one file is unmeasured**; the
-  rollback criteria are in `docs/maestro.md` § No file holds, and rolling back
+  rollback criteria are in `docs/agent-loop.md` § No file holds, and rolling back
   is the human's call.
 - **A producer closed unmerged** leaves its consumer on the absent state.
 

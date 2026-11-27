@@ -435,8 +435,7 @@ read right when that one is off. The review gate they share, `docs/review-gate.m
 belongs to no module and always ships. A module's default is its card's
 `recommande`: `oss-audit` and `artifact-port` are on by default, which only
 pre-fills a module a project has not answered; an answer already stored, off
-included, is never changed. The `previews` module is gone (it moved to Maestro,
-OSS-Ventures/oss-maestro#897): `features` refuses a stale `previews` answer by name and `.skeleton/render` a
+included, is never changed. The `previews` module is gone (it moved to Maestro): `features` refuses a stale `previews` answer by name and `.skeleton/render` a
 stale `preview` block, each with the hand edit (a `features` block written while the module was in the
 catalogue holds a `previews` answer even when it was off, so **every project that answered the catalogue meets
 this refusal once**, and every synced project meets the `--retire previews` one), and the retirement group `previews` removes its files
@@ -563,12 +562,12 @@ each file). That leaves three cases uncovered: a seeded file, never in a lock; a
 lock yet, a template copy that never synced; and a deletion the human should
 accept by name. `.skeleton/retired`, the retirement ledger, covers them. It is
 owned and read from the skeleton's commit. **This release's groups are
-`agent-lane`, `pr-body-bilingual`, `gate-before-commit` and `previews`.** `agent-lane` is
+`agent-lane`, `pr-body-bilingual`, `gate-before-commit`, `previews` and `maestro-doc`.** `agent-lane` is
 the autonomous lane's scripts, suites, workflows and seeded files, which Maestro
 replaced; `pr-body-bilingual` is the eval scenario the recap format renamed, and
 `gate-before-commit` the one `no-gate-on-commit` replaced when the gate moved
 from every commit to once before ready; `previews` is the per-PR previews module's three workflows, render schema,
-Terraform module and doc, which moved to Maestro. A project
+Terraform module and doc, which moved to Maestro; `maestro-doc` is the Maestro onboarding doc, whose project-facing contract moved to `docs/agent-loop.md` § Working with Maestro. A project
 holding any of them meets the refusal below, which names each group it needs.
 For `agent-lane`, `docs/agent-loop.md` § Upgrading a synced project is the procedure,
 including what to port into `.maestro.yml` before deleting a seeded list. The

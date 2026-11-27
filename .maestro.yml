@@ -1,11 +1,11 @@
-# Maestro project config — the external orchestrator and publisher that
-# builds and publishes a project's issues once it adopts it (docs/agent-loop.md
-# § `.maestro.yml` is the one source of the path lists). Onboarding a project,
-# the steps in oss-maestro and on GitHub included, is docs/maestro.md.
+# Maestro project config — the contract of a build service the skeleton reaches
+# through this file (docs/agent-loop.md § Working with Maestro; the path lists:
+# § `.maestro.yml` is the one source of the path lists).
 #
-# Schema: OSS-Ventures/oss-maestro internal/config, version 1. Unknown keys are
-# an error there, so a typo cannot fall back to a default. When the schema
-# changes, this template follows it (docs/maestro.md).
+# Schema: Maestro's config schema, vendored as .skeleton/maestro/schema.json,
+# version 1. Unknown keys are an error there, so a typo cannot fall back to a
+# default. When the schema changes, this template follows it
+# (docs/agent-loop.md § Working with Maestro).
 #
 # Seeded: the project's file from its first sync on, copied again whenever it
 # is absent — so a project not using Maestro leaves this unfilled template in
@@ -18,23 +18,23 @@
 # them from here, and .github/scripts/maestro-config-check, run by `make
 # harness`, holds the filled file to what Maestro and the boundary need.
 version: 1
-project: "<matches ^[a-z]([a-z0-9-]{0,17}[a-z0-9])?$ and is not ubuntu — docs/maestro.md>"
+project: "<matches ^[a-z]([a-z0-9-]{0,17}[a-z0-9])?$ and is not ubuntu — docs/agent-loop.md § What the project owner sets>"
 repo: "<owner/name on GitHub>"
 claude_code_version: "<exact Claude Code version, x.y.z>"
 workdir: "<clean absolute path the repo is checked out at in the sandbox, e.g. /opt/work/name>"
-image_family: "<exactly maestro-sandbox-<project> — docs/maestro.md>"
+image_family: "<exactly maestro-sandbox-<project> — docs/agent-loop.md § What the project owner sets>"
 
 # The gate is `make all`, as everywhere in this skeleton (AGENTS.md § Gate).
 # setup runs once before it, from the workdir, on a fresh clone: install the
 # toolchain and dependencies, start services, migrate, and run
-# `git config core.hooksPath .githooks` (docs/maestro.md, step 1). env holds the gate's non-secret variables.
+# `git config core.hooksPath .githooks` (docs/agent-loop.md § What the project owner sets). env holds the gate's non-secret variables.
 gate:
   setup:
     - "<install the toolchain and start the services make all needs>"
   command: make all
   # Optional, and only once the Maestro this project runs on knows the key (its
   # parser refuses unknown keys): run before the first step, without setup; a
-  # failure ends the run not_ready before anything is built (docs/maestro.md).
+  # failure ends the run not_ready before anything is built (docs/agent-loop.md § What Maestro refuses, drafts and waits on).
   # ready: make gate-ready
   env: {}
 
@@ -162,7 +162,7 @@ cross_family_review:
 
 # The template's choice: no issue waits for the files of another open Maestro PR. Two
 # PRs on one file meet in the resync, which steps.resolve runs; it exists only
-# under conflicts: resolve. The rollback criteria are docs/maestro.md
+# under conflicts: resolve. The rollback criteria are docs/agent-loop.md
 # § No file holds.
 conflicts: resolve
 merge:
@@ -179,7 +179,7 @@ prompt_profile: generic
 # how_to_test_path: ".github/agent-how-to-test"
 
 # Optional mount gate: a pull request adding a non-test UI file that matches
-# these globs and that no code imports opens as a draft (docs/maestro.md).
+# these globs and that no code imports opens as a draft (docs/agent-loop.md § What Maestro refuses, drafts and waits on).
 # Empty or absent, the check is off.
 # ui_paths:
 #   - "<src/components/**>"

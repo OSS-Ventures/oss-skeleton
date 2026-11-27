@@ -389,7 +389,7 @@ own.
   `true`. Every other result — a failed or cancelled leg on a draft, legs
   skipped on a pull request that is no draft — fails. The legs share one `if`,
   so on a draft they are all skipped, and only there.
-- **Maestro drafts pull requests** in some outcomes (`docs/maestro.md`); with
+- **Maestro drafts pull requests** in some outcomes (`docs/agent-loop.md` § What Maestro refuses, drafts and waits on); with
   this switch on, CI runs none of `make all`, `make harness`, `action pins` and
   `flake check` on them until they are marked ready.
   Maestro's own gate runs the same `make all` before it publishes either way.
@@ -674,7 +674,7 @@ either or both, read by `.github/scripts/gate-verdict` in the `gate decision` jo
 
 - **(a) `skip_when_checked_by`**: a GitHub App's check run, `{"app_id": <int>,
   "check": "<name>"}`. The check run of that name from that app is green on the head.
-  Maestro posts no such check today (`docs/maestro.md` § Skipping CI on what
+  Maestro posts no such check today (`docs/agent-loop.md` § Skipping CI on what
   Maestro's gate already passed), so for a Maestro pull request only (b) can hold.
 - **(b) `skip_when_attested`**: the commit status `skeleton/local-gate`, which
   `.github/scripts/gate-attest post` writes after a developer's `make all` passed
@@ -737,7 +737,7 @@ unless `skip_tested_tree` proves a CI run of this tree (§ Skipping a tree alrea
 tested on main). A local attestation is trusted at write-access level: anyone
 who can push can post the status, so the trust is the permission check above and
 no more. A verdict from an app is as strong as that app's gate configuration
-(`docs/maestro.md` § Skipping CI on what Maestro's gate already passed).
+(`docs/agent-loop.md` § Skipping CI on what Maestro's gate already passed).
 
 #### Running the gate locally before ready
 

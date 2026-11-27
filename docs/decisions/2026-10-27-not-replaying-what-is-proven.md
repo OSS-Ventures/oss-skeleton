@@ -77,7 +77,7 @@ a CI run of the harness:
   moved before the merge changes the tree and runs everything).
 - **What guards the app source.** `maestro-config-check` refuses
   `gate.skip_when_checked_by` unless the Maestro gate runs exactly `make all`
-  without a `gate.env` that narrows it (`docs/maestro.md` § Skipping CI on what
+  without a `gate.env` that narrows it (`docs/agent-loop.md` § Skipping CI on what
   Maestro's gate already passed), since the app's check is now the only run of the
   guard suites before the default branch. Its residuals are named there.
 - **A local attestation is not recorded.** The first version of this change
