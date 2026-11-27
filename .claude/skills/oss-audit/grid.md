@@ -25,7 +25,13 @@ Each family's **Proof** is its form of proof for question 2 of that gate ("a con
 3. **`silent-failure`**: an error that disappears (an empty catch or `except: pass`, a log then carry on, a default standing in for an error). Proof: the line, the error swallowed, and what the caller then sees. Not: a deliberate fire-and-forget, an error handled one level up. Cap 🟡; 🔴 only with an input and an apparent success.
 4. **`duplicate`**: one rule spelled in two or more places, even while still identical. Proof: both `file:line`, and `Differs:` when they drifted. Not: coincidental likeness, boilerplate, a named mirror, test tables, generated code. Cap 🟡. The occurrence count of `docs/review-gate.md` § Is it a convention, or your preference? does not apply: two places are enough. Pairs are found among the files read only, and `Not checked:` says so, naming the scope when one narrowed the reading. A drift that yields a failing input is a `bug`.
 5. **`dead`**: nothing leads to it. Zero references by grep is candidate discovery only: also inspect the registrations, manifests and entry points, and show the symbol is internal. Proof: "0 callers by grep, not proof of unreachability", the grep run over every readable file under `Root:`, plus the closed boundary you checked; without one, 💡 or set aside. Callers searched in the scope only are no proof: say so, 💡. An internal impossible-state guard: weigh every permitted caller and mutation, 💡. A guard at a system boundary is never a finding. Not: a call by string, a public API, a framework callback, reflection, a side-effect import.
-6. **`over-built`**: size or indirection that buys nothing. Proof: what would actually disappear if it were inlined, with the caller count; or `wc -l` against the threshold of AGENTS.md § Conventions, cited, never copied. Not: a declared boundary, a provider adapter, a wrapper with an observable responsibility, a factory enforcing a lifecycle, an exhaustive switch, a config object. Cap 💡; 🟡 past the hard maximum.
+6. **`superfluous`**: code that was written but did not need to be. Only this closed list of kinds, and a finding's one-line claim starts with its kind:
+   1. `reinvented`: redoes what the standard library, or a dependency already declared in the project's manifest, provides; a dependency declared for development only does not count for production code. Proof: the `docs/review-gate.md` Reuse row (the stdlib function by name, or the manifest line) and the `file:line` of the hand-rolled code; the replacement's own code is usually outside `Root:` and is then named, not read. A `refuted` verdict cites one behaviour the hand-rolled code has and the replacement lacks (a `path:line`: a branch, or a test pinning it), or the manifest `path:line` showing the dependency absent or dev-only; a `confirmed` verdict cites the manifest line, or names the stdlib module, and the hand-rolled code it read.
+   2. `unused option`: a parameter, flag, field or config key that every caller leaves at its default or never passes. Proof: the `docs/review-gate.md` Simplicity row (the parameter and its callers, counted), plus `dead`'s grep over every readable file under `Root:` and its closed boundary; callers searched in the scope only, or no closed boundary, give a `Hunch:`.
+   3. `one-caller indirection`: proof is what would actually disappear if it were inlined, with the caller count.
+   4. `size`: proof is `wc -l` against the threshold of AGENTS.md § Conventions, cited, never copied.
+
+   Not: a declared boundary, a provider adapter, a wrapper with an observable responsibility, a factory enforcing a lifecycle, an exhaustive switch, a config object; a helper redone inside the repository (a `duplicate`); a symbol with zero callers (`dead`). Cap 💡, and only kind 4 past the hard maximum reaches 🟡. Ranked below every defect family and above `boundary`.
 7. **`non-agnostic`**: identity-specific policy (a customer, organisation, user or provider) escaping its declaration or adapter boundary, so a second customer would need a code change instead of a declaration. A provider name alone is not enough: an adapter knows its provider. Proof: the literal or branch, and where the rule or declaration belongs. Not: fixtures, attribution, the config module. Cap 🟡. A hard-coded machine path, host or `env == "prod"` is a `bug` when it breaks elsewhere, otherwise `other`, citing the AGENTS.md § Conventions rule on the one typed config module.
 8. **`boundary`**: one place owns X and the code goes around it. Only this closed list, each rule as the project's own AGENTS.md states it:
    1. business logic in an entry point;
@@ -45,7 +51,7 @@ Critical code with no test at all fits no family: say it under `Not checked:`.
 
 ## One finding per root cause
 
-Each finding has one primary family; corroborating evidence from another family goes inside it. A pattern repeated N times is one finding listing its locations under `Also:`. When families overlap the first wins: security, silent-failure, bug, weak-test, duplicate, then the rest.
+Each finding has one primary family; corroborating evidence from another family goes inside it. A pattern repeated N times is one finding listing its locations under `Also:`. When families overlap the first wins: security, silent-failure, bug, weak-test, duplicate, then the rest, then `superfluous`, then `boundary`.
 
 ## Measures
 
@@ -63,7 +69,7 @@ Every listing runs with `git -c core.quotePath=false`, so a non-ASCII name is pr
 
 Every candidate lies inside the scope.
 
-**Candidate order**, ties by path: (1) the declared entry points; (2) the size × churn ranking, files with no churn last. The greps' hits travel as measures, not as a tier. Main passes candidates in that order until their line counts reach READ_BUDGET_LINES minus the lines of the measures it hands over; a candidate that would overrun is skipped and the next one considered.
+**Candidate order**, ties by path: (1) the declared entry points; (2) the size × churn ranking, files with no churn last. The greps' hits travel as measures, not as a tier. With the skill's progress option, main then moves every candidate already audited and unchanged after all the others, keeping this order inside each group; without the option, or with no record, the order is exactly this one. Main passes candidates in that order until their line counts reach READ_BUDGET_LINES minus the lines of the measures it hands over; a candidate that would overrun is skipped and the next one considered.
 
 ## The report
 
@@ -85,12 +91,13 @@ Shown: <k> of <total> findings
    Differs: <text>                   (optional, duplicate)
 ## Considered and set aside
 - <path>:<line> — <why>  | - none
+Audited: <path>, <path>, … | none
 Coverage: <read and unread, summarized by path groups; skipped oversized files; removed kinds with their counts>
 Not checked: <what was not judged, and why>
 ```
 
-- **Order**: security with `Evidence:` (not a `Hunch:`) first, then severity, then size × churn, then path; `boundary` below every defect family.
-- **Read**: `n` counts the candidates the agent read, all inside the scope, and `N` the enumerated files inside the scope, so n <= N. A file opened only to trace a link, inside the scope or outside it, counts in the budget but not in `n`, and is never a finding's path.
+- **Order**: security with `Evidence:` (not a `Hunch:`) first, then severity, then size × churn, then path; `superfluous` below every defect family, and `boundary` below it. With more than `MAX_FINDINGS` findings, the cut drops `boundary` findings first, then `superfluous` ones.
+- **Read**: `n` counts the candidates the agent read, all inside the scope, and `N` the enumerated files inside the scope, so n <= N. A file opened only to trace a link, inside the scope or outside it, counts in the budget but not in `n`, and is never a finding's path. `Audited:` names those same n candidates, each read whole, by path relative to `Root:`, in reading order, separated by `, `, and reads `none` when n is 0; a file opened only to trace a link is never on it. A path that itself holds `, ` cannot be split back unambiguously: a reader treats a piece that is not a candidate as a mismatch and never guesses.
 - **Count**: `total` is what the gate admitted; k = min(total, MAX_FINDINGS), numbered without a gap. `None.` alone under `## Findings` when total is 0.
 - **Paths** are relative to `Root:`. A `Hunch:` is never above 💡, and 🔴 needs evidence.
 - **Set aside** stays short, never longer than the findings.
