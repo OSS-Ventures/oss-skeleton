@@ -2,7 +2,7 @@
 
 `AGENTS.md` keeps each of these rules as a line. This is the detail and the
 reasons behind the lines: § Review cycle, § Review budgets, § Reviewer tiers,
-§ Conventions, § TDD and § Security. `AGENTS.md` § Review cycle
+§ The expected minimum tier an issue carries, § Conventions, § TDD and § Security. `AGENTS.md` § Review cycle
 states the two budgets in a line each, where the agent reads them at the moment
 of choosing; § Review budgets is their procedure. The tier table lives here,
 under § Reviewer tiers, and `AGENTS.md` carries its rule as a sentence.
@@ -33,7 +33,7 @@ Step 4 spawns `oss-reviewer`, so that part is delegated. What stays with the mai
 agent is everything the sub-agent must not decide:
 
 - **which depth** — ordinary cycle or `full-review` (Codex on);
-- **which tier** the Claude reviewer runs at (§ Reviewer tiers): a reviewer
+- **which tier** (model-routing on) the Claude reviewer runs at (§ Reviewer tiers): a reviewer
   picking its own model is picking how hard its own work gets looked at;
 - **which findings survive**: every one is a claim to verify against the real
   code, and a reviewer is a bad judge of its own claim;
@@ -139,12 +139,13 @@ reviewed there and nowhere else.
 
 ## Reviewer tiers
 
-**The Claude reviewer's model is read off the diff, not fixed.** `oss-reviewer`
+With the model-routing module on, **the Claude reviewer's model is read off the diff, not fixed.** `oss-reviewer`
 pins `opus` in its frontmatter, so the tier is chosen by passing `model:
 "sonnet"` on the `Agent` call and by nothing else. The override is **downward
 only**, which is the direction that fails safe: forget it and you get the more
 careful reviewer, not the cheaper one. Codex's own model (Codex on) is its
-config's business and is not varied here.
+config's business and is not varied here. With model-routing off, `oss-reviewer` runs at the model its
+frontmatter pins and the `Agent` call passes none.
 
 | The diff is | Tier |
 | ----------- | ---- |
@@ -160,7 +161,7 @@ that interpolates untrusted HTML, decides what a user may see, or holds a token 
 on the Opus rows whatever else is in that folder. Why the Sonnet rows exist, and
 why the tier is named in the report: `docs/pipeline.md` § Reviewer tiers.
 
-### The expected minimum tier an issue carries
+## The expected minimum tier an issue carries
 
 **Every issue `/specify` files that describes a change carries one line, in its
 English detail and never in the recap**, in exactly this grammar:
@@ -178,9 +179,10 @@ Expected minimum reviewer tier: Opus — <reason>
   no diff.
 
 **It is advisory, and a floor.** The tier of the human-driven review is the
-higher of the line and the tier the real diff earns in the table above: the
+higher of the line and the tier the real diff earns in the table of § Reviewer tiers: the
 line can raise it, never lower it, since it was written before the code
-existed. `spec-check` refuses a line that is not in the grammar, and an epic's
+existed. With model-routing off, the Claude reviewer runs at the model its file pins, so the line changes
+nothing, and it is still required. `spec-check` refuses a line that is not in the grammar, and an epic's
 that is not Opus (`tier-malformed`); the session audit also refuses an issue
 without one (`tier-missing`, `docs/lots.md` § Delivery units), and the filed
 auditor names one missing as filed. The `Expected size` line follows the same

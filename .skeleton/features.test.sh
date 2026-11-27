@@ -551,9 +551,14 @@ import json, sys
 c = json.load(open(sys.argv[1], encoding="utf-8"))["modules"]
 def say(ok, what):
     print(("ok   " if ok else "FAIL ") + what)
-say(list(c) == ["pipeline", "conventions", "tdd", "review", "codex", "lots", "maestro", "guards", "terraform",
+say(list(c) == ["pipeline", "conventions", "tdd", "review", "model-routing", "codex", "lots", "maestro", "guards", "terraform",
                 "post-deploy", "release-tags", "agents-eval", "artifact-port", "oss-audit", "codegraph", "ecc"],
-    "the real catalogue holds the 16 modules, in the order they are asked")
+    "the real catalogue holds today's modules in today's order, model-routing right after review")
+m = c["model-routing"]
+say(m["rev"] == 1 and m["requires"] == [] and m["default"] is True and m["recommande"] is True and m["maestro"] == "part"
+    and m["rules"] == [] and m["files"] == [] and m["active"] == []
+    and m["prefill"] == {"strong": [], "weak": []},
+    "model-routing is rev 1, requires nothing, on and recommended, owns no file, rule or prefill signal")
 say({s: m["requires"] for s, m in c.items() if m["requires"]} == {},
     "the real catalogue declares no dependency: every module stands alone")
 say(all("Nécessite" not in m["recommande_pourquoi"] for m in c.values()),
@@ -577,11 +582,12 @@ PY
     done < "$TMP/real.out"
     mkdir -p "$TMP/empty"
     real questions --project "$TMP/empty"
-    check "questions renders all 16 real cards for an empty project" \
-        '[ "$rc" -eq 0 ] && [ "$(grep -c "^C'"'"'est quoi : " "$TMP/out")" -eq 16 ]'
+    NMOD=$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["modules"]))' "$ROOT/.skeleton/catalogue.json")
+    check "questions renders one real card per catalogue module for an empty project" \
+        '[ "$rc" -eq 0 ] && [ "$(grep -c "^C'"'"'est quoi : " "$TMP/out")" -eq "$NMOD" ]'
     real selected --config "$TMP/absent.json"
-    check "selected on the real catalogue with nothing stored prints core and the 16 modules" \
-        '[ "$rc" -eq 0 ] && [ "$(wc -w < "$TMP/out")" -eq 17 ] && [ "$(cut -d" " -f1 "$TMP/out")" = core ]'
+    check "selected on the real catalogue with nothing stored prints core and every module" \
+        '[ "$rc" -eq 0 ] && [ "$(wc -w < "$TMP/out")" -eq "$((NMOD + 1))" ] && [ "$(cut -d" " -f1 "$TMP/out")" = core ]'
     real describe release-tags
     check "describe release-tags: the script active (its suite stays upstream), the doc dormant, one region holding the rule" \
         '[ "$rc" -eq 0 ] && python3 -I -c '"'"'import json,sys; d=json.load(open(sys.argv[1]))["projection"]; a=d["agents"]; sys.exit(not (d["active"]==[".github/scripts/ci-tag"] and d["files"]==d["active"]+["docs/release-tags.md"] and len(a)==1 and a[0]["expr"]=="release-tags" and "never move or delete" in a[0]["text"]))'"'"' "$TMP/out"'
@@ -622,7 +628,7 @@ PY
     check "sizes refuses an unknown slug like describe does" \
         '[ "$rc" -eq 1 ] && grep -qF "is not a module of the catalogue" "$TMP/err"'
     # --- each module stands alone ------------------------------------------------------------------
-    ALONE="review codex lots maestro artifact-port post-deploy oss-audit"
+    ALONE="review model-routing codex lots maestro artifact-port post-deploy oss-audit"
     for m in $ALONE; do
         python3 -I - "$TMP/only-$m.json" "$m" "$ROOT/.skeleton/catalogue.json" <<'PY'
 import json, sys
@@ -640,6 +646,7 @@ root, alone = sys.argv[1], sys.argv[2:]
 NEEDLES = {
     "pipeline": [r"\bstep (?!7\b)\d+", r"§ (?!7\. Commit)\d+\.", r"pipeline step", r"`land`", r"skills/land", r"cleanup above"],
     "review": [r"oss-reviewer", r"(?<!standards\.md` )§ Review cycle", r"Reviewer tiers"],
+    "model-routing": [r"§ Model routing", r"\bSonnet\b", r"\bHaiku\b", r"which tier", r"at its tier", r"pick per task"],
     "codex": [r"§ Plan challenge", r"`full-review`", r"codex-run"],
     "lots": [r"make lot", r"lot/\*", r"docs/lots\.md", r"\.claude/bin/lot\b", r"(?<!built in )\blots?\b"],
     "maestro": [r"/specify", r"maestro:"],
@@ -668,7 +675,36 @@ for module in alone:
     for b in bad:
         print("     " + b)
 import json
-rc, text = compose(" ".join(json.load(open(root + "/.skeleton/catalogue.json"))["modules"]))
+slugs = list(json.load(open(root + "/.skeleton/catalogue.json"))["modules"])
+def section(text, heading):
+    """The lines from <heading> up to the next heading of any level."""
+    lines = text.split("\n")
+    start = lines.index(heading)
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("#")), len(lines))
+    return [l for l in lines[start:end] if l.strip()]
+def say(ok, what):
+    print(("ok   " if ok else "FAIL ") + what)
+STUB = "Off in this project: module `%s` is deselected"
+rc, text = compose("model-routing")
+sub, routing = section(text, "## Sub-agents `[Claude Code]`"), section(text, "## Model routing `[Claude Code]`")
+say(rc == 0 and len(sub) == 2 and STUB % "pipeline" in sub[1] and any("Sonnet" in l for l in routing) and not any(l.startswith("Off in") for l in routing),
+    "rendered, routing alone: Sub-agents is its heading and the pipeline stub, Model routing is live and names Sonnet for the build")
+rc, text = compose("pipeline")
+sub, routing = section(text, "## Sub-agents `[Claude Code]`"), section(text, "## Model routing `[Claude Code]`")
+say(rc == 0 and len(routing) == 2 and STUB % "model-routing" in routing[1] and any("Build is delegated" in l for l in sub) and not any("Sonnet" in l for l in sub),
+    "rendered, pipeline alone: Model routing is the model-routing stub, Sub-agents keeps Build is delegated with no Sonnet")
+rc, text = compose(" ".join(s for s in slugs if s != "model-routing"))
+tiers = section(text, "### Reviewer tiers")
+say(rc == 0 and len(tiers) == 2 and STUB % "model-routing" in tiers[1] and "which tier" not in text and "at its tier" not in text,
+    "rendered, routing off: Reviewer tiers is the model-routing stub, no line holds which tier or at its tier")
+rc, text = compose("pipeline review lots")
+say(rc == 0 and "which tier" not in text and "at its tier" not in text and "Sonnet" not in text,
+    "rendered, pipeline review lots: no which tier, at its tier or Sonnet without the routing module")
+rc, text = compose(" ".join(slugs))
+say(rc == 0 and not any(l.startswith("Off in") for l in section(text, "## Model routing `[Claude Code]`") + section(text, "### Reviewer tiers"))
+    and text.count("which tier") == 1 and text.count("at its tier") == 1,
+    "rendered, every module on: Model routing and Reviewer tiers are live, which tier and at its tier each once (must remain allowed)")
+rc, text = compose(" ".join(slugs))
 print(("ok   " if rc == 0 and len(text.encode()) <= 22000 else "FAIL ") + "the block with every module on stays within its 22000-byte cap (%d)" % len(text.encode()))
 PY
     while IFS= read -r line; do
@@ -734,11 +770,11 @@ open(tree + "/AGENTS.md", "w", encoding="utf-8").write(head + block + tail)
 PY
         [ $? -eq 0 ] || nok "the scratch tree for $2 was built (features withheld and agents-block compose both succeeded)"
     }
-    for off in pipeline review; do
+    for off in pipeline review model-routing; do
         TREE=$TMP/tree-$off
         scratch_tree "$TREE" "$off"
         check "the scratch tree for $off really lacks the module's active file" \
-            'if [ "$off" = pipeline ]; then [ ! -e "$TREE/.claude/skills/land/SKILL.md" ]; else [ ! -e "$TREE/.claude/agents/oss-reviewer.md" ]; fi'
+            'case "$off" in pipeline) [ ! -e "$TREE/.claude/skills/land/SKILL.md" ] ;; review) [ ! -e "$TREE/.claude/agents/oss-reviewer.md" ] ;; *) grep -A2 -x "## Model routing .*" "$TREE/AGENTS.md" | grep -qF "Off in this project: module \`model-routing\`" ;; esac'
         bash "$TREE/.claude/skills/full-review/full-review.test.sh" > "$TMP/fr-$off.out" 2>&1; rc=$?
         check "full-review.test.sh passes in a tree without the $off module" '[ "$rc" -eq 0 ]'
         [ "$rc" -eq 0 ] || grep FAIL "$TMP/fr-$off.out" | sed 's/^/      /'
@@ -771,7 +807,8 @@ PY
         'python3 -I -c "
 import json,sys; m={x[\"slug\"]: x for x in json.load(open(sys.argv[1]))[\"modules\"]}
 assert all(m[s][\"prefill\"][\"answer\"] is True and m[s][\"prefill\"][\"source\"] == \"default\" for s in (\"oss-audit\", \"artifact-port\"))
-assert m[\"agents-eval\"][\"prefill\"][\"answer\"] is False" "$TMP/out"'
+assert m[\"agents-eval\"][\"prefill\"][\"answer\"] is False
+assert m[\"model-routing\"][\"prefill\"][\"answer\"] is True and m[\"model-routing\"][\"prefill\"][\"source\"] == \"default\"" "$TMP/out"'
     mkdir -p "$TMP/answered/.skeleton"
     printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "features": {"oss-audit": {"on": false, "rev": 1}, "artifact-port": {"on": false, "rev": 1}}}\n' > "$TMP/answered/.skeleton/project.json"
     real questions --project "$TMP/answered" --format json
@@ -841,7 +878,7 @@ assert all(m[s][\"prefill\"] == {\"answer\": False, \"today\": \"non\", \"signal
     done
     real questions --project "$TMP/empty" --format text
     check "the card shows the example line, after what the module installs" \
-        '[ "$(grep -c "^Par exemple : " "$TMP/out")" -eq 16 ] && grep -A1 "^Ce que ça installe : " "$TMP/out" | grep -q "^Par exemple : "'
+        '[ "$(grep -c "^Par exemple : " "$TMP/out")" -eq "$NMOD" ] && grep -A1 "^Ce que ça installe : " "$TMP/out" | grep -q "^Par exemple : "'
 
     # --- the README table ------------------------------------------------------------------------------
     # readme_table_check <root>: prints ok/FAIL lines; a missing table is a failure, never silence.
@@ -862,15 +899,18 @@ for l in lines[head + 2:]:
     if not l.startswith("|"):
         break
     rows.append(cells(l))
+failed = []
 def say(ok, what):
     print(("ok   " if ok else "FAIL ") + what)
-say(header == ["Module", "What it does, in plain words", "Example", "Needs", "Default"], "the README module table's columns are Module, What it does, Example, Needs, Default (got %s)" % header)
+    if not ok:
+        failed.append(what)
+say(header == ["Module", "What it does, in plain words", "Example", "Default"], "the README module table's columns are Module, What it does, Example, Default (got %s)" % header)
 say(sorted(r[0] for r in rows) == sorted("`%s`" % s for s in mods), "the README table has exactly one row per module of the catalogue")
-say(all(len(r) == 5 and r[2] for r in rows), "every row holds an example")
-say(all(r[3] == ", ".join("`%s`" % d for d in mods[r[0].strip("`")]["requires"]) for r in rows if r[0].strip("`") in mods),
-    "the Needs column is each module's requires")
-say(all(r[4] == ("on" if mods[r[0].strip("`")]["default"] else "**off**") for r in rows if r[0].strip("`") in mods),
+say(all(len(r) == 4 and r[2] for r in rows), "every row holds an example")
+say([r[0] for r in rows[-2:]] == ["`release-tags`", "`agents-eval`"], "the README table ends with release-tags, then agents-eval")
+say(all(r[3] == ("on" if mods[r[0].strip("`")]["default"] else "**off**") for r in rows if r[0].strip("`") in mods),
     "the Default column is each module's default")
+sys.exit(1 if failed else 0)
 PY
         readme_rc=$?
         while IFS= read -r line; do
@@ -888,6 +928,32 @@ PY
     readme_table_check "$TMP/notable" >/dev/null; notable_rc=$?
     pass=$pass_before; fail=$fail_before
     check "the README table check fails when the README has no module table (must be refused)" '[ "$notable_rc" -ne 0 ]'
+    # A README whose last two rows swap, or that keeps a Needs column, must fail the check (must remain refused).
+    mkdir -p "$TMP/swapped" "$TMP/needs"
+    mkdir -p "$TMP/swapped/.skeleton"; cp "$ROOT/.skeleton/catalogue.json" "$TMP/swapped/.skeleton/"
+    mkdir -p "$TMP/needs/.skeleton"; cp "$ROOT/.skeleton/catalogue.json" "$TMP/needs/.skeleton/"
+    python3 -I - "$ROOT/README.md" "$TMP/swapped/README.md" "$TMP/needs/README.md" <<'PY'
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
+rows = [i for i, l in enumerate(lines) if l.startswith("| `")]
+a, b = next(i for i in rows if lines[i].startswith("| `release-tags`")), next(i for i in rows if lines[i].startswith("| `agents-eval`"))
+swapped = list(lines); swapped[a], swapped[b] = lines[b], lines[a]
+open(sys.argv[2], "w", encoding="utf-8").write("\n".join(swapped))
+head = next(i for i, l in enumerate(lines) if l.startswith("| Module |"))
+needs = list(lines); needs[head] = "| Module | What it does, in plain words | Example | Needs | Default |"
+for i in rows:
+    cells = needs[i].rstrip("|").split("|")
+    needs[i] = "|".join(cells[:-1]) + "| |" + cells[-1] + "|"
+open(sys.argv[3], "w", encoding="utf-8").write("\n".join(needs))
+PY
+    for variant in swapped needs; do
+        pass_before=$pass; fail_before=$fail
+        readme_table_check "$TMP/$variant" >/dev/null; variant_rc=$?
+        pass=$pass_before; fail=$fail_before
+        check "the README table check fails for a README that is $variant (must be refused)" '[ "$variant_rc" -ne 0 ]'
+    done
+    check "docs/standards.md: the issue tier rule is a level-2 section after Reviewer tiers, with its pinned sentence" \
+        'python3 -I -c '"'"'import re,sys; t=open(sys.argv[1],encoding="utf-8").read(); h=[l for l in t.split("\n") if l.startswith("#")]; i=h.index("## Reviewer tiers"); sys.exit(not (h[i+1]=="## The expected minimum tier an issue carries" and "the higher of the line and the tier the real diff earns" in re.sub(r"\s+"," ",t)))'"'"' "$ROOT/docs/standards.md"'
 else
     echo "  skip the real catalogue against the tree: not the skeleton (.github/scripts/is-skeleton)"
 fi

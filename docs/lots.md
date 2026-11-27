@@ -228,8 +228,8 @@ would count, which is why the init above never lets it.
 **One builder per lot, and a wave's lots all run at the same time**, each in its
 own worktree and on its own branch: exclusive file ownership does not make a
 shared tree safe, since formatters, generators, snapshots, lockfiles and
-whole-repo test runs all cross lot lines. The builder is a cheaper model than the
-planner and the reviewer; the Claude Code picks are in docs/pipeline.md § Sub-agents. A wave is spawned
+whole-repo test runs all cross lot lines. With model-routing on, the builder is a cheaper model than the
+planner and the reviewer (`docs/pipeline.md` § Model routing). A wave is spawned
 in a single message — sub-agents launched one call at a time run one at a time.
 
 **An agent that cannot run lots at once does not pay for them.** It builds them
