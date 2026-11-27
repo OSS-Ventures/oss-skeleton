@@ -33,13 +33,11 @@ tree() {
 # A source-markup fixture (module markers in the block) needs the helper that
 # composes it: install a stand-in unless the fixture asks for none (.nostub).
 prep() {
-    # A source tree (module markers) also needs a git tree and a names file for
-    # check 9, unless the fixture asks for none (.nonames, .nogit).
+    # A source tree (module markers) also needs a git tree for check 9, unless
+    # the fixture asks for none (.nogit); a missing names list is skipped.
     if grep -q '<!-- module:' "$TMP/$1/AGENTS.md"; then
         mkdir -p "$TMP/$1/.skeleton"
-        [ -e "$TMP/$1/.nonames" ] || [ -e "$TMP/$1/.skeleton/downstream-names" ] \
-            || printf 'acme-downstream\n' > "$TMP/$1/.skeleton/downstream-names"
-        [ -d "$TMP/$1/.git" ] || [ -e "$TMP/$1/.nogit" ] || ( cd "$TMP/$1" && git init -q ) >/dev/null 2>&1
+        [ -e "$TMP/$1/.git" ] || [ -e "$TMP/$1/.nogit" ] || ( cd "$TMP/$1" && git init -q ) >/dev/null 2>&1
     fi
     [ ! -e "$TMP/$1/.nostub" ] && [ ! -e "$TMP/$1/.skeleton/agents-block" ] \
         && grep -q '<!-- module:' "$TMP/$1/AGENTS.md" || return 0
@@ -192,8 +190,11 @@ dn() {
     tree "$1" "$SCRIPT" "${4:-$SOURCE_BLOCK}" "$2"
     mkdir -p "$TMP/$1/.skeleton"
     printf '{"version": 1, "modules": {"alpha": {"rules": [], "files": [], "active": []}}}\n' > "$TMP/$1/.skeleton/catalogue.json"
-    if [ "$3" = - ]; then touch "$TMP/$1/.nonames"; else printf '%s\n' "$3" > "$TMP/$1/.skeleton/downstream-names"; fi
-    ( cd "$TMP/$1" && git init -q && git add -A ) >/dev/null 2>&1
+    ( cd "$TMP/$1" && git init -q ) >/dev/null 2>&1
+    if [ "$3" != - ]; then
+        mkdir -p "$TMP/$1/.git/info"; printf '%s\n' "$3" > "$TMP/$1/.git/info/downstream-names"
+    fi
+    ( cd "$TMP/$1" && git add -A ) >/dev/null 2>&1
 }
 DNAMES=$'# downstream projects\n\nacme-downstream'
 dn dnhit $'one\nBuilt for Acme-Downstream.' "$DNAMES"
@@ -209,7 +210,22 @@ check "the name under the vendored .skeleton/maestro/ passes" passes dnvendored
 dn dnempty 'Nothing here.' $'# only a comment\n\n'
 check "a list with no pattern fails closed" fails dnempty "holds no name"
 dn dnnolist 'Nothing here.' -
-check "a source tree with no list fails" fails dnnolist "is missing"
+check "no list anywhere passes" passes dnnolist
+check "no list prints the skip line once" \
+    test "$(bash "$TMP/dnnolist/.claude/bin/docs-check" 2>&1 | grep -cF 'docs-check: no downstream-names list at')" = 1
+dn dnleft 'Built for acme-downstream.' -
+printf 'acme-downstream\n' > "$TMP/dnleft/.skeleton/downstream-names"
+check "an untracked .skeleton/downstream-names is never read: passes" passes dnleft
+dn dntracked 'Nothing here.' "$DNAMES"
+printf 'x\n' > "$TMP/dntracked/.skeleton/downstream-names"; ( cd "$TMP/dntracked" && git add -A ) >/dev/null 2>&1
+check "a tracked .skeleton/downstream-names fails, with a list" fails dntracked ".skeleton/downstream-names is tracked"
+dn dntracked2 'Nothing here.' -
+printf 'x\n' > "$TMP/dntracked2/.skeleton/downstream-names"; ( cd "$TMP/dntracked2" && git add -A ) >/dev/null 2>&1
+check "a tracked .skeleton/downstream-names fails, without a list" fails dntracked2 ".skeleton/downstream-names is tracked"
+dn dnwt 'Nothing here.' "$DNAMES"
+( cd "$TMP/dnwt" && git add -A && git -c user.name=t -c user.email=t@t commit -qm x && git worktree add -q ../dnwt-linked ) >/dev/null 2>&1
+printf 'one\nBuilt for acme-downstream.\n' > "$TMP/dnwt-linked/README.md"; ( cd "$TMP/dnwt-linked" && git add README.md ) >/dev/null 2>&1
+check "a linked worktree reads the clone's list: a hit fails" fails dnwt-linked "README.md:2"
 dn dncomposed 'Built for acme-downstream.' "$DNAMES" "$HEADINGS"
 check "a composed tree (no module markers) naming it passes: the check does not run" passes dncomposed
 dn dnword 'The acme-downstreamer is another word.' "$DNAMES"
