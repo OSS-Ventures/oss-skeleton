@@ -4,7 +4,7 @@ The `previews` catalogue module (per-PR preview environments: three workflows,
 a Terraform module, its render schema and its doc) was already marked deprecated, "it moves to
 Maestro". Maestro now tracks taking it over, so
 the skeleton stops shipping it. The reference code stays in git history at
-2c26c7d. The two decisions that built it,
+44137a3. The two decisions that built it,
 `2026-10-15-per-pr-previews.md` and `2026-10-19-preview-copy-staging.md`, stay
 as history.
 
