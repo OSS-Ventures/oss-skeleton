@@ -1,12 +1,33 @@
 # oss-skeleton
 
-The base every OSS Ventures project starts from. It carries no application code:
-what it carries is the agent pipeline (`AGENTS.md`), the guards that hold it
-(`.githooks/`, `.claude/hooks/`), the Codex launcher, and a gate (`make all`)
-that stays red until the project fills it in.
+A template repository for software projects where AI coding agents (Claude
+Code, Codex, or any tool that reads [`AGENTS.md`](https://agents.md)) write part
+of the code. It contains no application code. It contains the rules the agents
+follow, scripts that enforce some of them, and a way to update a project when
+the rules change.
 
-`AGENTS.md` is the source of truth for everything below; this page is the
-checklist that gets a clone to the point where those rules hold.
+You create your project from it, then pull its updates later.
+
+What is in it:
+
+- `AGENTS.md`: the rules an agent reads before it works. The method is: look at
+  what already exists, plan, write the test first, have a second agent review the
+  change, run the checks, open a pull request. A human merges it.
+- Git hooks and Claude Code hooks that refuse what the rules forbid: a commit on
+  `main`, a destructive command, a command that prints a credential file.
+- `make all`, a single gate target that runs the project's checks, and a CI
+  workflow generated from `.skeleton/project.json`.
+- Skills and scripts for recurring jobs: `/specify` turns an idea into GitHub
+  issues, `full-review` has two models review the same diff, `/oss-audit` looks
+  for defects in existing code.
+- A sync, `.skeleton/sync`, that copies these files into a project and updates
+  them later without overwriting what the project owns. Most of it is optional
+  modules, listed below.
+
+It was written for the projects of OSS Ventures and is released under the MIT
+licence (`LICENSE`). `AGENTS.md` is the source of truth for everything below;
+this page is the checklist that gets a clone to the point where those rules hold.
+To start now, go to "A new project, in five minutes".
 
 ## Modules: what a project can turn on or off
 
