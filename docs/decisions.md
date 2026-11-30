@@ -157,8 +157,8 @@ the one the pipeline specifies.
 
 That review run grew the suite from 27 cases to 125, and each shape above is one
 of them — the figure at its last cycle, not the file's total today. Extract the
-hook and its suite at `610482f` and run it; the 163 an earlier version of this
-line claimed belongs to `0312a9c`, a later and unrelated change that closed the
+hook and its suite at `5694dd7` and run it; the 163 an earlier version of this
+line claimed belongs to `685f1f3`, a later and unrelated change that closed the
 git option-execution class documented under the next heading.
 
 That correction is the rule in § Conventions catching its own author. The

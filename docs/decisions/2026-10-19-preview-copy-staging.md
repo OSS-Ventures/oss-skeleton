@@ -10,7 +10,7 @@ On 2026-10-19 the owner accepted the risk for that project: `.skeleton/project.j
 `preview.data` may be `copy-staging`, with no protection claimed. The skeleton
 keeps two pieces of hygiene (no public service while the mode is set; teardown
 and the nightly sweeper as before) and states the risk as facts in
-the previews doc (removed 2026-11-25; git history at 2c26c7d), section "Copy-staging data: an accepted risk".
+the previews doc (removed 2026-11-25; git history at 44137a3), section "Copy-staging data: an accepted risk".
 
 ## What was rejected, and why
 
