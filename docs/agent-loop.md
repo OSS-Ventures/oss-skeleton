@@ -1,9 +1,10 @@
 # The autonomous agent loop — Maestro
 
 One `maestro:go` issue becomes one pull request, built and opened by Maestro
-and merged by it only when the human gave `maestro:merge` too, as its `merge` block allows (`AGENTS.md` § Autonomous agent). Maestro is OSS Ventures' internal build service and is not public; the skeleton talks to it as a compatible external build service through `.maestro.yml`, the `maestro:go` and `maestro:merge` labels and the brief grammar; a project outside OSS Ventures leaves the `maestro` module off or points that contract at a compatible service of its own. A project adopts Maestro
-with one file, `.maestro.yml`; § Working with Maestro is what the project sets and what Maestro does with it, and this doc is
-what the skeleton reads from that file and checks about it. The skeleton used to
+and merged by it only when the human gave `maestro:merge` too, as its `merge` block allows (`AGENTS.md` § Autonomous agent). Maestro is OSS Ventures' internal build service and is not public; the skeleton talks to it as a compatible external build service through its held config, the `maestro:go` and `maestro:merge` labels and the brief grammar; a project outside OSS Ventures leaves the `maestro` module off or points that contract at a compatible service of its own. Maestro holds each project's
+config itself: a project has no `.maestro.yml`, the skeleton keeps the file only as a template (§ The held config and deleting a project's own `.maestro.yml`);
+§ Working with Maestro is what the project sets and what Maestro does with it, and this doc is
+what the skeleton reads from a project's file, where one still exists, and checks about it. The skeleton used to
 ship its own CI lane for the `agent:go` label: § Upgrading a synced project
 retires it, § What the retirement gave up lists what went with it.
 
@@ -71,7 +72,8 @@ merge `close-done-issues.yml` closes what GitHub's own keywords miss
 
 ## `.maestro.yml` is the one source of the path lists
 
-A project keeps each list once, in `.maestro.yml`; the checks hold the file to
+A project that still holds a `.maestro.yml` keeps each list once, in it, and
+otherwise Maestro's held config is the one source; the checks hold the file to
 what Maestro and the write boundary need, with no second copy to compare.
 
 | Key | Read by |
@@ -88,10 +90,8 @@ what Maestro and the write boundary need, with no second copy to compare.
 `.github/scripts/maestro-config-check` runs in `make harness` and prints every
 problem at once with its fix; its header lists the checks. It skips, with one
 line, when there is no `.maestro.yml` or when `project` is still a `<…>`
-placeholder: the file is seeded into every synced project, and checking the
-unfilled template would turn a fresh sync's harness red. A project that does not
-use Maestro leaves the template as it is, since a seeded file is copied again
-by any sync it is absent from. Maestro refuses unknown keys, so no key of the
+placeholder: Maestro holds the config, so no file is the normal case, and an
+unfilled template left by an earlier sync is not checked either. Maestro refuses unknown keys, so no key of the
 skeleton's own can be added; the check reads an unknown key of a known block as an
 advisory when it is more than two edits from the block's keys, and as a typo (a
 failure) when closer, so a far one passes the harness while Maestro's own loader
@@ -115,9 +115,10 @@ the `owner/repo#n` task in an epic's `## Tasks`, which Maestro ignores and
 
 ## The write boundary
 
-**A run may write only what `.maestro.yml`'s `write_paths` grants**, and
-`deny_paths` wins over it; `write_paths` ships unfilled, so a fresh clone's run
-can write nothing until the project fills in its source and test roots.
+**A run may write only what the project's `write_paths` grants** (its `.maestro.yml`
+where it still holds one, otherwise Maestro's held config), and `deny_paths` wins
+over it; the template's `write_paths` is unfilled, so a run can write nothing
+until source and test roots are granted.
 
 `.github/agent-write-boundary` answers one question: will Maestro refuse these
 paths? `/specify` runs it over every lot's owned paths, and `make spec-check`
@@ -220,20 +221,57 @@ this repo enforces before an epic is labelled:
   no Reproduction heading with content: Maestro refuses an epic whose body has
   one, since it belongs on the lot that fixes the bug.
 
+## The held config and deleting a project's own `.maestro.yml`
+
+`.maestro.yml` and its mirror `.skeleton/seeded/maestro.yml` are skeleton-only:
+tracked in the skeleton as the template the checks and the config schema read,
+never shipped to a project. Maestro holds a project's config, and a tool that
+finds no `.maestro.yml` reads that as held by Maestro.
+
+What a sync does to a project's copy, when no lock records it (every project's,
+since the file was seeded): an unmodified copy (bytes equal to any version the
+skeleton ever shipped at that path, an unfilled template, inert) is removed; an edited or filled copy is kept, and the sync prints
+a `kept` line for it on every sync until the project deletes it. The old mirror
+`.skeleton/seeded/maestro.yml` is removed from projects too, intended, only when
+unchanged since the last sync: an edited mirror is kept by the lock walk's
+"edited here" list. No
+retirement-ledger entry is involved.
+
+**Before a project deletes its own `.maestro.yml`** (in its own pull request, after
+its sync), check, in this order:
+
+- **The held version is active, and the held config is what is validated, not the
+  stale file**, against the target repository: `gate.command` and `gate.env` (an
+  exact `make all` with a narrowing env fails the check), the queue
+  `required_checks`, the migration publish hooks and their order, `deny_paths`
+  against the skeleton's built-in deny list, `merge.mode`, `merge.ready`, and
+  `add_only_paths` against `.github/agent-migrations`.
+- **No live run has a `config_version` of NULL, and no open pull request belongs to
+  an unpinned published run**: `resync`, `qa` and `fix` re-read the file for those.
+- **Project-owned readers of the file are fixed first**: a gate-contract test that
+  reads it must keep its coverage, integration and engine assertions; readers in
+  the other projects are audited before the file goes.
+
+Tags-only queue compatibility depends on the project's `.skeleton/project.json`,
+not on the file.
+
 ## Working with Maestro
 
 What a project that uses Maestro sets, and what Maestro does with it. The
-framing is the intro's: Maestro is OSS Ventures' internal build service and is not public; the skeleton talks to it as a compatible external build service through `.maestro.yml`, the `maestro:go` and `maestro:merge` labels and the brief grammar; a project outside OSS Ventures leaves the `maestro` module off or points that contract at a compatible service of its own.
+framing is the intro's: Maestro is OSS Ventures' internal build service and is not public; the skeleton talks to it as a compatible external build service through its held config, the `maestro:go` and `maestro:merge` labels and the brief grammar; a project outside OSS Ventures leaves the `maestro` module off or points that contract at a compatible service of its own.
 
 ### What the project owner sets
 
 Bringing a repository onto Maestro's side is the procedure of Maestro's
 operators and is kept outside this repository; this section covers what the
 project owner does in the repository. Caps and concurrency are the project's
-own, read from its `.maestro.yml`.
+own, read from its `.maestro.yml` where it still holds one, otherwise from
+Maestro's held config.
 
-- **Fill in `.maestro.yml` at the repository root, on the default branch.**
-  The skeleton seeds the template. Every `<…>` value is a placeholder:
+- **Maestro holds the config; a project with no `.maestro.yml` has nothing to fill in.**
+  The skeleton no longer seeds the file and keeps `.maestro.yml` as a template
+  only. For a project still holding a filled copy, at the repository root on the
+  default branch, every `<…>` value of the template is a placeholder:
   - `project`: must match `^[a-z]([a-z0-9-]{0,17}[a-z0-9])?$` — lowercase
     letters, digits and dashes, starting with a letter, ending with a letter
     or a digit, at most 19 characters — and must not be `ubuntu`. Maestro's
@@ -246,7 +284,7 @@ own, read from its `.maestro.yml`.
     `publish_checks` and `epic`: § `.maestro.yml` is the one source of the path
     lists holds the lists, once.
   - `prompt_profile`: the template ships `generic`. Leave the key empty only
-    for Maestro's default layout. A synced project keeps its own file.
+    for Maestro's default layout. A project still holding a filled copy keeps its own file.
 - **Run `make doctor`.** Once `project` is filled in, it prints every
   problem the default run reports as a `✗` and fails on it (an empty
   `write_paths`, which Maestro refuses, and epics left off among them), and
@@ -265,7 +303,7 @@ own, read from its `.maestro.yml`.
   a status post gets a 403 (documented, not observed).
 
 What the first runs taught, each a setting the project owner makes in
-`.maestro.yml` or in the project:
+its `.maestro.yml` where it still holds one, otherwise Maestro's held config, or in the project:
 
 - **`gate.setup` installs what a fresh clone lacks.** Maestro runs on a fresh
   clone of the repository, so `gate.setup` is all that stands between that
@@ -357,7 +395,7 @@ behaviour, not a setting to copy:
      It refuses while the label is on the issue, its parent or an epic listing
      it, while any of them carries `maestro:pr-open`, while the newest status
      comment on any of them reads **Running.**, and while an open pull request
-     on a `maestro/` branch is theirs: its branch is `maestro/<project>-<n>-<attempt>` (the project is `.maestro.yml`'s), or
+     on a `maestro/` branch is theirs: its branch is `maestro/<project>-<n>-<attempt>` (the project is its `.maestro.yml`'s where it still holds one, otherwise Maestro's held config's), or
      the footer Maestro composes at the end of its body has a line that opens
      with `Closes`, `Fixes`, `Resolves` or `Refs` and the issue number (an epic's pull request says `Refs #<n>` for a lot it
      has not finished, and a sentence that only mentions the issue does not
@@ -440,8 +478,9 @@ The template ships `merge.hold_files: false`, with `conflicts: resolve` and
   and Maestro's loader refuses it without `steps.resolve`, and the reverse. A
   project that drops them sets `hold_files` back to `true` with them.
 - **The key needs a Maestro that knows it.** The sandbox runner reads the base's
-  `.maestro.yml` and refuses a key it does not know: on a Maestro older than the
-  vendored schema, remove the `merge` block.
+  config and refuses a key it does not know: on a Maestro older than the
+  vendored schema, remove the `merge` block from the project's `.maestro.yml`
+  where it still holds one (otherwise from Maestro's held config).
 
 **Rolling it back is the human's call**, per project: set `hold_files` back to
 `true` (or remove the line, the default) when, over the window, either rate is
@@ -710,13 +749,13 @@ A project on the skeleton's earlier lane runs the sync from a skeleton checkout,
 on a clean tree (`docs/sync.md` § Retiring a file the skeleton used to ship);
 the lane's group is `agent-lane`.
 
-1. **Port the lane's lists into `.maestro.yml` before deleting them.** If the
+1. **Port the lane's lists into Maestro's held config (or the project's own `.maestro.yml`, where it still holds one) before deleting them.** If the
    project filled `.github/agent-allowed-paths`, `agent-denied-names` or
    `agent-integrator-paths`, copy them into `write_paths`, `deny_paths` (the
    boundary's core is already required there) and `epic.integrator_paths`.
    `make doctor` prints a `✗` for an allowed-paths or integrator-paths list that
-   still holds entries while `.maestro.yml` is absent or the unfilled template, and
-   a `·` once it is filled. No conversion is automatic.
+   still holds entries while no filled `.maestro.yml` exists (Maestro's held config is
+   not read from the repository, so port it there), and a `·` once one is filled. No conversion is automatic.
    **1b. Edit a v1 `.skeleton/project.json` by hand** (`docs/project-json.md` §
    Earlier schemas, refused) before any sync. The sync names the retired groups
    first, so a plain sync does not mention the file; `sync --retire agent-lane .`

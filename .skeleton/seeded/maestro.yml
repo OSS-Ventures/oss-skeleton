@@ -7,15 +7,16 @@
 # default. When the schema changes, this template follows it
 # (docs/agent-loop.md § Working with Maestro).
 #
-# Seeded: the project's file from its first sync on, copied again whenever it
-# is absent — so a project not using Maestro leaves this unfilled template in
-# place, which nothing reads and the check skips. Maestro refuses the
+# Template only: the skeleton keeps this file and never ships it. Maestro holds a
+# project's config, so a project has no .maestro.yml; a copy still there is the
+# project's own, kept and reported on every sync, and a copy identical to this
+# version the skeleton shipped is removed by the sync. Maestro refuses the
 # placeholders in project, repo, claude_code_version, workdir and image_family
 # when it loads the file; the others would load and fail on the first run, so
 # maestro-config-check reports any `<…>` left once `project` is filled in.
 #
-# The path lists below are the one source: the write boundary and /specify read
-# them from here, and .github/scripts/maestro-config-check, run by `make
+# The path lists below are the one source where a project still holds a file:
+# the write boundary and /specify read them from it, and .github/scripts/maestro-config-check, run by `make
 # harness`, holds the filled file to what Maestro and the boundary need.
 version: 1
 project: "<matches ^[a-z]([a-z0-9-]{0,17}[a-z0-9])?$ and is not ubuntu — docs/agent-loop.md § What the project owner sets>"

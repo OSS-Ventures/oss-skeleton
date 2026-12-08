@@ -21,6 +21,8 @@
 #   gate (`.skeleton/self.mk`, read by skeleton.mk only where is-skeleton says so),
 #   the skeleton's own test suites with their fixtures and tooling, which run
 #   upstream only (docs/sync.md § A harness suite reads no file the project owns),
+#   the Maestro config template `.maestro.yml` and its mirror
+#   `.skeleton/seeded/maestro.yml` (Maestro holds a project's config),
 #   and the root LICENSE, CONTRIBUTING.md and SECURITY.md; the MIT notice still
 #   ships to every project as the owned `.skeleton/LICENSE`.
 # AGENTS.md is handled apart: only its marked block is the skeleton's.
@@ -85,10 +87,10 @@ seeded .skeleton/gcloud-read-narrow
 seeded .skeleton/project-spec-check
 rendered .github/workflows/gate.yml
 rendered .github/workflows/gate-on-demand.yml
-# The Maestro config: the one source of the write boundary's lists, which
-# .github/scripts/maestro-config-check holds to the boundary's core once it is
-# filled in.
-seeded .maestro.yml
+# The Maestro config template and its mirror stay in the skeleton (the checks read them) and are
+# never shipped: Maestro holds a project's config, so a project has no .maestro.yml.
+skeleton-only .maestro.yml
+skeleton-only .skeleton/seeded/maestro.yml
 skeleton-only docs/decisions.md
 skeleton-only docs/decisions/
 skeleton-only docs/audit-progress/

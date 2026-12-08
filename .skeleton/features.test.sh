@@ -569,9 +569,9 @@ sp, ma = c["specify"], c["maestro"]
 say(sp["rev"] == 1 and sp["requires"] == [] and sp["default"] is True and sp["recommande"] is True and sp["maestro"] == "no"
     and sp["rules"] == [] and sp["recommande_pourquoi"].strip() and sp["exemple"].strip()
     and "sans Maestro" in sp["c_est_quoi"] and "maestro:go" in sp["c_est_quoi"]
-    and sp["prefill"] == {"strong": [{"kind": "maestro-filled", "signal_fr": ".maestro.yml rempli"}],
+    and sp["prefill"] == {"strong": [],
                           "weak": [{"kind": "path", "path": ".claude/skills/specify/", "signal_fr": ".claude/skills/specify/ présent"}]},
-    "specify is rev 1, requires nothing, on and recommended, works without Maestro, and pre-fills from a filled .maestro.yml or the skill's own directory")
+    "specify is rev 1, requires nothing, on and recommended, works without Maestro, and pre-fills from the skill's own directory only (no maestro-filled signal)")
 say(sp["active"] == [".claude/skills/specify/", ".agents/skills/specify/", ".claude/agents/oss-spec-planner.md",
                      ".claude/agents/oss-spec-auditor.md", ".claude/agents/oss-spec-filed-auditor.md", ".claude/agents/oss-spec-extractor.md"]
     and all(p in sp["files"] for p in (".github/agent-issue-brief*", ".github/scripts/issue-edit*", ".github/scripts/spec-audit*",
@@ -582,7 +582,8 @@ say(ma["default"] is False and ma["recommande"] is False and ma["recommande_pour
     and not any(k in ma[f] for f in ("c_est_quoi", "installe", "exemple", "quotidien") for k in ("/specify", "make spec-check"))
     and set(ma["files"]) == {".github/agent-write-boundary*", ".github/agent-migration-check*", ".github/agent-migration-renumber*",
                              ".github/scripts/maestro-config-check*", ".skeleton/maestro/", "docs/agent-loop.md",
-                             ".maestro.yml", ".github/agent-migrations"},
+                             ".github/agent-migrations"}
+    and ma["prefill"] == {"strong": [], "weak": []},
     "maestro is off by default, not recommended, active nothing, names no /specify or make spec-check, and owns only what only Maestro needs")
 say(not (set(sp["files"]) & set(ma["files"])), "specify and maestro claim no pattern in common")
 say(all(p in m["active"] for m in c.values() for p in m["files"] if p.startswith(".github/workflows/")),

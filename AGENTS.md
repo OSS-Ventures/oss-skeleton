@@ -493,7 +493,7 @@ The ordinary single-reviewer cycle is the default. **Three doors:** <!-- rule:fu
 
 ### The write boundary
 
-A run writes only what `.maestro.yml`'s `write_paths` grants (`docs/agent-loop.md` § The write boundary).
+A run writes only what the project's held Maestro config grants (`docs/agent-loop.md` § The write boundary).
 <!-- /module -->
 
 ## Keeping this file current

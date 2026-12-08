@@ -263,7 +263,7 @@
     },
     "specify": {
       "rev": 1,
-      "meaning": "505f96490aa6694774ac0bbc6bb3e4bb948f6d0389f27b4c39186c3267b093a0",
+      "meaning": "56686bc5b5e6ad800eee99eeed50040e75cf234d89550d8436ace12fe0c4387b",
       "name_fr": "Specify",
       "accroche": "de l'idée aux tickets, avec ou sans Maestro",
       "c_est_quoi": "la commande `/specify` transforme une idée en plan discuté avec vous, challengé et audité, puis en tickets GitHub au format que Maestro accepte. Elle marche sans Maestro ; quand le module Maestro est actif, elle propose en plus l'étiquette `maestro:go` sur les tickets déposés.",
@@ -301,12 +301,7 @@
         ".claude/agents/oss-spec-extractor.md"
       ],
       "prefill": {
-        "strong": [
-          {
-            "kind": "maestro-filled",
-            "signal_fr": ".maestro.yml rempli"
-          }
-        ],
+        "strong": [],
         "weak": [
           {
             "kind": "path",
@@ -318,15 +313,15 @@
     },
     "maestro": {
       "rev": 2,
-      "meaning": "2f7fe720f203532cae58eaed01845c9671ae2774f86e6d46a843692530ad409b",
+      "meaning": "7ee63e4b48c4edfc3b85ee78fbe39498a5636e5ab646949d3236d8847026f56a",
       "name_fr": "Maestro",
       "accroche": "des tickets que des agents construisent seuls",
       "c_est_quoi": "Maestro est le service de construction interne d'OSS Ventures, que le squelette atteint comme un service de construction externe compatible : il prend un ticket GitHub validé et le fait construire par des agents, jusqu'à une PR qu'un humain fusionne, ou que Maestro fusionne seul quand l'humain a aussi posé `maestro:merge`.",
-      "installe": "le fichier `.maestro.yml` qui dit ce qu'un agent a le droit de modifier, la vérification de cette limite d'écriture, les migrations et la documentation de la boucle d'agents.",
-      "exemple": "`.maestro.yml` liste ce qu'un agent a le droit de modifier (`write_paths`) ; vous posez l'étiquette `maestro:go` sur un ticket, et une PR arrive.",
+      "installe": "la vérification de la limite d'écriture d'un agent, les migrations et la documentation de la boucle d'agents ; la configuration de Maestro est tenue par Maestro, le squelette n'installe pas de fichier `.maestro.yml`.",
+      "exemple": "Maestro connaît ce qu'un agent a le droit de modifier ; vous posez l'étiquette `maestro:go` sur un ticket, et une PR arrive.",
       "quotidien": "un ticket validé devient une PR, sans ressaisie. Exemple : vous posez l'étiquette `maestro:go` sur un ticket, et une PR arrive.",
-      "si_non": "rien n'est construit automatiquement ; le fichier `.maestro.yml` reste à vous s'il existe, et `/specify` marche sans lui.",
-      "cout": "un `.maestro.yml` à remplir, des tickets au format attendu",
+      "si_non": "rien n'est construit automatiquement ; un fichier `.maestro.yml` déjà présent reste à vous, et `/specify` marche sans lui.",
+      "cout": "des tickets au format attendu",
       "benefice": "moins de travail manuel entre la décision et la PR.",
       "recommande": false,
       "recommande_pourquoi": "seulement utile avec un service de construction compatible.",
@@ -341,24 +336,12 @@
         ".github/scripts/maestro-config-check*",
         ".skeleton/maestro/",
         "docs/agent-loop.md",
-        ".maestro.yml",
         ".github/agent-migrations"
       ],
       "active": [],
       "prefill": {
-        "strong": [
-          {
-            "kind": "maestro-filled",
-            "signal_fr": ".maestro.yml rempli"
-          }
-        ],
-        "weak": [
-          {
-            "kind": "path",
-            "path": ".maestro.yml",
-            "signal_fr": ".maestro.yml présent"
-          }
-        ]
+        "strong": [],
+        "weak": []
       }
     },
     "guards": {

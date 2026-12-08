@@ -721,8 +721,8 @@ The two guards differ on what happens when Python is unavailable, deliberately:
   is Maestro's, which adds to the one above: default-ignorable code points are
   dropped before and after the NFKC and casefold.
 
-The boundary reads `deny_paths` from `.maestro.yml`, the one list a project
-keeps (`docs/agent-loop.md` § The write boundary). `.github/scripts/spec-audit`,
+The boundary reads `deny_paths` from a project's `.maestro.yml` where one still exists, the one list a project
+keeps (`docs/agent-loop.md` § The write boundary); with no file Maestro holds the config (`docs/agent-loop.md` § The held config and deleting a project's own `.maestro.yml`). `.github/scripts/spec-audit`,
 through the brief parser `.github/agent-issue-brief` it loads, compares under the
 same fold when it decides that two lots' `### Owns` entries overlap and that an
 entry names an integrator path, so two spellings of one file on a
