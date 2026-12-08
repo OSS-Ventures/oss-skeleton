@@ -9,10 +9,10 @@ run. .maestro.yml is the one source of `write_paths`, `deny_paths`,
 `epic.integrator_paths` and `publish_checks`, so there is no second list to
 hold it equal to: this check holds it to what Maestro and the write boundary
 need, and reports every problem at once, each with its fix. Exits 0 on a pass,
-and on a skip: no .maestro.yml (the project does not use Maestro), or the
+and on a skip: no .maestro.yml (no repo config at this commit; if the project uses Maestro, Maestro holds it), or the
 unfilled template, whose `project` is still a `<…>` placeholder — the file is
 seeded into every synced project, and checking the template there would turn a
-fresh sync's harness red. Exits 1 on problems in the file or a file it reads that
+fresh sync's harness red. A .maestro.yml entry that is a directory or a symlink (dangling or not) is exit 1 in both modes, never a skip. Exits 1 on problems in the file or a file it reads that
 is unreadable, and 2 when the check itself cannot run: PyYAML missing, or
 .skeleton/maestro/schema.json (Maestro's contract) missing, malformed, using a
 keyword this validator does not know, or holding a pattern Python cannot
@@ -764,9 +764,28 @@ def doctor():
         return 2
 
 
+def config_entry_problem():
+    """None when .maestro.yml is missing or a regular file; else why the entry is refused. Only a missing entry
+    means "no repo config": a directory, a symlink (dangling or not) is an error in every mode."""
+    path = at(CONFIG)
+    if not os.path.lexists(path):
+        return None
+    if os.path.islink(path):
+        return ".maestro.yml is a symlink, not a regular file"
+    if not os.path.isfile(path):
+        return ".maestro.yml is not a regular file"
+    return None
+
+
+NO_REPO_CONFIG = "no repo config at this commit; if the project uses Maestro, Maestro holds it"
+
+
 def doctor_lines_of_file():
-    if not os.path.isfile(at(CONFIG)):
-        print("· no .maestro.yml — this project does not use Maestro (docs/agent-loop.md)")
+    if (problem := config_entry_problem()):
+        print("✗ " + problem)
+        return 1
+    if not os.path.lexists(at(CONFIG)):
+        print("· no .maestro.yml — %s (docs/agent-loop.md)" % NO_REPO_CONFIG)
         return emit(lane_lines(False))
     if yaml is None:
         print("· .maestro.yml not read: PyYAML missing")
@@ -796,11 +815,13 @@ def doctor_lines_of_file():
 def main():
     if "--doctor" in sys.argv[1:]:
         return doctor()
-    path = at(CONFIG)
-    if not os.path.isfile(path):
-        print(SKIP + "no .maestro.yml at the root, so this project does not use Maestro")
+    if (problem := config_entry_problem()):
+        print("maestro-config-check: " + problem)
+        return 1
+    if not os.path.lexists(at(CONFIG)):
+        print(SKIP + "no .maestro.yml at the root: " + NO_REPO_CONFIG)
         return 0
-    # After the skip: a project that does not use Maestro needs no PyYAML to be told so.
+    # After the skip: a missing file needs no PyYAML to be told so.
     if yaml is None:
         print("maestro-config-check needs PyYAML (pip install pyyaml); refusing to report green with no checks run",
               file=sys.stderr)

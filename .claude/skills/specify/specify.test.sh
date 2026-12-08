@@ -168,11 +168,16 @@ check "the adapter has no #<digits>, no other project's name" \
     none "$(grep -nE '#[0-9]+|v[e]la|st[e]ero|worktrees/' "$ADAPTER")"
 check "the adapter says no independent auditor ran" grep -qi 'no independent' "$ADAPTER"
 # Every repo path an instruction file names must exist: `.claude/...`, `.github/...`, `docs/...md`, `.agents/...`.
+maestro_on() {  # the catalogue's own reader, as the skill's step 0 reads it: no project.json is every module on
+    local selected
+    selected="$(python3 -I "$ROOT/.skeleton/features" selected --config "$ROOT/.skeleton/project.json" --catalogue "$ROOT/.skeleton/catalogue.json" 2>/dev/null)" || return 1
+    grep -qw maestro <<<"$selected"
+}
 missing_paths() {  # <file...>
     local f p
     for f in "$@"; do
         grep -oE '`(\.claude|\.github|\.agents|docs)/[A-Za-z0-9_./*-]+`' "$f" | tr -d '`' | sort -u | while read -r p; do
-            case $p in .github/agent-migrations) [ ! -e "$ROOT/.maestro.yml" ] || [ -e "$ROOT/$p" ] || echo "$f: $p" ;;  # the maestro module's: checked wherever the module's .maestro.yml ships (§ Without Maestro)
+            case $p in .github/agent-migrations) ! maestro_on || [ -e "$ROOT/$p" ] || echo "$f: $p" ;;  # the maestro module's: checked where the module is selected, whether or not a repo .maestro.yml exists (§ Without Maestro)
                 *'*'*|*/) [ -e "$ROOT/${p%/}" ] || [ -d "$ROOT/${p%/}" ] || echo "$f: $p" ;; *) [ -e "$ROOT/$p" ] || echo "$f: $p" ;; esac
         done
     done
@@ -809,7 +814,7 @@ section() {
 }
 WM=$(section "$SKILL" '## Without Maestro')
 check "SKILL.md holds exactly one line '## Without Maestro'" eq "$(grep -c '^## Without Maestro$' "$SKILL")" 1
-for token in '.maestro.yml' 'agent-write-boundary' 'agent-migrations' 'integrator' 'agent-ready' 'boundary-refuses' 'migration-dir-' 'issue-edit --relaunch' 'maestro:go'; do
+for token in 'held by Maestro' 'Maestro eligibility pending' '.maestro.yml' 'agent-write-boundary' 'agent-migrations' 'integrator' 'agent-ready' 'boundary-refuses' 'migration-dir-' 'issue-edit --relaunch' 'maestro:go'; do
     check "§ Without Maestro names $token" grep -qF -- "$token" <<<"$WM"
 done
 check "§ Without Maestro says the module adds the steps back when it is on" \
@@ -842,6 +847,16 @@ check "step 10 holds the marker line" grep -qF -- "$MARK" <<<"$S10"
 check "step 10 compares before the marker" grep -qF "Before asking, compare each eligible unit's body with the latest answers" <<<"$BEFORE"
 check "step 10 says every filed unit is eligible with the module off, before the marker" grep -qF 'with the maestro module off, every unit this run filed is eligible' <<<"$BEFORE"
 check "…and asks per unit after it" grep -qF 'Ask per delivery unit' <<<"$AFTER"
+check "…only for a unit holding work assigned to the agent" grep -qF 'asked only for a unit holding work assigned to the agent' <<<"$AFTER"
+check "…an all-human unit gets no question" grep -qF 'a unit whose lots are all `human` gets no question' <<<"$AFTER"
+check "…with no repo config it says local checks passed and eligibility is pending" grep -qF 'local checks passed and Maestro' <<<"$AFTER"
+check "…and with the module off there is no question (must remain)" grep -qF 'With the module off there is no question at all' <<<"$AFTER"
+check "…held mode reads the build list and the ban on the agent-assigned term" grep -qF 'no agent-assigned lot' <<<"$AFTER"
+T='carrying neither a `human` nor a `blocked on <x>` suffix'
+for step in '## 5. ' '## 7. ' '## 10. '; do  # step 5 carries the auditor's input (the issue list with its markers)
+    check "the agent-assigned term appears in step ${step#\#\# }" grep -qF -- "$T" <<<"$(awk -v h="$step" 'index($0, h) == 1 { on = 1; print; next } on && /^## / { exit } on { print }' "$SKILL" | tr -s ' \n' ' ')"
+done
+check "…the question is never in the part every selection reads" none "$(grep -o 'Ask per delivery unit' <<<"$BEFORE")"
 check "…and applies only on an explicit yes after it" grep -qF 'Apply it only on an explicit yes' <<<"$AFTER"
 check "…and does not compare after it" none "$(grep -o 'Before asking, compare' <<<"$AFTER")"
 check "the adapter's unasked-labels line holds no maestro:go" none "$(grep 'are the only labels set unasked' "$ADAPTER" | grep 'maestro:go')"
@@ -852,8 +867,10 @@ check "the adapter keeps its step list (preservation)" grep -qF 'Its steps 0, 1,
 check "the planner's Who can build a lot names the maestro module" grep -qF 'maestro module' <<<"$(section "$PLANNER" '## Who can build a lot')"
 check "the auditor's agent-ready bullet names the maestro module" grep -qF 'maestro module' <<<"$(flat "$AUDITOR" | grep -o 'The agent-ready claims hold.*Data files land first')"
 check "the filed auditor's project-doc bullet names the maestro module" grep -qF 'maestro module' <<<"$(flat "$FILED" | grep -o 'An incidental project-doc change is routed.*Placeholders are resolved')"
-check "the planner still says a lot is agent-ready only if it passes the write boundary (must remain)" \
-    phrase "$PLANNER" 'A lot is agent-ready only if every file it owns passes the write boundary'
+check "the planner still says a lot is agent-ready only if it passes the write boundary, now when one is printed (must remain)" \
+    phrase "$PLANNER" 'A lot is agent-ready only if every file it owns passes the write boundary the run facts print'
+check "the planner holds no grant claim when Maestro holds the config" phrase "$PLANNER" 'maestro config: held by Maestro'
+check "the auditor makes a required printed grant a gap when Maestro holds the config" phrase "$AUDITOR" 'maestro config: held by Maestro'
 check "the description holds the module condition on maestro:go" grep -qF 'with the maestro module on' <<<"$(fm "$SKILL" description)"
 check "the description stays within 1024 characters" test "$(fm "$SKILL" description | wc -c)" -le 1025
 

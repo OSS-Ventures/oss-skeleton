@@ -249,14 +249,14 @@ parse of a valid file → Schema
 
 ## Who can build a lot
 
-With the maestro module on (the run facts say which), this holds. A lot is agent-ready only if every file it owns passes the write boundary the run facts print
+With the maestro module on and a write boundary printed in the run facts, this holds. A lot is agent-ready only if every file it owns passes the write boundary the run facts print
 (a `write_paths` match, no `deny_paths` entry, nothing in the built-in deny core), it lands at
 least one named test if it is a behaviour lot or a bug-fix lot (`AGENTS.md` § TDD; a mechanical or
 docs-only lot may omit `## Tests to land`, unless it changes untested code, which owes a
 characterization test), and nothing it is blocked by is still open, except a blocker that is merged or carries `maestro:go`, which does not stop it. A manifest is out for its own
 reason. Anything else is a human lot, said plainly; the `AGENTS.md` line of a feature, and any
 operational step a release owes (a seed run, an apply), is always one. A lot that fixes a
-defect carries a `## Reproduction` section, never the epic. With the maestro module off, no write boundary is read, no lot is called agent-ready or human, and the plan says which units are blocked and on what (`.claude/skills/specify/SKILL.md` § Without Maestro).
+defect carries a `## Reproduction` section, never the epic. With the module on and the run facts saying `maestro config: held by Maestro`, no boundary is printed and none is claimed: a lot assigned to the agent (an agent-assigned lot: one carrying neither a `human` nor a `blocked on <x>` suffix) carries no agent-ready claim, an explicit `human` lot and a blocked lot keep their markers, and Maestro decides eligibility at admission. With the maestro module off, no write boundary is read, no lot is called agent-ready or human, and the plan says which units are blocked and on what (`.claude/skills/specify/SKILL.md` § Without Maestro).
 
 ## How to test
 

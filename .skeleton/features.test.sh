@@ -869,8 +869,8 @@ PY
         '! grep -qF "maestro:" "$TREE/AGENTS.md" && grep -qF "/specify" "$TREE/AGENTS.md"'
     TREE=$TMP/tree-specify-off; scratch_tree "$TREE" specify; git_scratch "$TREE"
     (cd "$TREE" && .github/scripts/spec-audit --ref HEAD --standalone "$TMP/lot-body.md" > "$TMP/audit-on.out" 2>&1); rc=$?
-    check "maestro on, specify off, no .maestro.yml: the same call is refused with config-invalid (must remain refused)" \
-        '[ "$rc" -eq 2 ] && grep -qF config-invalid "$TMP/audit-on.out"'
+    check "maestro on, specify off, no .maestro.yml: the same call passes, Maestro deciding eligibility at admission" \
+        '[ "$rc" -eq 0 ] && grep -qF "Maestro decides eligibility at admission" "$TMP/audit-on.out" && ! grep -qF config-invalid "$TMP/audit-on.out"'
     check "the specify-off tree's composed block names no /specify and still names make spec-check" \
         '! grep -qF "/specify" "$TREE/AGENTS.md" && grep -qF "make spec-check" "$TREE/AGENTS.md"'
     check "the specify-off tree really lacks the skill and keeps the audit script" \

@@ -66,8 +66,19 @@ echo "maestro-config-check"
 # --- skips ---------------------------------------------------------------
 d=$(fixture absent); rm "$d/.maestro.yml"
 out=$(run "$d"); rc=$?
-check "no .maestro.yml at the root is one skip line that passes" \
-    '[ $rc = 0 ] && grep -q "^  skip maestro-config-check: no .maestro.yml" <<<"$out" && [ "$(wc -l <<<"$out")" -eq 1 ]'
+check "no .maestro.yml at the root is one skip line that passes, in the conditional wording" \
+    '[ $rc = 0 ] && grep -q "^  skip maestro-config-check: no .maestro.yml at the root: no repo config at this commit; if the project uses Maestro, Maestro holds it" <<<"$out" && [ "$(wc -l <<<"$out")" -eq 1 ]'
+
+# only a MISSING entry skips: a directory, a dangling symlink and a symlink to a file are errors, in both modes
+d=$(fixture entry-dir); rm "$d/.maestro.yml"; mkdir "$d/.maestro.yml"
+out=$(run "$d"); rc=$?
+check "a .maestro.yml directory is an error, not a skip (must remain refused)" '[ $rc = 1 ] && ! grep -q skip <<<"$out" && grep -q "not a regular file" <<<"$out"'
+d=$(fixture entry-dangling); rm "$d/.maestro.yml"; ln -s nowhere "$d/.maestro.yml"
+out=$(run "$d"); rc=$?
+check "a dangling .maestro.yml symlink is an error, not a skip" '[ $rc = 1 ] && grep -q "symlink" <<<"$out"'
+d=$(fixture entry-symlink); mv "$d/.maestro.yml" "$d/real.yml"; ln -s real.yml "$d/.maestro.yml"
+out=$(run "$d"); rc=$?
+check "a .maestro.yml symlink to a file is an error" '[ $rc = 1 ] && grep -q "symlink" <<<"$out"'
 
 d=$(fixture unfilled)
 out=$(run "$d"); rc=$?
@@ -579,9 +590,20 @@ PY
 d=$(fixture doc-absent); rm "$d/.maestro.yml"
 out=$(doctor "$d"); rc=$?
 check "doctor: no .maestro.yml is one dot line, exit 0" \
-    '[ $rc = 0 ] && [ "$out" = "· no .maestro.yml — this project does not use Maestro (docs/agent-loop.md)" ]'
+    '[ $rc = 0 ] && [ "$out" = "· no .maestro.yml — no repo config at this commit; if the project uses Maestro, Maestro holds it (docs/agent-loop.md)" ]'
 check "maestro-config-check names no docs/maestro.md" \
     '! grep -q "docs/maestro\.md" "$ROOT/.github/scripts/maestro-config-check"'
+
+# only a MISSING entry skips in doctor mode too
+d=$(fixture doc-entry-dir); rm "$d/.maestro.yml"; mkdir "$d/.maestro.yml"
+out=$(doctor "$d"); rc=$?
+check "doctor: a .maestro.yml directory is an error, not the no-repo-config line" '[ $rc = 1 ] && grep -q "^✗ .maestro.yml is not a regular file" <<<"$out"'
+d=$(fixture doc-entry-dangling); rm "$d/.maestro.yml"; ln -s nowhere "$d/.maestro.yml"
+out=$(doctor "$d"); rc=$?
+check "doctor: a dangling .maestro.yml symlink is an error" '[ $rc = 1 ] && grep -q "^✗ .maestro.yml is a symlink" <<<"$out"'
+d=$(fixture doc-entry-symlink); mv "$d/.maestro.yml" "$d/real.yml"; ln -s real.yml "$d/.maestro.yml"
+out=$(doctor "$d"); rc=$?
+check "doctor: a .maestro.yml symlink to a file is an error" '[ $rc = 1 ] && grep -q "^✗ .maestro.yml is a symlink" <<<"$out"'
 
 d=$(fixture doc-unfilled)
 out=$(doctor "$d"); rc=$?

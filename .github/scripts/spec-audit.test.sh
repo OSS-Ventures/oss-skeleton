@@ -256,11 +256,11 @@ check "standalone still refuses an Owns path absent from the tree" refused
 git -C "$REPO" rm -q .maestro.yml; commit
 body a '- src/routesx.py' '' '' ''
 run "$BODIES/a.md"
-check "no .maestro.yml at HEAD is a usage error" eq "$RC" 2
-check "…naming the fix" has "integrator_paths"
+check "no .maestro.yml at HEAD and no module selection: passes, integrator paths unprotected (documented)" eq "$RC" 0
+check "…printing that Maestro decides at admission" has "Maestro decides eligibility at admission"
 put .maestro.yml "$MAESTRO"
 run "$BODIES/a.md"
-check "…and an untracked copy on disk does not stand in for it" eq "$RC" 2
+check "…and an untracked copy on disk does not stand in for it" has "Maestro decides eligibility at admission"
 for cfg in $'epic: [a]' $'epic:\n  integrator_paths: src/routes/' $'epic:\n  integrator_paths: [1]' $'epic:\n  integrator_paths: [""]' $'epic: {' $'- a\n- b'; do
     repo; put src/a.py x; put .maestro.yml "$cfg"; commit
     body a '- src/a.py' '' '' ''
@@ -1064,12 +1064,12 @@ check "  ...with no config-invalid" lacks config-invalid
 
 repo; put src/a.py x; nomaestroyml; select_maestro on; commit
 run --standalone "$BODIES/a.md"
-check "maestro on, no .maestro.yml committed: config-invalid (must remain refused)" eq "$RC" 2
-check "  ...naming the file" has "config-invalid: .maestro.yml is not committed at HEAD"
+check "maestro on, no .maestro.yml committed: passes with the admission line (held by Maestro)" eq "$RC" 0
+check "  ...naming that Maestro decides at admission" has "spec-audit: no .maestro.yml at the audited commit; Maestro decides eligibility at admission"
 
 repo; put src/a.py x; nomaestroyml; select_maestro on; commit; select_maestro off
 run --ref HEAD --standalone "$BODIES/a.md"
-check "commit scoping: on committed, working tree edited to off: still refused (must remain refused)" eq "$RC" 2
+check "commit scoping: on committed, working tree edited to off: the commit still reads on (admission line)" has "Maestro decides eligibility at admission"
 repo; put src/a.py x; nomaestroyml; select_maestro off; commit; select_maestro on
 run --ref HEAD --standalone "$BODIES/a.md"
 check "commit scoping: off committed, working tree edited to on: still allowed (must remain allowed)" eq "$RC" 0
@@ -1095,6 +1095,61 @@ repo; put src/a.py x; select_maestro norev; commit
 run --standalone "$BODIES/a.md"
 check "a maestro entry without rev: exit 2" eq "$RC" 2
 check "  ...features-unreadable, naming the file at the commit" has "spec-audit: features-unreadable: .*\.skeleton/project.json at"
+
+echo "spec-audit: no .maestro.yml at the commit (Maestro holds the configuration)"
+FAKEBIN=$TMP/fakebin; mkdir -p "$FAKEBIN"; REAL_GIT=$(command -v git)
+printf '#!/bin/bash\ncase "$*" in *"$FAKE_GIT_FAIL"*) echo "fake git failure" >&2; exit 128;; esac\nexec "%s" "$@"\n' "$REAL_GIT" > "$FAKEBIN/git"
+chmod +x "$FAKEBIN/git"
+faulty() { OUT=$(cd "$REPO" && PATH="$FAKEBIN:$PATH" FAKE_GIT_FAIL=$1 "$AUDIT" --standalone "$BODIES/a.md" 2>&1); RC=$?; }
+body a '- src/a.py' '' '' ''
+repo; put src/a.py x; nomaestroyml; select_maestro on; commit
+sbody t '- src/a.py' '' '' ''; manifest 't standalone - t.md'; srun
+check "--session: no file, module on: exit 0" eq "$RC" 0
+check "--session: the admission line, then the passing verdict" has "no refusal"
+check "--session: no file, module on: the admission line, no config-invalid" has "Maestro decides eligibility at admission"
+check "  ...and no config-invalid" lacks config-invalid
+git -C "$REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m e
+sbody prod '- src/a.py' '' '' ''; manifest '#9 standalone - prod.md'; srun --filed
+check "--session --filed: exit 0" eq "$RC" 0
+check "--session --filed: the passing verdict" has "no refusal"
+check "--session --filed: the admission line too" has "Maestro decides eligibility at admission"
+
+repo; put src/a.py x; put .github/agent-migrations $'db/migrations/  width=6  suffix=.up.sql'; put db/migrations/000001_init.up.sql x
+nomaestroyml; select_maestro on; commit
+body a '- db/migrations/0002_add_x.up.sql' '' '- db/migrations/0002_add_x.up.sql' ''
+run --standalone "$BODIES/a.md"
+check "module on, no file, a configured migration directory and a forbidden name: still refused" refused
+check "  ...by the migration check" has "not a migration"
+select_maestro off; commit
+run --standalone "$BODIES/a.md"
+check "  ...its module-off twin passes without it" eq "$RC" 0
+
+repo; put src/routes.py x; put .maestro.yml $'epic:\n  integrator_paths: [src/routes.py]'; select_maestro on; commit
+body a '- src/routes.py' '' '' ''
+mkdir -p "$REPO/src"; OUT=$(cd "$REPO/src" && "$AUDIT" "$BODIES/a.md" 2>&1); RC=$?
+check "present config, run from a subdirectory: the integrator path is still refused (never read as absent)" has owns-registry
+check "  ...exit 1" eq "$RC" 1
+OUT=$(cd "$REPO" && "$AUDIT" "$BODIES/a.md" 2>&1); RC=$?
+check "present valid config, module on: the integrator check runs as today (must remain allowed to run)" has owns-registry
+
+repo; put src/a.py x; select_maestro on; commit
+body a '- src/a.py' '' '' ''
+faulty "ls-tree --full-tree"
+check "an ls-tree failure on a valid commit is config-invalid, never absent" eq "$RC" 2
+check "  ...naming config-invalid" has "config-invalid"
+faulty ":.maestro.yml"
+check "a blob read failing after a successful listing is config-invalid, never absent" eq "$RC" 2
+check "  ...naming config-invalid" has "config-invalid"
+
+repo; put src/a.py x; nomaestroyml; ln -s ../x "$REPO/.maestro.yml"; select_maestro on; commit
+run --standalone "$BODIES/a.md"
+check ".maestro.yml a symlink: config-invalid, exit 2 (must remain refused)" eq "$RC" 2
+repo; put src/a.py x; nomaestroyml; put .maestro.yml/inner "x"; select_maestro on; commit
+run --standalone "$BODIES/a.md"
+check ".maestro.yml a directory: config-invalid, exit 2 (must remain refused)" eq "$RC" 2
+repo; put src/a.py x; put .maestro.yml 'epic: {'; select_maestro on; commit
+run --standalone "$BODIES/a.md"
+check ".maestro.yml malformed YAML: config-invalid, exit 2 (must remain refused)" eq "$RC" 2
 
 echo "spec-audit --session: the tier line stays required under every selection"
 tier_codes() { sbody t '- src/old.py' '' '' '' ''; manifest 't standalone - t.md'; srun; echo "$RC $(grep -o 'tier-[a-z]*' <<<"$OUT" | sort -u | tr '\n' ' ')"; }
