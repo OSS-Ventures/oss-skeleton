@@ -102,7 +102,7 @@ Run once, when no review cycle is owed. The order is: commit and push the final 
 5. **Post the local gate's verdict, only after step 2's run exited 0 on `$HEAD_SHA`**: `bash .github/scripts/gate-attest post "$HEAD_SHA"`. Exit 0 posted it. Exit 1 means there is nothing to attest, so CI runs everything: that is not an error, go on. In the mode the post follows run exit 0 (`recorded`), or a `recorded` check whose `HEAD` is `$HEAD_SHA`; a refused post goes to the on-demand run, unless the reason is "push it first" or "the worktree is not clean at": then push or commit as it says, and start again from step 1. Never post after a skip, a held lock, a `cannot tell` or a run that recorded nothing: `post` publishes any record it finds for the tree, whichever run wrote it. `make all` recorded the verdict itself (`gate-attest begin` and `record`, which need `--run <id>`, are driven by `skeleton.mk`), and you never call them.
 6. **Mark it ready**: `gh pr ready <n>`. It is never undone, and nothing else marks it: `full-review` pushes its fixes to the draft. In the mode, after the post or after the on-demand report. A push after ready runs steps 1, 2, 4 and 5 again.
 
-A config-only or docs-only chore (a `.maestro.yml` tweak, a typo) rides with the next pull request, or with one batch pull request a day, never a pull request of its own.
+A config-only or docs-only chore (a config tweak, a typo) rides with the next pull request, or with one batch pull request a day, never a pull request of its own.
 
 ## 10. After the merge
 

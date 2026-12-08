@@ -216,6 +216,68 @@ SYNC "$TMP/proj"
 check "an edited copy on a template copy stays (must remain allowed)" 'grep -qx edited "$TMP/proj/docs/hist.md"'
 check "and is printed as the project's own, matching no version the skeleton shipped" 'grep -q "kept docs/hist.md: the project.s own file — it matches no version the skeleton shipped" "$TMP/out"'
 
+# The Maestro config is held by Maestro, not shipped: `.maestro.yml` is skeleton-only. An unlocked project's
+# unmodified copy (the unfilled template) is removed, an edited or filled one is kept and said so on every sync,
+# an absent file stays absent; each through preview, sync and --check.
+held_skeleton() {
+    make_skeleton
+    printf 'skeleton-only .maestro.yml\n' >> "$TMP/skel/.skeleton/manifest"
+    printf 'version: 1\n# template\n' > "$TMP/skel/.maestro.yml"; commit_all "$TMP/skel"
+    make_project
+}
+held_check() { (cd "$TMP/proj" && .skeleton/sync --check >"$TMP/check.out" 2>&1); }
+held_skeleton; printf 'version: 1\n# template\n' > "$TMP/proj/.maestro.yml"; commit_all "$TMP/proj"
+SYNC --preview "$TMP/proj"; rc=$?
+check "an untouched .maestro.yml: the preview says it would delete it" \
+    '[ $rc -eq 0 ] && grep -qxF "  would delete: .maestro.yml (skeleton-only, never shipped to projects)" "$TMP/out" && untouched'
+SYNC "$TMP/proj"; rc=$?
+check "an untouched .maestro.yml: the sync removes it" '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/.maestro.yml" ]'
+held_check; rc=$?
+check "an untouched .maestro.yml: --check is green after the sync" '[ $rc -eq 0 ]'
+held_skeleton; printf 'version: 1\nproject: mine\n' > "$TMP/proj/.maestro.yml"; commit_all "$TMP/proj"
+SYNC --preview "$TMP/proj"; rc=$?
+check "an edited .maestro.yml: the preview says it would keep it (must remain allowed)" \
+    '[ $rc -eq 0 ] && grep -qF "  would keep: .maestro.yml" "$TMP/out" && ! grep -qF "would delete: .maestro.yml" "$TMP/out" && untouched'
+SYNC "$TMP/proj"; rc=$?
+check "an edited .maestro.yml: the sync keeps it and prints a kept line (must remain allowed)" \
+    '[ $rc -eq 0 ] && grep -qx "project: mine" "$TMP/proj/.maestro.yml" && grep -q "kept .maestro.yml: " "$TMP/out"'
+commit_all "$TMP/proj"; SYNC "$TMP/proj"
+check "an edited .maestro.yml: the next sync prints the kept line again" 'grep -q "kept .maestro.yml: " "$TMP/out"'
+held_check; rc=$?
+check "an edited .maestro.yml: --check is green (must remain allowed)" '[ $rc -eq 0 ]'
+held_skeleton
+SYNC --preview "$TMP/proj"; rc=$?
+check "no .maestro.yml: the preview names nothing for it" '[ $rc -eq 0 ] && ! grep -qF ".maestro.yml" "$TMP/out"'
+SYNC "$TMP/proj"; rc=$?
+check "no .maestro.yml: the sync seeds none" '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/.maestro.yml" ]'
+held_check; rc=$?
+check "no .maestro.yml: --check is green" '[ $rc -eq 0 ]'
+
+# A LOCKED project: synced while `.maestro.yml` was seeded, then the skeleton makes it and its mirror
+# skeleton-only; the lock walk removes an untouched copy and keeps an edited one, with the kept line.
+locked_held() {
+    make_skeleton
+    printf 'seeded .maestro.yml\n' >> "$TMP/skel/.skeleton/manifest"
+    mkdir -p "$TMP/skel/.skeleton/seeded"
+    printf 'version: 1\n# template\n' > "$TMP/skel/.maestro.yml"; cp "$TMP/skel/.maestro.yml" "$TMP/skel/.skeleton/seeded/maestro.yml"
+    commit_all "$TMP/skel"
+    make_project; SYNC "$TMP/proj"; commit_all "$TMP/proj"
+    sed -i.bak 's|^seeded .maestro.yml$|skeleton-only .maestro.yml\nskeleton-only .skeleton/seeded/maestro.yml|' "$TMP/skel/.skeleton/manifest" && rm "$TMP/skel/.skeleton/manifest.bak"
+    commit_all "$TMP/skel"
+}
+locked_held
+check "a locked project got the seeded .maestro.yml and the mirror before the switch" '[ -f "$TMP/proj/.maestro.yml" ] && [ -f "$TMP/proj/.skeleton/seeded/maestro.yml" ] && grep -q "maestro" "$TMP/proj/.skeleton/lock"'
+SYNC "$TMP/proj"; rc=$?
+check "locked, untouched: the sync removes the copy and the old mirror" '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/.maestro.yml" ] && [ ! -e "$TMP/proj/.skeleton/seeded/maestro.yml" ]'
+held_check; rc=$?
+check "locked, untouched: --check is green" '[ $rc -eq 0 ]'
+locked_held; printf 'version: 1\nproject: mine\n' > "$TMP/proj/.maestro.yml"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "locked, edited: the sync keeps the file and prints a kept line (must remain allowed)" \
+    '[ $rc -eq 0 ] && grep -qx "project: mine" "$TMP/proj/.maestro.yml" && grep -q "kept .maestro.yml: " "$TMP/out"'
+held_check; rc=$?
+check "locked, edited: --check is green (must remain allowed)" '[ $rc -eq 0 ]'
+
 # Two skeleton-only entries matching one file (a directory and a file under it,
 # the same file twice) queue it once: one preview line, and a real sync that
 # removes it without failing on a second rm.
@@ -527,6 +589,8 @@ if is_skeleton "$ROOT"; then
     check "every real manifest entry matches a tracked file" '[ -z "$bad" ]'
     check "the real manifest seeds the project's spec checker, which ships executable" \
         'grep -qx "seeded .skeleton/project-spec-check" "$ROOT/.skeleton/manifest" && git -C "$ROOT" ls-files -s .skeleton/project-spec-check | grep -q "^100755"'
+    check "the real manifest holds the Maestro config and its mirror skeleton-only, with no retirement entry" \
+        'grep -qx "skeleton-only .maestro.yml" "$ROOT/.skeleton/manifest" && grep -qx "skeleton-only .skeleton/seeded/maestro.yml" "$ROOT/.skeleton/manifest" && ! grep -q "maestro.yml" "$ROOT/.skeleton/retired" && cmp -s "$ROOT/.maestro.yml" "$ROOT/.skeleton/seeded/maestro.yml"'
     check "every tracked skeleton file is in the manifest${stray:+ (missing: $stray)}" '[ -z "$stray" ]'
     check "the skeleton's .gitignore, its required block included, ignores none of its tracked files" \
         '[ -z "$(git -C "$ROOT" ls-files -ci --exclude-standard)" ]'

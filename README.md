@@ -176,8 +176,8 @@ the skeleton's § Project gained that yours lacks, to add by hand. `AGENTS.md`
 
 ## Maestro, when it is wanted
 
-One `maestro:go` issue becomes one pull request, built and opened by Maestro and merged by it only when you also add `maestro:merge`. Maestro is OSS Ventures' internal build service and is not public; the skeleton talks to it as a compatible external build service through `.maestro.yml`, the `maestro:go` and `maestro:merge` labels and the brief grammar; a project outside OSS Ventures leaves the `maestro` module off or points that contract at a compatible service of its own. The
-file ships as an unfilled template: `spec-audit` reads its `epic.integrator_paths` at `HEAD` and `spec-check` runs the write boundary over its `write_paths`; `docs/agent-loop.md` covers what a project sets, what Maestro refuses, drafts and waits on, and what the skeleton checks.
+One `maestro:go` issue becomes one pull request, built and opened by Maestro and merged by it only when you also add `maestro:merge`. Maestro is OSS Ventures' internal build service and is not public; the skeleton talks to it as a compatible external build service through its held config, the `maestro:go` and `maestro:merge` labels and the brief grammar; a project outside OSS Ventures leaves the `maestro` module off or points that contract at a compatible service of its own. The
+config is held by Maestro, and a project has no `.maestro.yml` (the skeleton keeps the file as a template only); where a project still holds one, `spec-audit` reads its `epic.integrator_paths` at `HEAD` and `spec-check` runs the write boundary over its `write_paths`; `docs/agent-loop.md` covers what a project sets, what Maestro refuses, drafts and waits on, and what the skeleton checks.
 
 ## Which agents it supports
 
@@ -205,7 +205,7 @@ agents [agents.md](https://agents.md) lists. The guards are not portable:
 | `.github/workflows/gate.yml` | CI — `make harness`, `make all` and the action-pin check; rendered |
 | `.github/workflows/close-done-issues.yml` | The closer that runs after any merge |
 | `.github/agent-*` | The write boundary, the brief parser, the migration checks Maestro runs, the issue closer, their suites, and the migration config a project fills in |
-| `.maestro.yml` | The Maestro config, an unfilled template until a project adopts Maestro; the one source of the write boundary's lists |
+| `.maestro.yml` | The Maestro config template, skeleton-only and never shipped: Maestro holds a project's config |
 | `.github/scripts/` | The repository checks, the parallel runner `make harness` uses, the Linux harness and its Dockerfile, the ruff check, and the helpers the sync runs |
 | `.githooks/` | Protected-branch guard and the variable-file secret check, enforced by Git for every client |
 | `.claude/hooks/` | Agent guards: destructive commands, commands that would print a credential file, and the plan challenge |

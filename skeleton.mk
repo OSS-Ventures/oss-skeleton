@@ -235,7 +235,7 @@ flake-check:
 CLAUDE_MD_PROBLEM = CLAUDE.md is missing or does not import @AGENTS.md — Claude Code never loads this repo's rules: add a line holding @AGENTS.md to it (AGENTS.md § Which agents this supports)
 # A filled gate one of whose CI jobs installs nothing: each job of gate.yml that
 # runs make all (the one `make all` job, or every shard's leg) installs project.json's base, the shard's own
-# profile, then gate, as the renderer's gate_leg_steps reads it (Maestro's own gate runs .maestro.yml's
+# profile, then gate, as the renderer's gate_leg_steps reads it (Maestro's own gate runs the held config's
 # gate.setup, then gate.command). Exit 3 when one job installs nothing; a project.json missing or not the
 # schema (an earlier one included), or no renderer, exits 1 and says nothing here: DOCTOR_SCHEMA reports it.
 NO_GATE_TOOLCHAIN = { python3 -I -c 'import importlib.machinery as m, importlib.util as u, sys; sys.dont_write_bytecode = True; l = m.SourceFileLoader("render", ".skeleton/render"); r = u.module_from_spec(u.spec_from_loader("render", l)); l.exec_module(r); sys.exit(3 if not all(s for _, s in r.gate_leg_steps(r.load_config(".skeleton/project.json"))) else 0)' 2>/dev/null; [ $$? -ne 3 ]; }
@@ -294,7 +294,7 @@ doctor:
 	[ -z '$(PARALLEL_PROBLEM)' ] || { echo '✗ $(PARALLEL_PROBLEM)'; fail=1; }; \
 	bash .github/scripts/claude-md-imports . || { echo "✗ $(CLAUDE_MD_PROBLEM)"; fail=1; }; \
 	command -v python3 >/dev/null 2>&1 || { echo "✗ python3 missing: dangerous-actions-blocker keeps only its false positives"; fail=1; }; \
-	(cd / && python3 -c 'import yaml') >/dev/null 2>&1 || { echo "✗ PyYAML missing (pip install pyyaml): the write boundary, spec-audit and maestro-config-check cannot read .maestro.yml"; fail=1; }; \
+	(cd / && python3 -c 'import yaml') >/dev/null 2>&1 || { echo "✗ PyYAML missing (pip install pyyaml): the write boundary, spec-audit and maestro-config-check cannot read a project's .maestro.yml"; fail=1; }; \
 	$(DOCTOR_SCHEMA) \
 	$(if $(call module_on,maestro),$(DOCTOR_MAESTRO_CONFIG)) \
 	if [ -e .skeleton/settings-lift ] || [ -L .skeleton/settings-lift ]; then lifted=$$(.skeleton/settings-merge --lifted .skeleton/required-settings.json .skeleton/settings-lift $$([ -f .claude/settings.json ] && echo .claude/settings.json) 2>&1); lrc=$$?; if [ $$lrc -eq 3 ]; then echo "✗ .claude/settings.json could not be read to compare with the lift list: $$lifted"; fail=1; lifted=; elif [ $$lrc -ne 0 ]; then echo "✗ .skeleton/settings-lift: $$lifted"; fail=1; lifted=; fi; [ -z "$$lifted" ] || printf '%s\n' "$$lifted" | awk -F'\t' '{ printf "· lifted by .skeleton/settings-lift (the project decided this path is safe; applies to every matching path on this machine): %s", $$1; if ($$2 == "held") printf " — lifted, but still held in .claude/settings.json — delete it by hand to take effect"; printf "\n" }'; fi; \
