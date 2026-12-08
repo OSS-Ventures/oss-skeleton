@@ -190,11 +190,14 @@ def integrator_paths(text):
 
 
 def committed_config():
-    """The commit's .maestro.yml text; EnvError names it when it is missing or not a regular file."""
-    listing = subprocess.run(["git", "ls-tree", "-z", REF, "--", MAESTRO_CONFIG],
-                             capture_output=True, env=LITERAL).stdout
-    if listing:
-        mode, kind = os.fsdecode(listing).split(None, 2)[:2]
+    """The commit's .maestro.yml text; EnvError names it when it is not a regular file or cannot be read. The
+    caller has already learnt from brief.maestro_config_state that an entry exists."""
+    listing = subprocess.run(["git", "ls-tree", "--full-tree", "-z", REF, "--", MAESTRO_CONFIG],
+                             capture_output=True, env=LITERAL)
+    if listing.returncode:
+        raise brief.EnvError("config-invalid", "cannot list %s at %s (git ls-tree exit %d)" % (MAESTRO_CONFIG, REF, listing.returncode))
+    if listing.stdout:
+        mode, kind = os.fsdecode(listing.stdout).split(None, 2)[:2]
         if kind == "tree":
             raise brief.EnvError("config-invalid", "%s at %s is a directory, not a file" % (MAESTRO_CONFIG, REF))
         if mode == "120000":
@@ -778,7 +781,8 @@ def main(args):
         # what Maestro owns (.maestro.yml, its integrator list, the migration config) is read only with the
         # module on at REF; with it off there is no integrator path and no migration directory to protect
         maestro = brief.maestro_selected(REF)
-        listed = integrator_paths(committed_config()) if maestro else set()  # validated in both modes
+        held = maestro and brief.maestro_config_state(REF) == "absent"  # no repo file: Maestro decides at admission
+        listed = integrator_paths(committed_config()) if maestro and not held else set()  # validated in both modes
         integrator = set() if standalone else listed  # a standalone issue is its own integrator
         migrations = migration_dirs() if maestro else []
         limits = brief.delivery_limits(REF) if rows else None
@@ -793,6 +797,8 @@ def main(args):
         usage = brief.EnvError("usage", str(error))
         print("spec-audit: %s: %s" % (usage.code, usage), file=sys.stderr)
         return 2
+    if held:
+        print(brief.ADMISSION_LINE % "spec-audit")
     if rows:
         return session_main(rows, mode == "filed", listed, tracked, migrations, limits)
     all_creates = [c for _, body in lots for c in bullets(body, "Creates")]

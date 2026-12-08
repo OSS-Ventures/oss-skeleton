@@ -23,7 +23,8 @@ step-above-ceiling), a `delivery` block that does not validate. Exit 0 no refusa
 <environment code>: <message>`). When the commit holds `.skeleton/project-spec-check`, each open lot audited is also
 run through it (project_check). With the `maestro` module off at the audited commit (agent-issue-brief's
 maestro_selected, read once), the write boundary is not checked and the migration config is not read, and spec-audit
-reads no `.maestro.yml`; the tier and size lines, the overlap, question and cycle checks are unchanged. A selection
+reads no `.maestro.yml`; with the module on and no `.maestro.yml` at the commit (brief.maestro_config_state) the boundary
+and integrator checks are skipped and each tool prints that Maestro decides at admission; the tier and size lines, the overlap, question and cycle checks are unchanged. A selection
 the reader refuses is exit 2, `features-unreadable`. Stdlib only."""
 import importlib.machinery
 import importlib.util
@@ -240,6 +241,9 @@ def boundary_problems(lots, workdir, ref):
     """/specify 7.4's check on a hand-written issue: each lot's owned paths through agent-write-boundary,
     against the `.maestro.yml` the commit holds, as Maestro will read it. Exit 1 of the boundary is a
     refusal; any other non-zero is the environment (no PyYAML, a broken config), never a refusal."""
+    if brief.maestro_config_state(ref) == "absent":
+        print(brief.ADMISSION_LINE % "spec-check")  # run_audit captures spec-audit's own line, so this prints its own
+        return []
     shown = subprocess.run(["git", "show", "%s:.maestro.yml" % ref], capture_output=True, text=True)
     if shown.returncode != 0:
         raise brief.EnvError("config-invalid", "no committed .maestro.yml: %s" % shown.stderr.strip())

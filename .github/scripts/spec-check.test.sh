@@ -281,9 +281,30 @@ RUNREPO=$TMP/repo3; rm -rf "$RUNREPO"; cp -R "$REPO" "$RUNREPO"
 git -C "$RUNREPO" rm -q .maestro.yml
 git -C "$RUNREPO" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m noconfig
 run 20
-check "a .maestro.yml missing at HEAD is exit 2" eq "$RC" 2
-check "…naming the file" has ".maestro.yml is not committed at HEAD\\|no committed .maestro.yml"
+check "a .maestro.yml missing at HEAD (module on by default) passes: Maestro decides at admission" eq "$RC" 0
+check "…spec-check printing the admission line in its own output" has "^spec-check: no .maestro.yml at the audited commit; Maestro decides eligibility at admission"
+check "…and spec-audit's own line is not the only one" eq "$(grep -c 'Maestro decides eligibility at admission' <<<"$OUT")" 1
+lot 20 'docs/x.md' ''; run 20
+check "…a path the old boundary would refuse is not checked here (no boundary without a file)" eq "$RC" 0
+lot 20 'src/a.py' ''
+printf '#!/bin/bash\ncase "$*" in *"$FAKE_GIT_FAIL"*) echo "fake git failure" >&2; exit 128;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$TMP/gitbin-git"
+mkdir -p "$TMP/gitbin"; mv "$TMP/gitbin-git" "$TMP/gitbin/git"; chmod +x "$TMP/gitbin/git"
+OUT=$(cd "$RUNREPO" && PATH="$TMP/gitbin:$BIN:$PATH" FAKE_GIT_FAIL="ls-tree --full-tree" FIX=$FIX "$CHECK" 20 2>&1); RC=$?
+check "a failed ls-tree on a valid commit is exit 2 config-invalid, never absent (through spec-audit's helper call)" eq "$RC" 2
+check "…naming config-invalid" has "config-invalid"
+# spec-check's OWN helper call: a copy of the scripts with spec-audit stubbed to pass, so only boundary_problems lists the tree
+OWNSTUB=$TMP/own-stub; rm -rf "$OWNSTUB"; mkdir -p "$OWNSTUB/scripts"; cp "$HERE/../agent-issue-brief" "$OWNSTUB/"; cp -R "$HERE/../../.skeleton" "$OWNSTUB/../.skeleton" 2>/dev/null
+cp "$HERE/spec-check" "$OWNSTUB/scripts/"; cp "$HERE"/recap.py "$OWNSTUB/scripts/" 2>/dev/null
+printf '#!/bin/sh\nexit 0\n' > "$OWNSTUB/scripts/spec-audit"; chmod +x "$OWNSTUB/scripts/spec-audit"
+OUT=$(cd "$RUNREPO" && PATH="$TMP/gitbin:$BIN:$PATH" FAKE_GIT_FAIL="ls-tree --full-tree" FIX=$FIX "$OWNSTUB/scripts/spec-check" 20 2>&1); RC=$?
+check "spec-check's own helper call, spec-audit stubbed: a failed ls-tree is exit 2 config-invalid, never absent" eq "$RC" 2
+check "…naming config-invalid" has "config-invalid"
 unset RUNREPO
+lot 20 'docs/x.md' ''
+OUT=$(cd "$REPO/src" && PATH="$BIN:$PATH" FIX=$FIX "$CHECK" 20 2>&1); RC=$?
+check "present config, run from a subdirectory: a denied path is still refused (never read as absent)" eq "$RC" 1
+check "…by the write boundary" has "boundary-refuses"
+lot 20 'src/a.py' ''
 printf 'write_paths: ["docs/**"]\ndeny_paths: []\nepic:\n  integrator_paths: []\n' > "$REPO/.maestro.yml"; run 20
 check "an uncommitted .maestro.yml edit does not change the verdict" eq "$RC" 0
 lot 20 'docs/x.md' ''; run 20

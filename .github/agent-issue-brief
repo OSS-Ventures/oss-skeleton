@@ -524,6 +524,26 @@ def delivery_limits(ref):
     return defaults, warning("delivery-limits-invalid", "%s; the default limits apply" % reason)
 
 
+# What a tool prints (its own name in %s) when the commit holds no `.maestro.yml` and the module is on.
+ADMISSION_LINE = ("%s: no .maestro.yml at the audited commit; Maestro decides eligibility at admission, so the write "
+                  "boundary and epic.integrator_paths are not checked here (the migration, tier, size, overlap, "
+                  "question and cycle checks still run)")
+
+
+def maestro_config_state(ref, path=".maestro.yml"):
+    """`present` or `absent`: whether the commit `ref` holds an entry at `path` (the repository's `.maestro.yml`;
+    Maestro holds its projects' configuration itself, so a commit with none leaves eligibility to its admission).
+    The one place that decides "absent": a root-anchored `git ls-tree --full-tree` (a plain one run from a
+    subdirectory exits 0 with no entry and would skip a present file) that exited 0 with no entry. Any other
+    outcome, a failed listing included, raises EnvError(config-invalid), never `absent`. What the entry is (a
+    symlink, a directory) is the reader's to refuse, not decided here."""
+    listed = subprocess.run(["git", "ls-tree", "--full-tree", "-z", ref, "--", path], capture_output=True, env=GIT_LITERAL)
+    if listed.returncode:
+        why = listed.stderr.decode("utf-8", "replace").strip()[:200] or "exit %d" % listed.returncode
+        raise EnvError("config-invalid", "cannot tell whether %s is committed at %s: git ls-tree failed: %s" % (path, ref[:12], why))
+    return "present" if listed.stdout else "absent"
+
+
 def maestro_selected(ref):
     """Whether the `maestro` module is on at `ref`, read by the catalogue's own reader (`.skeleton/features
     selected`) on the commit's project.json and catalogue. True, without running it, when the commit lacks
