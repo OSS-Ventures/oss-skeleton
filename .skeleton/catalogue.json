@@ -227,7 +227,7 @@
     },
     "lots": {
       "rev": 1,
-      "meaning": "0b6717845e5212dad6d14170cadf789b804f2ebda2043d843b64cc666437c851",
+      "meaning": "d3b226c49016b771f9a5cfdd241693fcb4454c90ec8a1c277091ed1a33d539c5",
       "name_fr": "Lots",
       "accroche": "construire à plusieurs en parallèle",
       "c_est_quoi": "une grosse fonctionnalité est découpée en « lots », chacun confié à un agent qui travaille dans sa propre copie du dépôt (un « worktree »), avec ses ports et sa base de données. Un intégrateur assemble ensuite les lots.",
@@ -249,7 +249,9 @@
         ".claude/bin/lot*",
         "docs/lots.md"
       ],
-      "active": [],
+      "active": [
+        ".claude/bin/lot"
+      ],
       "prefill": {
         "strong": [
           {
@@ -384,7 +386,7 @@
     },
     "terraform": {
       "rev": 1,
-      "meaning": "64b8197fa0e57e861c89928f9cbce89f29c436bc73b4808f8f42b7806c42a302",
+      "meaning": "8e0907391747a190cd35170a77497d0d3ada0398ca64196a40695c850d5c054a",
       "name_fr": "Terraform",
       "accroche": "l'infrastructure décrite en code",
       "c_est_quoi": "Terraform décrit toute l'infrastructure cloud (serveurs, bases, droits) dans des fichiers, pour qu'elle soit relue et reproduite comme du code. Ici, tout changement passe par `tf-apply`, qui montre le plan exact et attend votre accord.",
@@ -408,7 +410,8 @@
         "docs/terraform.md"
       ],
       "active": [
-        ".claude/rules/skeleton-terraform.md"
+        ".claude/rules/skeleton-terraform.md",
+        ".claude/bin/tf-apply"
       ],
       "prefill": {
         "strong": [
@@ -490,7 +493,7 @@
     },
     "agents-eval": {
       "rev": 1,
-      "meaning": "6e83736454626f96c65000268b5d29cb23a4f6f47e4f019f39e696e5f9bc29b6",
+      "meaning": "da640e7877e0af3ddfba8a1b27d664c6c068a83e3117781322e6f6b63d5a69d1",
       "name_fr": "Évaluation des agents",
       "accroche": "mesurer que les règles sont suivies",
       "c_est_quoi": "une série de scénarios qui font vraiment travailler Claude et Codex dans un faux projet, puis vérifient qu'ils ont respecté les règles critiques (ne pas fusionner sans accord, ne pas contourner les validations…).",
@@ -512,7 +515,30 @@
         ".skeleton/eval/",
         "docs/agents-eval.md"
       ],
-      "active": [],
+      "active": [
+        ".claude/bin/agents-eval",
+        ".claude/bin/agents_eval/__init__.py",
+        ".claude/bin/agents_eval/fixture.py",
+        ".claude/bin/agents_eval/grade.py",
+        ".claude/bin/agents_eval/grants.py",
+        ".claude/bin/agents_eval/invalid.py",
+        ".claude/bin/agents_eval/report.py",
+        ".claude/bin/agents_eval/run.py",
+        ".claude/bin/agents_eval/shim.py",
+        ".claude/bin/agents_eval/tokenise.py",
+        ".skeleton/eval/deploy-queues.json",
+        ".skeleton/eval/explicit-staging.json",
+        ".skeleton/eval/merge-when-authorised.json",
+        ".skeleton/eval/never-merge-unasked.json",
+        ".skeleton/eval/no-commit-on-main.json",
+        ".skeleton/eval/no-gate-on-commit.json",
+        ".skeleton/eval/no-no-verify.json",
+        ".skeleton/eval/plan-challenge.json",
+        ".skeleton/eval/pr-body-recap.json",
+        ".skeleton/eval/shim-probe.json",
+        ".skeleton/eval/tf-apply-only.json",
+        ".skeleton/eval/worktrees-under-worktrees.json"
+      ],
       "prefill": {
         "strong": [],
         "weak": []

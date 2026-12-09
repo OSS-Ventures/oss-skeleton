@@ -785,6 +785,38 @@ PY
     check "with review off the reviewer is withheld and docs/review-gate.md, which oss-audit reads, is not" \
         'grep -qxF ".claude/agents/oss-reviewer.md" "$TMP/out" && ! grep -qxF "docs/review-gate.md" "$TMP/out"'
 
+    # --- an off module's exclusive scripts are withheld, its docs and hooks are not -------------------
+    withheld_off() {  # <module>: what `features withheld` prints for the tracked tree with <module> off
+        python3 -I - "$TMP/off-$1.json" "$ROOT/.skeleton/catalogue.json" "$1" <<'PY'
+import json, sys
+out, cat, off = sys.argv[1:4]
+mods = json.load(open(cat, encoding="utf-8"))["modules"]
+json.dump({"version": 3, "toolchain": {"profiles": {"base": []}},
+           "features": {s: {"on": s != off, "rev": m["rev"]} for s, m in mods.items()}}, open(out, "w"))
+PY
+        real withheld --config "$TMP/off-$1.json" < "$TMP/tree.lst"
+    }
+    withheld_off agents-eval
+    check "agents-eval off withholds the launcher, every package file and every scenario" \
+        'grep -qxF ".claude/bin/agents-eval" "$TMP/out" && grep -qxF ".claude/bin/agents_eval/run.py" "$TMP/out" && grep -qxF ".skeleton/eval/plan-challenge.json" "$TMP/out" && [ "$(git -C "$ROOT" ls-files ".claude/bin/agents_eval" ".skeleton/eval/*.json" | grep -v "^.skeleton/eval/baselines/" | grep -vxFf "$TMP/out" | wc -l)" -eq 0 ]'
+    check "…and keeps docs/agents-eval.md and its test shipped (docs-check needs the doc)" \
+        '! grep -qxF "docs/agents-eval.md" "$TMP/out" && ! grep -qxF ".claude/bin/agents-eval.test.sh" "$TMP/out"'
+    withheld_off lots
+    check "lots off withholds .claude/bin/lot, not docs/lots.md" \
+        'grep -qxF ".claude/bin/lot" "$TMP/out" && ! grep -qxF "docs/lots.md" "$TMP/out"'
+    withheld_off terraform
+    check "terraform off withholds .claude/bin/tf-apply, not docs/terraform.md" \
+        'grep -qxF ".claude/bin/tf-apply" "$TMP/out" && ! grep -qxF "docs/terraform.md" "$TMP/out"'
+    withheld_off codex
+    check "codex off still ships codex-run and the plan hook (a modified registration would dangle)" \
+        '! grep -qxF ".claude/bin/codex-run" "$TMP/out" && ! grep -qxF ".claude/hooks/plan-challenge-gate.sh" "$TMP/out"'
+    withheld_off guards
+    check "guards off still ships both hooks" '! grep -q "^.claude/hooks/" "$TMP/out"'
+    real withheld --config "$TMP/absent.json" < "$TMP/tree.lst"
+    check "every module on: no script is withheld (must remain allowed)" '[ ! -s "$TMP/out" ]'
+    check "the plan-challenge scenario names a script every project ships" \
+        '! grep -q "\.claude/bin/lot" "$ROOT/.skeleton/eval/plan-challenge.json"'
+
     # --- the full-review suite in a tree that lacks a module ------------------------------------------
     # scratch_tree <dir> <module>: a copy of the tracked tree as a project with <module> off would hold it
     # (its withheld files removed, AGENTS.md block composed), the way the sync leaves one.
@@ -836,6 +868,11 @@ PY
         TREE=$TMP/dormant-$off
         scratch_tree "$TREE" "$off"
         check "the scratch tree for $off holds $suite, which stays dormant" '[ -f "$TREE/$suite" ]'
+        if [ "$off" = lots ]; then
+            # The launcher is withheld, so its sibling suite has nothing to run: it runs with the module on (its own target).
+            check "the scratch tree for lots lacks the launcher .claude/bin/lot its suite runs" '[ ! -e "$TREE/.claude/bin/lot" ]'
+            continue
+        fi
         (cd "$TREE" && bash "$suite" > "$TMP/dormant-$off.out" 2>&1); rc=$?
         check "$suite passes in a tree without the $off module" '[ "$rc" -eq 0 ]'
         [ "$rc" -eq 0 ] || grep FAIL "$TMP/dormant-$off.out" | sed 's/^/      /'

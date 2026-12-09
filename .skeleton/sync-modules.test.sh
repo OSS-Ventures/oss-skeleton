@@ -535,4 +535,44 @@ CHECK; rc=$?
 check "…and --check agrees: the kept file is no active file of the off module" \
     '[ $rc -eq 0 ] && ! grep -q "active file of module" "$TMP/out"'
 
+# A script that moves into a module's active list after projects already hold it: the module off, the
+# project was synced before the move, so it holds a locked copy. The next sync refuses once, --retire
+# module-<slug> deletes it, an edited copy is refused even with the flag.
+LOTS_OFF=$TMP/lots-off.json; answers "$LOTS_OFF" true true false
+make_mod_skeleton
+printf 'echo lot launcher\n' > "$TMP/skel/tools/lot"; chmod +x "$TMP/skel/tools/lot"
+python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c["modules"]["lots"]["files"]=["tools/lot"]; open(p,"w").write(json.dumps(c))' "$TMP/skel/.skeleton/catalogue.json"
+commit_all "$TMP/skel"
+make_project
+"$TMP/skel/.skeleton/sync" --features-from "$LOTS_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "before its script is active, a project with lots off receives it (the old behaviour)" \
+    '[ $rc -eq 0 ] && [ -f "$TMP/proj/tools/lot" ] && lock_has tools/lot'
+commit_all "$TMP/proj"
+python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c["modules"]["lots"]["active"]=["tools/lot"]; open(p,"w").write(json.dumps(c))' "$TMP/skel/.skeleton/catalogue.json"
+commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "once the script is active, the next sync of that project refuses, naming it and --retire module-lots" \
+    '[ $rc -ne 0 ] && grep -q "tools/lot (module lots)" "$TMP/out" && grep -q -- "--retire module-lots" "$TMP/out" && [ -f "$TMP/proj/tools/lot" ]'
+"$TMP/skel/.skeleton/sync" --retire module-lots "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "with --retire module-lots the locked copy is deleted and unlocked" \
+    '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/tools/lot" ] && ! lock_has tools/lot'
+CHECK; rc=$?
+check "…and --check is green" '[ $rc -eq 0 ]'
+commit_all "$TMP/proj"
+make_project
+"$TMP/skel/.skeleton/sync" --features-from "$LOTS_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "a first sync with lots off never copies the active script (must remain allowed to ship the rest)" \
+    '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/tools/lot" ] && ! lock_has tools/lot && [ -f "$TMP/proj/tools/codex/skill.md" ]'
+# A project locked before the move, with its own edit of the script.
+python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c["modules"]["lots"]["active"]=[]; open(p,"w").write(json.dumps(c))' "$TMP/skel/.skeleton/catalogue.json"
+commit_all "$TMP/skel"
+make_project
+"$TMP/skel/.skeleton/sync" --features-from "$LOTS_OFF" "$TMP/proj" >/dev/null 2>&1; commit_all "$TMP/proj"
+python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c["modules"]["lots"]["active"]=["tools/lot"]; open(p,"w").write(json.dumps(c))' "$TMP/skel/.skeleton/catalogue.json"
+commit_all "$TMP/skel"
+printf 'our own launcher tweak\n' >> "$TMP/proj/tools/lot" && commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --retire module-lots "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "an edited copy of the script is refused even with --retire module-lots, and kept" \
+    '[ $rc -ne 0 ] && grep -q "tools/lot (module lots)" "$TMP/out" && grep -q "our own launcher tweak" "$TMP/proj/tools/lot"'
+
 sync_test_done

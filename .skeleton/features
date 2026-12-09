@@ -563,7 +563,7 @@ def cmd_sizes(args, catalogue):
     for row in rows:
         print("  ".join(str(cell).ljust(widths[0]) if i == 0 else str(cell).rjust(widths[i])
                         for i, cell in enumerate(row)))
-    print("\nActive files are withheld when the module is off; dormant files ship even when it is off.")
+    print("\nActive files are withheld when the module is off; dormant files (docs, hooks, shared helpers) ship even when it is off.")
     print("Lines count every newline, tests and fixtures included. AGENTS.md figures are how much the block grows when the module is on and every other is on, "
           "as the composition itself computes it, so they do not add up to the block.")
 
