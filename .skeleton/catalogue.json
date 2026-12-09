@@ -315,7 +315,7 @@
     },
     "maestro": {
       "rev": 2,
-      "meaning": "7ee63e4b48c4edfc3b85ee78fbe39498a5636e5ab646949d3236d8847026f56a",
+      "meaning": "ad3d49b32c63ce9786f407d173c06efb3b91556eb7bbe7e2bde37b1f01fa6163",
       "name_fr": "Maestro",
       "accroche": "des tickets que des agents construisent seuls",
       "c_est_quoi": "Maestro est le service de construction interne d'OSS Ventures, que le squelette atteint comme un service de construction externe compatible : il prend un ticket GitHub validé et le fait construire par des agents, jusqu'à une PR qu'un humain fusionne, ou que Maestro fusionne seul quand l'humain a aussi posé `maestro:merge`.",
@@ -340,7 +340,9 @@
         "docs/agent-loop.md",
         ".github/agent-migrations"
       ],
-      "active": [],
+      "active": [
+        ".github/agent-migration-renumber"
+      ],
       "prefill": {
         "strong": [],
         "weak": []

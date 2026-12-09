@@ -577,14 +577,14 @@ say(sp["active"] == [".claude/skills/specify/", ".agents/skills/specify/", ".cla
     and all(p in sp["files"] for p in (".github/agent-issue-brief*", ".github/scripts/issue-edit*", ".github/scripts/spec-audit*",
                                         ".github/scripts/spec-check*", ".skeleton/project-spec-check")),
     "specify's active paths are the two skill directories and the four agents only: the scripts stay for Maestro's re-audit")
-say(ma["default"] is False and ma["recommande"] is False and ma["recommande_pourquoi"].strip() and ma["active"] == []
+say(ma["default"] is False and ma["recommande"] is False and ma["recommande_pourquoi"].strip() and ma["active"] == [".github/agent-migration-renumber"]
     and ma["name_fr"] == "Maestro" and "OSS" in ma["c_est_quoi"]
     and not any(k in ma[f] for f in ("c_est_quoi", "installe", "exemple", "quotidien") for k in ("/specify", "make spec-check"))
     and set(ma["files"]) == {".github/agent-write-boundary*", ".github/agent-migration-check*", ".github/agent-migration-renumber*",
                              ".github/scripts/maestro-config-check*", ".skeleton/maestro/", "docs/agent-loop.md",
                              ".github/agent-migrations"}
     and ma["prefill"] == {"strong": [], "weak": []},
-    "maestro is off by default, not recommended, active nothing, names no /specify or make spec-check, and owns only what only Maestro needs")
+    "maestro is off by default, not recommended, active only the renumberer, names no /specify or make spec-check, and owns only what only Maestro needs")
 say(not (set(sp["files"]) & set(ma["files"])), "specify and maestro claim no pattern in common")
 say(all(p in m["active"] for m in c.values() for p in m["files"] if p.startswith(".github/workflows/")),
     "every GitHub workflow a module owns is active: off, it is withheld like a skill")
@@ -623,9 +623,9 @@ sys.exit(not (".claude/skills/specify/SKILL.md" in a and ".claude/agents/oss-spe
     and any("need_any_module,specify maestro" in l for l in m) and any("DOCTOR_SPEC_CHECK" in l for l in m)
     and not any("DOCTOR_MAESTRO_CONFIG" in l for l in m)))'"'"' "$TMP/out"'
     real describe maestro
-    check "describe maestro: nothing active, the same gate and doctor lines plus the maestro-config-check doctor line" \
+    check "describe maestro: only the renumberer active, the same gate and doctor lines plus the maestro-config-check doctor line" \
         '[ "$rc" -eq 0 ] && python3 -I -c '"'"'import json,sys; d=json.load(open(sys.argv[1]))["projection"]; m=d["make"]
-sys.exit(not (d["active"]==[] and any("need_any_module,specify maestro" in l for l in m) and any("DOCTOR_SPEC_CHECK" in l for l in m)
+sys.exit(not (d["active"]==[".github/agent-migration-renumber"] and any("need_any_module,specify maestro" in l for l in m) and any("DOCTOR_SPEC_CHECK" in l for l in m)
     and any("DOCTOR_MAESTRO_CONFIG" in l for l in m)))'"'"' "$TMP/out"'
     python3 -I - "$TMP" "$ROOT/.skeleton/catalogue.json" <<'PY'
 import json, sys
@@ -810,10 +810,13 @@ PY
     withheld_off codex
     check "codex off still ships codex-run and the plan hook (a modified registration would dangle)" \
         '! grep -qxF ".claude/bin/codex-run" "$TMP/out" && ! grep -qxF ".claude/hooks/plan-challenge-gate.sh" "$TMP/out"'
+    withheld_off maestro
+    check "maestro off withholds the renumberer, not agent-write-boundary (specify needs it) nor agent-migration-check" \
+        'grep -qxF ".github/agent-migration-renumber" "$TMP/out" && ! grep -qxF ".github/agent-write-boundary" "$TMP/out" && ! grep -qxF ".github/agent-migration-check" "$TMP/out" && [ "$(wc -l < "$TMP/out")" -eq 1 ]'
     withheld_off guards
     check "guards off still ships both hooks" '! grep -q "^.claude/hooks/" "$TMP/out"'
     real withheld --config "$TMP/absent.json" < "$TMP/tree.lst"
-    check "every module on: no script is withheld (must remain allowed)" '[ ! -s "$TMP/out" ]'
+    check "every module on: no script is withheld, the renumberer included (must remain allowed)" '[ ! -s "$TMP/out" ]'
     check "the plan-challenge scenario names a script every project ships" \
         '! grep -q "\.claude/bin/lot" "$ROOT/.skeleton/eval/plan-challenge.json"'
 

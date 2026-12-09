@@ -454,7 +454,7 @@ breaks the projects that answered it.
 
 **An off module's other files still ship.** Only its active files are withheld.
 The scripts nothing always-on loads are active: `agents-eval`'s launcher, package and
-scenarios, `lots`' `.claude/bin/lot` and `terraform`'s `.claude/bin/tf-apply`. A project
+scenarios, `lots`' `.claude/bin/lot`, `terraform`'s `.claude/bin/tf-apply` and `maestro`'s `.github/agent-migration-renumber`, which only Maestro's publisher runs (`agent-write-boundary` and `agent-migration-check` stay shipped: `specify` loads them with `maestro` off). A project
 that already holds one for an off module is refused once until `--retire module-<slug>`,
 and refused outright when it edited one; the empty `.claude/bin/agents_eval/` and `.skeleton/eval/` directories can remain (git ignores them). The hooks of `codex` and `guards` stay shipped:
 `settings-merge` removes a registration only when it is a clean copy, so an edited one would
