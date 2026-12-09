@@ -60,7 +60,9 @@ check_entry() {
             local hp
             hp=$(git -C "$path" config core.hooksPath 2>/dev/null)
             if [ "$hp" != ".githooks" ]; then
-                echo "✗ worktree $path uses core.hooksPath '${hp:-<unset>}', not .githooks, so Git never runs .githooks/pre-commit there — git -C '$path' config --worktree core.hooksPath .githooks, or unset the override"
+                local hint=
+                case "$hp" in .husky*) hint=" — a husky install rewrites this setting; see docs/guards.md § A project that uses husky" ;; esac
+                echo "✗ worktree $path uses core.hooksPath '${hp:-<unset>}', not .githooks, so Git never runs .githooks/pre-commit there — git -C '$path' config --worktree core.hooksPath .githooks, or unset the override$hint"
                 fail=1
             fi
         fi
