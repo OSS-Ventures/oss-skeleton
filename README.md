@@ -72,7 +72,7 @@ measure.
 **Which to keep.** Keep the defaults. A small project with no cloud
 infrastructure, no Maestro and no Codex can turn off `terraform`, `maestro` and
 `codex`; `maestro` is off by default, and `specify` files issues without it. `codegraph` and `ecc` add almost nothing to the repository (a few lines of rules, and
-codegraph's permissions): the tools themselves are installed per machine. Every module stands alone. Only the scripts of `agents-eval`, `lots` and `terraform` are withheld when their module is off; every other off module's files, and all docs, still ship, unused
+codegraph's permissions): the tools themselves are installed per machine. Every module stands alone. Only the scripts of `agents-eval`, `lots` and `terraform` are withheld when their module is off; every other off module's files, and all docs, still ship, and the sync says how many
 (`docs/sync.md` § Modules).
 
 ## Prerequisites, once per machine

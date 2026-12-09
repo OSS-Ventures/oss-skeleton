@@ -459,10 +459,10 @@ that already holds one for an off module is refused once until `--retire module-
 and refused outright when it edited one; the empty `.claude/bin/agents_eval/` and `.skeleton/eval/` directories can remain (git ignores them). The hooks of `codex` and `guards` stay shipped:
 `settings-merge` removes a registration only when it is a clean copy, so an edited one would
 point at a deleted hook. Docs and shared helpers stay too. What stays is copied as before, and the sync
-says how many owned and seeded files for each off module (a merged file is the
-project's, with the skeleton's part merged in) (`module <slug> is off: <n> of its files
-still ship, unused`), as `--preview` does, so delivered is never read as
-installed.
+says how many distinct owned and seeded files are listed for each off module (a merged file is the
+project's, with the skeleton's part merged in) (`Module <slug> is off. <n> files listed for
+this module still ship. Sync withholds only paths listed as active.`), as `--preview` does
+with `would still ship`, so delivered is never read as installed.
 
 `features sizes [<slug>]` prints, for each module, its active and dormant files and lines and
 its share of `AGENTS.md`, so the cost of turning one on is read, not guessed.

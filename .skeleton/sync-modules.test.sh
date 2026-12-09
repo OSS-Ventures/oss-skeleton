@@ -197,7 +197,7 @@ add_modules
 make_project; : > "$STUB_LOG"
 "$TMP/skel/.skeleton/sync" --features-from "$ALL_ON" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
 check "all modules on through --features-from syncs" '[ $rc -eq 0 ]'
-check "…naming no module's files as shipped unused (must remain allowed)" '! grep -q "is off:" "$TMP/out"'
+check "…printing no off-module line when every module is on (must remain allowed)" '! grep -q "Module .* is off" "$TMP/out"'
 
 # A first import whose project.json is its own: the seed is not used, and the preview says so apart from the write
 # (the module answers are recorded in it), as the real sync does.
@@ -267,8 +267,8 @@ check "the first sync writes the composed block: no codex region, no module mark
 check "…with the title and the composed § Project template" \
     '[ "$(head -n1 "$TMP/proj/AGENTS.md")" = "# AGENTS.md" ] && grep -q "<stack>" "$TMP/proj/AGENTS.md" && ! grep -q "Codex floor" "$TMP/proj/AGENTS.md"'
 check "agents-block is asked with the on modules" 'grep -q "^agents-block compose --features core lots review$" "$STUB_LOG"'
-check "…and it says how many of the off module's files still ship, unused" \
-    'grep -q "^sync: module codex is off: 1 of its files still ship, unused" "$TMP/out"'
+check "…and it says how many of the off module's listed files still ship" \
+    'grep -q "^sync: Module codex is off. 1 files listed for this module still ship. Sync withholds only paths listed as active." "$TMP/out"'
 CHECK; rc=$?
 check "--check is green with codex off" '[ $rc -eq 0 ]'
 commit_all "$TMP/proj"
@@ -401,8 +401,8 @@ check "--preview with --retire writes nothing, the tree untouched" \
     '[ $rc -eq 0 ] && [ -z "$(git -C "$TMP/proj" status --porcelain)" ] && [ -f "$TMP/proj/tools/codex/skill.md" ] && [ ! -e "$TMP/proj/.skeleton-sync."* ]'
 check "…lists what it would write, withhold, delete and remove from the settings" \
     'grep -q "^  would write: .skeleton/project.json (the module answers recorded)" "$TMP/out" && grep -q "^  would write: AGENTS.md" "$TMP/out" && grep -q "^  would withhold: tools/codex/skill.md (module codex, present here)" "$TMP/out" && grep -q "^  would delete: tools/codex/skill.md (active file of module codex" "$TMP/out" && grep -q "^  would remove from settings: .*MODCODEX" "$TMP/out" && grep -q "^  modules off: codex$" "$TMP/out"'
-check "…and how many of the off module's files would still ship, unused" \
-    'grep -q "^  would ship unused: 1 file(s) of module codex, which is off" "$TMP/out"'
+check "…and how many of the off module's listed files would still ship" \
+    'grep -q "^  Module codex is off. 1 files listed for this module would still ship. Sync withholds only paths listed as active." "$TMP/out"'
 check "…and never names a seeded file to delete or withhold (must remain allowed)" '! grep -q "would delete: tools/config.json\|needs --retire.*tools/config.json" "$TMP/out"'
 "$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
 check "turning codex off without --retire refuses, nothing written" \
@@ -574,5 +574,18 @@ printf 'our own launcher tweak\n' >> "$TMP/proj/tools/lot" && commit_all "$TMP/p
 "$TMP/skel/.skeleton/sync" --retire module-lots "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
 check "an edited copy of the script is refused even with --retire module-lots, and kept" \
     '[ $rc -ne 0 ] && grep -q "tools/lot (module lots)" "$TMP/out" && grep -q "our own launcher tweak" "$TMP/proj/tools/lot"'
+
+# A path both owned and seeded is one file, counted once: the preview and the
+# sync of a module off name distinct paths.
+printf 'seeded tools/codex/dormant.sh\n' >> "$TMP/skel/.skeleton/manifest"
+commit_all "$TMP/skel"
+make_project
+"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "a preview with a path both owned and seeded counts it once" \
+    '[ $rc -eq 0 ] && grep -q "^  Module codex is off. 1 files listed for this module would still ship. Sync withholds only paths listed as active.$" "$TMP/out"'
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "a sync with a path both owned and seeded counts it once" \
+    '[ $rc -eq 0 ] && grep -q "^sync: Module codex is off. 1 files listed for this module still ship. Sync withholds only paths listed as active.$" "$TMP/out"'
+check "the off-module message never says unused nor nothing loads" '! grep -qi "unused\|nothing loads" "$TMP/out"'
 
 sync_test_done

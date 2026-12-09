@@ -377,13 +377,13 @@ catalogue_slugs() {  # <catalogue.json>
     python3 -I -c 'import json, sys; print("\n".join(sorted(json.load(open(sys.argv[1], encoding="utf-8"))["modules"])))' "$1"
 }
 # `<slug>\t<count>` for each off module named whose `files` the sync still
-# ships outside its `active` ones: scripts and docs nothing loads, which the
-# project would otherwise take for the module installed.
+# ships outside its `active` ones, which the project would otherwise take for
+# the module installed. A path both owned and seeded is one file, counted once.
 unused_counts() {  # <catalogue.json> <slug>... < shipped paths
     python3 -I -c '
 import fnmatch, json, sys
 mods = json.load(open(sys.argv[1], encoding="utf-8"))["modules"]
-paths = [p for p in sys.stdin.read().splitlines() if p]
+paths = sorted({p for p in sys.stdin.read().splitlines() if p})
 def hit(p, pats):
     return any(p.startswith(a) if a.endswith("/") else fnmatch.fnmatchcase(p, a) for a in pats)
 for slug in sys.argv[2:]:
@@ -1545,7 +1545,7 @@ if [ "$PREVIEW" -eq 1 ]; then
         echo "  modules on: $FEATURES_ON"
         echo "  modules off: ${FEATURES_OFF[*]:-none}"
         while IFS=$'\t' read -r slug n; do
-            [ -n "$n" ] && echo "  would ship unused: $n file(s) of module $slug, which is off (scripts and docs nothing loads; only active files are withheld)"
+            [ -n "$n" ] && echo "  Module $slug is off. $n files listed for this module would still ship. Sync withholds only paths listed as active."
         done < <([ ${#FEATURES_OFF[@]} -eq 0 ] || printf '%s\n' ${OWNED[@]+"${OWNED[@]}"} ${SEEDED[@]+"${SEEDED[@]}"} | unused_counts "$CATALOGUE" "${FEATURES_OFF[@]}")
         while IFS=$'\t' read -r slug p; do
             [ -n "$p" ] || continue
@@ -1997,7 +1997,7 @@ fi
 [ -z "$SEED_OWN_KEPT" ] || echo "sync: kept $PROJECT_JSON as the project's own (the seed was not used; a rewrite above is the module answers): it matches no version the skeleton shipped, and a never-synced copy checked out with CRLF line ends looks the same — check it"
 [ -z "$FEATURES_APPLIED" ] || echo "sync: $PROJECT_JSON: the module answers in $FEATURES_FROM were recorded in its features key; modules on: $FEATURES_ON"
 while IFS=$'\t' read -r slug n; do
-    [ -n "$n" ] && echo "sync: module $slug is off: $n of its files still ship, unused — scripts and docs nothing loads; only its active files are withheld (docs/sync.md § Modules)"
+    [ -n "$n" ] && echo "sync: Module $slug is off. $n files listed for this module still ship. Sync withholds only paths listed as active."
 done < <([ -z "$HAS_FEATURES" ] || [ ${#FEATURES_OFF[@]} -eq 0 ] || printf '%s\n' ${OWNED[@]+"${OWNED[@]}"} ${SEEDED[@]+"${SEEDED[@]}"} | unused_counts "$CATALOGUE" "${FEATURES_OFF[@]}")
 if [ -f "$DST/AGENTS.md" ] && has_markers "$DST/AGENTS.md"; then
     a_total=$(( $(wc -c < "$DST/AGENTS.md") ))
