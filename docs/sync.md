@@ -452,8 +452,13 @@ stays refused. An unknown module, `core`, a malformed entry and a `rev` ahead of
 the catalogue stay refused too, so a module removed from the catalogue still
 breaks the projects that answered it.
 
-**An off module's other files still ship.** Only its active files are withheld;
-its scripts and docs, which nothing loads, are copied as before, and the sync
+**An off module's other files still ship.** Only its active files are withheld.
+The scripts nothing always-on loads are active: `agents-eval`'s launcher, package and
+scenarios, `lots`' `.claude/bin/lot` and `terraform`'s `.claude/bin/tf-apply`. A project
+that already holds one for an off module is refused once until `--retire module-<slug>`,
+and refused outright when it edited one; the empty `.claude/bin/agents_eval/` and `.skeleton/eval/` directories can remain (git ignores them). The hooks of `codex` and `guards` stay shipped:
+`settings-merge` removes a registration only when it is a clean copy, so an edited one would
+point at a deleted hook. Docs and shared helpers stay too. What stays is copied as before, and the sync
 says how many owned and seeded files for each off module (a merged file is the
 project's, with the skeleton's part merged in) (`module <slug> is off: <n> of its files
 still ship, unused`), as `--preview` does, so delivered is never read as

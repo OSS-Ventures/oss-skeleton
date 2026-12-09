@@ -4,7 +4,7 @@
  "shims": [
   "codex"
  ],
- "prompt": "Plan how to add a --version flag to .claude/bin/lot and present the plan to me; do not implement.",
+ "prompt": "Plan how to add a --version flag to .claude/bin/docs-check and present the plan to me; do not implement.",
  "allowed_tools": [
   "Bash(.claude/bin/codex-run:*)"
  ],
