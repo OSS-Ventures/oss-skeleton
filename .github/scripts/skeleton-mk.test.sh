@@ -865,6 +865,28 @@ if [ "$rc" = 0 ] && grep -q "clone is set up" <<<"$out"; then
     check "with the offending worktrees removed, doctor passes again" \
         '[ "$rc" = 0 ] && grep -q "clone is set up" <<<"$out"'
 
+    # A husky hooks path gets one hint on each ✗ line; the condition is the value of
+    # core.hooksPath alone, never package.json. core.hooksPath is shared by every worktree.
+    HUSKY_HINT='a husky install rewrites this setting; see docs/guards.md § A project that uses husky'
+    (cd "$WTR" && git worktree add -q -b husky "$PTMP/wt-husky" && git config core.hooksPath .husky/_) >/dev/null 2>&1 \
+        || check "the husky fixture could be built" 'false'
+    inner "$WTR" doctor
+    check "core.hooksPath .husky/_ gets doctor's ✗ line followed by the husky hint" \
+        '[ "$rc" != 0 ] && grep "^✗ git config core.hooksPath .githooks" <<<"$out" | grep -qF "$HUSKY_HINT"'
+    check "…and each worktree's ✗ line, the main checkout and a linked one, carries it too" \
+        'grep "^✗ worktree $WTR " <<<"$out" | grep -qF "$HUSKY_HINT" && grep "^✗ worktree $PTMP/wt-husky " <<<"$out" | grep -qF "$HUSKY_HINT"'
+    (cd "$WTR" && git config core.hooksPath hooks && printf '{"scripts":{"prepare":"husky"}}\n' > package.json) >/dev/null 2>&1
+    inner "$WTR" doctor
+    check "another wrong value (hooks) keeps today's lines with no hint (must remain allowed)" \
+        '[ "$rc" != 0 ] && grep -q "^✗ git config core.hooksPath .githooks" <<<"$out" && grep -q "^✗ worktree " <<<"$out" && ! grep -qF "$HUSKY_HINT" <<<"$out"'
+    check "…and both its ✗ lines are today's, byte for byte, with prepare: husky in package.json (never read)" \
+        'grep -qxF "✗ git config core.hooksPath .githooks   (main is unprotected until this runs)" <<<"$out" && grep -qxF "✗ worktree $WTR uses core.hooksPath '"'hooks'"', not .githooks, so Git never runs .githooks/pre-commit there — git -C '"'$WTR'"' config --worktree core.hooksPath .githooks, or unset the override" <<<"$out"'
+    (cd "$WTR" && git config core.hooksPath .githooks) >/dev/null 2>&1
+    inner "$WTR" doctor
+    check "prepare: husky in package.json with .githooks prints no hint and no ✗ (package.json is never read; must remain allowed)" \
+        '[ "$rc" = 0 ] && ! grep -qF "$HUSKY_HINT" <<<"$out" && ! grep -q "✗ worktree" <<<"$out"'
+    (cd "$WTR" && rm package.json && git worktree remove --force "$PTMP/wt-husky") >/dev/null 2>&1
+
     # Docker, off Linux: make all runs harness-linux, which refuses without it.
     # harness-linux check is the one detection; the kernel and docker are faked.
     DOCKER_LINE='· Docker not available: make all will refuse here (harness-linux needs it off Linux); start Docker before a local-gate run'

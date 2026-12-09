@@ -286,7 +286,9 @@ doctor:
 	$(if $(findstring __FEATURES_ERROR__,$(SKELETON_FEATURES)),@$(DOCTOR_SCHEMA_FIRST))
 	$(need_features)
 	@fail=0; \
-	[ "$$(git config core.hooksPath)" = ".githooks" ] || { echo "✗ git config core.hooksPath .githooks   (main is unprotected until this runs)"; fail=1; }; \
+	hp=$$(git config core.hooksPath); hint=; \
+	[ "$${hp#.husky}" = "$$hp" ] || hint=" — a husky install rewrites this setting; see docs/guards.md § A project that uses husky"; \
+	[ "$$hp" = ".githooks" ] || { echo "✗ git config core.hooksPath .githooks   (main is unprotected until this runs)$$hint"; fail=1; }; \
 	$(DOCTOR_LOCK) \
 	bash .github/scripts/worktree-hooks . || fail=1; \
 	command -v jq >/dev/null 2>&1      || { echo "✗ jq missing: every .claude/hooks guard fails open"; fail=1; }; \

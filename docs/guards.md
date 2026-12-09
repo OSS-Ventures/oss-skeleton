@@ -889,6 +889,50 @@ Git ignores repo hooks until `core.hooksPath` points at them, so a fresh clone i
 unprotected until someone runs that line. Verify with
 `make doctor`; the suite `bash .githooks/protected-branches.test.sh` runs in an oss-skeleton checkout only.
 
+## A project that uses husky
+
+`"prepare": "husky"` makes every install set `core.hooksPath` to `.husky/_`. Git
+then runs husky's hooks and never `.githooks/`, so the protected-branch guard and
+the variable-file secret check run for no client, and `make doctor` fails on the
+hooks path. `git config core.hooksPath .githooks` fixes one clone until the next
+install, and the setting is shared by every worktree, so the remedy has to live
+in the project's install step, not in a command someone re-runs.
+
+Keep `.githooks` as Git's entry point and give the project's checks to it:
+
+1. **Put the checks in a package script**, say `"check:staged"`, that does what
+   the husky pre-commit hook did.
+2. **Add an executable `.githooks/pre-commit.local`**, a short POSIX `sh` wrapper
+   (it runs on Git for Windows too). `.githooks/run-local` runs it after the
+   branch guard, from `pre-commit` and from `pre-merge-commit`:
+
+   ```sh
+   #!/bin/sh
+   [ -d node_modules ] || { echo "pre-commit.local: node_modules is missing, run the install first" >&2; exit 1; }
+   exec pnpm run check:staged
+   ```
+
+3. **Replace `"prepare": "husky"`** with a `prepare` that leaves the hooks path at
+   `.githooks` and does nothing outside a repository, for example
+   `git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks || true`,
+   so an install no longer rewrites it and one with no `.git` (a Docker build
+   copying `package.json`, a tarball checkout) still succeeds.
+4. **Run the same package script in CI**, so a check that only a commit hook ran
+   does not drift from what the pipeline runs.
+
+The limits:
+
+- `run-local` notices a missing dependency only when `pre-commit.local` is a
+  symlink into it, and then refuses the commit as a dangling link. It also refuses
+  a file that is not executable and passes an absent one, so a wrapper that calls
+  the package manager has to check `node_modules` itself, as above.
+- A `prepare` that fails outside a repository breaks the install there, which is
+  why the example guards on `git rev-parse` and ends in `|| true`.
+- husky in a subdirectory package, and any other hook manager, are not covered.
+- A hook manager that must own dispatch needs a larger bridge: `.githooks` would
+  have to forward all three events (`pre-commit`, `pre-merge-commit`, `pre-push`)
+  to it, with `pre-push`'s stdin and every exit status preserved.
+
 ## Why the protected-branch guard is a Git hook
 
 Three layers, deliberately. **The lower a guard sits, the more clients it covers**
