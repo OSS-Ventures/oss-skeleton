@@ -554,6 +554,59 @@ for shape in o-flat-star:7 o-nest-star:8 o-flat-after:8 o-inline-text:6; do
         '[ $rc -eq 2 ] && grep -qF -- "$TMP/${shape%%:*}: ${shape##*:}: malformed" "$TMP/err"'
 done
 
+# A fence is CommonMark's: its run length and its list item bound it.
+ov_refuses o-cm-A locked locked-one '- **Setup**: run' '    ```sh' '- **Rule overrides**:' '  - `locked-one`: x'
+ov_refuses o-cm-G1 locked locked-one '- **Setup**: run' '  ```sh' '- **Rule overrides**:' '  - `locked-one`: x'
+ov_refuses o-cm-G2 locked locked-one '- **Setup**: run' '   ~~~' '- **Rule overrides**:' '  - `locked-one`: x'
+ov_refuses o-cm-B2 locked locked-one '- **Setup**: example' '' '        ```' '' '- **Rule overrides**:' '  - `locked-one`: real? no, this is fine' '' '```' '  - `explicit-staging`: example only' '```'
+ov_refuses o-cm-C locked locked-one '- **Rule overrides**:' '  - `locked-one`: foo, e.g.' '  ```' '      ```' '  - `explicit-staging`: example only' '  ```'
+ov_refuses o-cm-C3 locked locked-one '- **Rule overrides**:' '  - `explicit-staging`: real' '    Example of what NOT to do:' '    ```' '        ```' '  - `locked-one`: example only' '    ```'
+ov_refuses o-cm-G4 locked locked-one '- **Rule overrides**:' '  - `explicit-staging`: a' '    ````md' '    ```' '    ````' '  - `locked-one`: b'
+ov_refuses o-cm-G23 locked locked-one '````md' '```' '## Example heading' '```' '````' '' '- **Rule overrides**:' '  - `locked-one`: x'
+ov o-cm-G25 '- **Setup**: run' '  ```sh' '- **Rule overrides**:' '  - `explicit-staging`: x'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-cm-G25"
+check "an entry after a list item's unclosed fence is counted, not dropped" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+ov o-cm-G21b '- **Rule overrides**:' '  ````md' '  ```' '  - `explicit-staging`: example only' '  ```' '  ````'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-cm-G21b"
+check "a 3-backtick line inside a 4-backtick fence does not close it, so its example counts for nothing" \
+    '[ $rc -eq 0 ] && ! grep -q explicit-staging "$TMP/out"'
+ov o-cm-G7 '- **Rule overrides**:' '  - `explicit-staging`: a' '  ```' '- `locked-one`: b'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-cm-G7"
+check "an entry-shaped line at the head's indent after an unclosed fence is malformed" \
+    '[ $rc -eq 2 ] && grep -qF -- "$TMP/o-cm-G7: 9: malformed" "$TMP/err"'
+ov o-cm-B '- **Setup**: example' '' '        ```' '' '- **Rule overrides**:' '  - `explicit-staging`: mine' '' '```' '  - `locked-one`: example' '```'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-cm-B"
+check "a column-0 fence after the field hides its example (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+ov o-cm-D '- **Rule overrides**:' '  - `explicit-staging`: x' '  ```' '  - `locked-one`: example' '  ```'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-cm-D"
+check "a closed fence in the head item hides its example (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+ov o-cm-C2 '- **Rule overrides**:' '  - `none`: placeholder' '  ```' '      ```' '  - `explicit-staging`: example only' '  ```'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-cm-C2"
+check "an unknown id is refused as unknown, its fence read as above (must remain allowed)" \
+    '[ $rc -eq 2 ] && grep -qF -- "$TMP/o-cm-C2: none: unknown" "$TMP/err" && ! grep -q explicit-staging "$TMP/err"'
+ov o-cm-G9 '- **Rule overrides**:' '  - `explicit-staging`: a' '  ~~~' '  ```' '  - `locked-one`: b' '  ~~~~'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-cm-G9"
+check "a four-tilde run closes a three-tilde fence and a backtick run inside it is content (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+ov o-cm-G10 '- **Rule overrides**:' '  - `explicit-staging`: a' '  ```' '  - `locked-one`: b' '  ````'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-cm-G10"
+check "a longer run closes a shorter opener (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+ov o-cm-G6 '- **Rule overrides**:' "$(printf '\t- `explicit-staging`: a')" "$(printf '\t```')" "$(printf '\t- `locked-one`: b')" "$(printf '\t```')"
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-cm-G6"
+check "a tab-indented fence under an entry hides what it holds (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+for fence in '    ```sh' '  ```sh'; do
+    ov o-crlf '- **Setup**: run' "$fence" '- **Rule overrides**:' '  - `locked-one`: x'
+    sed 's/$/\r/' "$TMP/o-crlf" > "$TMP/o-crlf.crlf"
+    run overrides --ledger "$TMP/led.tsv" "$TMP/o-crlf.crlf"
+    check "the CRLF copy of a fence opened by '$fence' under an earlier field is refused as the LF copy is" \
+        '[ $rc -eq 2 ] && grep -qF -- "locked-one: locked" "$TMP/err"'
+done
+
 run check --catalogue "$ROOT/.skeleton/catalogue.json" --ledger "$ROOT/.skeleton/rules.tsv" "$ROOT/AGENTS.md"
 check "the skeleton's own AGENTS.md checks clean against the ledger (must remain allowed)" '[ $rc -eq 0 ]'
 run overrides --ledger "$ROOT/.skeleton/rules.tsv" "$ROOT/AGENTS.md"

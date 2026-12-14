@@ -200,5 +200,16 @@ sys.exit(0 if ("b", "Kept") in keys and ("b", "Dropped") not in keys else 1)
 PY
 check "fields() reads the field after a ~~~ fence and none of the next section" '[ $? -eq 0 ]'
 
+# A 4-backtick fence holding a 3-backtick block with a heading does not end § Project.
+printf '## Project\n\n````md\n```\n## Example heading\n```\n````\n\n- **Kept**: x\n\n## Other\n\n- **Dropped**: y\n' > "$TMP/long"
+python3 - "$HERE" "$TMP/long" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("pf", sys.argv[1] + "/project-fields")
+mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("pf", loader)); loader.exec_module(mod)
+keys = [k for k, *_ in mod.fields(open(sys.argv[2]).read())]
+sys.exit(0 if ("b", "Kept") in keys and ("b", "Dropped") not in keys else 1)
+PY
+check "a 3-backtick block inside a 4-backtick fence does not end it, so its heading does not end § Project" '[ $? -eq 0 ]'
+
 echo "project-fields: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

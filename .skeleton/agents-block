@@ -111,13 +111,14 @@ OVERRIDE_ENTRY = re.compile(r"^\s*-\s+`([^`\s]+)`:\s*(.*)$")
 INLINE_ENTRY = re.compile(r"\*\*[^`]*?(?:(?:[-*+]|\d+[.)])\s+)?`[^`\s]+`:(?:\s|$)")
 # Any list marker, a backticked id, a colon: an entry's shape, whatever its marker or indent.
 ENTRY_SHAPE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+`[^`\s]+`:")
-FENCE_SLACK = 3  # a fence sits up to this many columns past its list item's content column
-ITEM_CONTENT = 2  # the content column of a `- ` bullet, past its indent
+FENCE_SLACK = 3  # a fence sits up to this many columns past its container's content column
+ITEM_CONTENT_MAX = 4  # more spaces than this after a list marker and the content starts one column past it
+FENCE_RUN = re.compile(r"(`{3,}|~{3,})(.*)$")
+ITEM_MARKER = re.compile(r"(?:[-*+]|\d+[.)])( *)(?=\S|$)")
 OVERRIDABLE = "overridable"
 LEDGER_OVERRIDE_FIELD = 7
 LEDGER_DELIVERY_FIELD = 3
 HEADING = re.compile(r"^#{1,6}(?:\s|$)")
-FENCE = re.compile(r"^\s{0,3}(```|~~~)")
 STUB = "Off in this project: module `{slug}` is deselected in .skeleton/project.json (docs/sync.md § Modules)."
 
 
@@ -205,21 +206,70 @@ def region_marker(text, number, inside, region, error):
     return region
 
 
+def item_content_column(text, indent):
+    """The content column of the list item `text` opens, or None when it opens none."""
+    match = ITEM_MARKER.match(text.expandtabs(TAB_WIDTH).lstrip())
+    if not match:
+        return None
+    spaces = len(match.group(1))
+    return indent + len(match.group(0)) - spaces + (spaces if 0 < spaces <= ITEM_CONTENT_MAX else 1)
+
+
+def fence_opener(text, indent, column):
+    """(char, run length) when `text` opens a fence in a container whose content
+    column is `column`: a run of three or more of one character, 0 to FENCE_SLACK
+    columns past it, a backtick run followed by no backtick."""
+    match = FENCE_RUN.match(text.strip())
+    if not match or not 0 <= indent - column <= FENCE_SLACK:
+        return None
+    run, info = match.groups()
+    return None if run[0] == "`" and "`" in info else (run[0], len(run))
+
+
+def fence_closes(text, indent, column, opener):
+    """True when `text` closes the fence `opener` opened in a container at `column`:
+    the same character, a run at least as long, 0 to FENCE_SLACK columns past it,
+    nothing after it but whitespace."""
+    match = FENCE_RUN.match(text.strip())
+    return bool(match and 0 <= indent - column <= FENCE_SLACK and match.group(1)[0] == opener[0]
+                and len(match.group(1)) >= opener[1] and not match.group(2).strip())
+
+
 def fence_states(texts):
-    """One state per line, by FENCE, the one fence predicate: "open" and "close"
-    for a delimiter, "in" for a line between them, None outside. A fence closes
-    on its own delimiter (``` or ~~~) only."""
-    states, delimiter = [], None
+    """One state per line, the one fence predicate (CommonMark's): "open" and
+    "close" for a delimiter, "in" for a line between them, None outside.
+
+    A fence opens on a run of three or more ` or ~, 0 to FENCE_SLACK columns past
+    the content column of the list item holding it (none: column 0), and closes on
+    a run of the same character at least as long, at the same place. A fence in a
+    list item is bounded by it: a non-blank line indented less than the item's
+    content column ends the item and closes the fence, and is then an ordinary
+    line. A fence outside any list item runs to its close or the end."""
+    states, items, fence = [], [], None  # fence: (opener, container column)
     for text in texts:
-        match = FENCE.match(text)
-        if delimiter is None:
-            states.append("open" if match else None)
-            delimiter = match.group(1) if match else None
-        elif match and match.group(1) == delimiter:
-            states.append("close")
-            delimiter = None
-        else:
-            states.append("in")
+        if not text.strip():
+            states.append("in" if fence else None)
+            continue
+        indent = indent_of(text)
+        while items and items[-1] > indent:
+            items.pop()
+        column = items[-1] if items else 0
+        if fence and fence[1] > indent:
+            fence = None
+        if fence:
+            closed = fence_closes(text, indent, fence[1], fence[0])
+            states.append("close" if closed else "in")
+            fence = None if closed else fence
+            continue
+        opener = fence_opener(text, indent, column)
+        if opener:
+            fence = (opener, column)
+            states.append("open")
+            continue
+        states.append(None)
+        content = item_content_column(text, indent)
+        if content:
+            items.append(content)
     return states
 
 
@@ -437,39 +487,32 @@ class SourceLines:
         return self.lines
 
 
-def field_lines(following, base):
-    """(line, kind) for each live line of a field headed at indent `base`: kind
-    "flat" for an entry-shaped line at or below the head's indent, else "body".
-    A fence is judged against the head item's content column (up to FENCE_SLACK
-    columns past it); lines in it are skipped. A line at or below the head's
-    indent ends the field and closes any fence opened inside it."""
-    low, high = base + 1, base + ITEM_CONTENT + FENCE_SLACK
-    delimiter = None
-    for text in following:
-        if not text.strip():
+def field_lines(following, states, base):
+    """(line, kind) for each live line of a field headed at indent `base`, with
+    the fence state of each (fence_states over the whole § Project): kind "flat"
+    for an entry-shaped line at or below the head's indent, else "body". Fenced
+    lines are skipped. A line at or below the head's indent ends the field, a
+    fence opening there included, and is first checked against ENTRY_SHAPE."""
+    for text, state in zip(following, states):
+        if not text.strip() or state in ("in", "close"):
             continue
-        indent = indent_of(text)
-        if indent <= base:
-            if delimiter is None and ENTRY_SHAPE.match(text):
-                yield text, "flat"
-                continue
-            return
-        match = FENCE.match(text.strip()) if low <= indent <= high else None
-        if delimiter is not None:
-            delimiter = None if match and match.group(1) == delimiter else delimiter
-        elif match:
-            delimiter = match.group(1)
+        if indent_of(text) > base:
+            if state is None:
+                yield text, "body"
+        elif state is None and ENTRY_SHAPE.match(text):
+            yield text, "flat"
         else:
-            yield text, "body"
+            return
 
 
 def override_entries(lines, path):
     """([(line number, id, text)], [fault]) of § Project's Rule overrides field.
 
-    A head is a `- **Rule overrides**` bullet outside a fence (FENCE, ``` or ~~~);
+    A head is a `- **Rule overrides**` bullet outside a fence (fence_states);
     a second head is a `duplicate field`. The field runs to the first non-blank
     line not indented under it (a fence opening there ends it), so a blank line
-    inside it does not end it; a fence under it is read from the head on (field_lines). The first list item under the head fixes the
+    inside it does not end it; a fence under it is read by fence_states, as is the line that
+    closes one by ending its list item. The first list item under the head fixes the
     entries' indent; a list item there (`-`, `*`, `+`, `1.` or `1)`) must read
     `- `<id>`: <rule>` or it is `malformed`, as is any entry-shaped line (ENTRY_SHAPE) out of place; a deeper line, or a line that is no
     list item, is the text of the entry above (before the first entry, of the
@@ -491,7 +534,7 @@ def override_entries(lines, path):
     base, first = indent_of(project[heads[0]]), None
     if INLINE_ENTRY.search(project[heads[0]]):
         faults.append(f"{path}: {project[heads[0]].number}: malformed")
-    for text, kind in field_lines(project[heads[0] + 1:], base):
+    for text, kind in field_lines(project[heads[0] + 1:], states[heads[0] + 1:], base):
         if kind == "flat":
             faults.append(f"{path}: {text.number}: malformed")  # flat entry, outside the slot
             continue
