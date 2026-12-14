@@ -451,6 +451,88 @@ check "render_delivery --limits: a version 2 file with no block prints the defau
     '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$DEFAULT_LIMITS" ]'
 python3 -I "$DELIVERY" >"$TMP/out" 2>&1; rc=$?
 check "render_delivery without --limits is a usage error" '[ "$rc" -eq 2 ]'
+# --- overrides: the validated block, and render_overrides.py's readers of it -----
+OVERRIDES=$ROOT/.skeleton/render_overrides.py
+overrides_json() { printf '{"version": 3, "toolchain": {"profiles": {"base": []}}%s}\n' "${1:+, \"overrides\": $1}" > "$2"; }
+overrides_json '{}' "$TMP/ov-empty.json"
+overrides_json '' "$TMP/ov-none.json"
+overrides_json '{"x": 1}' "$TMP/ov-unknown.json"
+overrides_json '[]' "$TMP/ov-array.json"
+"$RENDER" validate --config "$TMP/ov-empty.json" >/dev/null 2>&1; rc=$?
+check "validate accepts an empty overrides block" '[ "$rc" -eq 0 ]'
+render_to "$TMP/ov-empty.json" "$TMP/ov-out"
+render_to "$TMP/ov-none.json" "$TMP/ov-bare"
+check "overrides is never rendered: the output equals the same config without it" 'diff -r "$TMP/ov-out" "$TMP/ov-bare" >/dev/null'
+"$RENDER" validate --config "$TMP/ov-unknown.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "validate refuses an unknown overrides key, naming it" '[ "$rc" -eq 2 ] && grep -qF "overrides: unknown key \`x\`" "$TMP/err"'
+"$RENDER" validate --config "$TMP/ov-array.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "validate refuses an overrides block that is not an object" '[ "$rc" -eq 2 ] && grep -qF "overrides: must be an object" "$TMP/err"'
+for mode in --keys --bound; do
+    if [ "$mode" = --keys ]; then python3 -I "$OVERRIDES" --keys >"$TMP/out" 2>"$TMP/err"; rc=$?
+    else python3 -I "$OVERRIDES" --bound "$TMP/ov-empty.json" >"$TMP/out" 2>"$TMP/err"; rc=$?; fi
+    check "render_overrides $mode with no key prints nothing, exit 0" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ] && [ ! -s "$TMP/err" ]'
+done
+python3 -I "$OVERRIDES" --bound "$TMP/ov-unknown.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_overrides --bound: an unknown key exits 2, names it, prints nothing" \
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "render_overrides: " "$TMP/err" && grep -qF "\`x\`" "$TMP/err"'
+python3 -I "$OVERRIDES" --bound "$TMP/ov-array.json" >"$TMP/out" 2>&1; rc=$?
+check "render_overrides --bound: a block that is not an object exits 2, prints nothing on stdout" '[ "$rc" -eq 2 ]'
+python3 -I "$OVERRIDES" --bound "$TMP/ov-array.json" >"$TMP/out" 2>/dev/null
+check "render_overrides --bound: a refused block leaves stdout empty" '[ ! -s "$TMP/out" ]'
+python3 -I "$OVERRIDES" --get x "$TMP/ov-empty.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_overrides --get of a key outside KEYS exits 2, names it, prints nothing" \
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF '"'"'`x`'"'"' "$TMP/err"'
+python3 -I "$OVERRIDES" --bound "$TMP/absent.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_overrides --bound: an absent file prints nothing, exit 0 (must remain allowed)" \
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ] && [ ! -s "$TMP/err" ]'
+sed 's/"version": 3/"version": 2/' "$TMP/ov-empty.json" > "$TMP/ov-v2.json"
+python3 -I "$OVERRIDES" --bound "$TMP/ov-v2.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_overrides --bound: a version 2 file carrying the block fails" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && [ -s "$TMP/err" ]'
+python3 -I "$OVERRIDES" --bound "$TMP/pins-v2-none.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_overrides --bound: a version 2 file with no block prints nothing, exit 0" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ]'
+python3 -I "$OVERRIDES" --bound "$TMP/pins-broken.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_overrides --bound: a file that does not parse fails, naming it" \
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "pins-broken.json" "$TMP/err"'
+python3 -I "$OVERRIDES" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_overrides with no mode is a usage error, nothing on stdout, prefixed stderr" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -q "^render_overrides: " "$TMP/err"'
+python3 -I "$OVERRIDES" --keys --bound "$TMP/ov-empty.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_overrides with two modes is a usage error, nothing on stdout, prefixed stderr" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -q "^render_overrides: " "$TMP/err"'
+python3 -I - "$OVERRIDES" "$ROOT/.skeleton/rules.tsv" >"$TMP/ovkeys.out" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("ov", sys.argv[1])
+mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("ov", loader))
+sys.dont_write_bytecode = True
+loader.exec_module(mod)
+rules = {}
+for line in open(sys.argv[2], encoding="utf-8").read().splitlines()[1:]:
+    cols = line.split("\t")
+    rules[cols[0]] = cols[7] if len(cols) > 7 else "locked"
+def verdict(good, text):
+    print(("ok   " if good else "FAIL ") + text)
+verdict(True, "KEYS is read (%d entries)" % len(mod.KEYS))
+SEPARATORS = (",", "\t", "\n")
+def clean(text):
+    return isinstance(text, str) and text != "" and not any(s in text for s in SEPARATORS)
+for key, entry in sorted(mod.KEYS.items()):
+    shaped = isinstance(entry, tuple) and len(entry) == 3
+    verdict(shaped, "overrides key %s: its entry is (default, values, rule)" % key)
+    if not shaped:
+        continue
+    default, values, rule = entry
+    verdict(clean(key), "overrides key %s: the key is a string free of the --keys separators" % key)
+    verdict(type(values) is tuple and len(values) > 0 and len(set(values)) == len(values)
+            and all(clean(v) for v in values),
+            "overrides key %s: values are a tuple of unique strings free of the --keys separators" % key)
+    verdict(type(default) is str and default in values, "overrides key %s: its default is one of its values" % key)
+    verdict(rule is None or (rule != "-" and rules.get(rule) == "overridable"),
+            "overrides key %s: its rule is None or a live overridable id of rules.tsv" % key)
+print("ok   KEYS check finished")
+PY
+ovkeys_rc=$?
+check "the KEYS check ran to its end" '[ "$ovkeys_rc" -eq 0 ] && grep -qx "ok   KEYS check finished" "$TMP/ovkeys.out"'
+while IFS= read -r line; do
+    case "$line" in "ok   "*) ok "${line#ok   }" ;; *) nok "${line#FAIL }" ;; esac
+done < "$TMP/ovkeys.out"
 # --codex-fallbacks: the one reader of project_doc_fallback_filenames, same on every Python.
 fb() {  # <config.toml text>
     printf '%s' "$1" > "$TMP/fb.toml"; python3 -I "$DOCS" --codex-fallbacks "$TMP/fb.toml" >"$TMP/out" 2>"$TMP/err"; rc=$?
@@ -854,6 +936,10 @@ DL='"delivery": {"max_production_lines": 700}'
 migrate_case v3delivery '{"version":3,"toolchain":{"profiles":{"base":[]}},'"$DL"'}'
 check "migrate: a v3 file holding a valid delivery block comes back byte for byte" \
     '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3delivery.json"'
+OV_V3='{"version":3,"toolchain":{"profiles":{"base":[]}},"overrides":{}}'
+migrate_case v3overrides "$OV_V3"
+check "migrate: a v3 file holding an empty overrides block comes back byte for byte" \
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3overrides.json"'
 migrate_case v3badshard '{"version": 3, "toolchain": {"profiles": {"base": []}}, "shards": [{"name": "a", "targets": ["all"]}]}'
 check "migrate: a v3 file that does not validate exits 2, nothing passed through" '[ "$rc" -eq 2 ] && grep -qF "shards[0].targets[0]" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case cache '{"version": 3, "toolchain": {"profiles": {"base": [], "gate": [{"uses": "actions/cache", "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020", "tag": "v4"}]}}}'

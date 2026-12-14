@@ -64,6 +64,7 @@ no key anywhere that this header does not list:
                             "action_pins": <int>}}      optional; each key optional
       "action_pins": {...}                     optional
       "delivery": {...}                        optional
+      "overrides": {...}                       optional
       "features": {...}                        optional
       "release_tags": {...}                    optional
     }
@@ -164,6 +165,10 @@ retired: a file still holding one is refused by name (RETIRED_TOP_KEYS), after t
 
 Its schema, its defaults and the reader (`render_delivery.py --limits`) live in render_delivery.py,
 loaded the same way.
+
+`overrides` is validated and never rendered: the few settings a project may change from the
+skeleton's own choice. Its keys, their values and the readers (`render_overrides.py --get`,
+`--bound`, `--keys`) live in render_overrides.py, loaded the same way; `--keys` lists the keys.
 
 `features` is validated and never rendered: the modules this project turned on
 or off, against .skeleton/catalogue.json —
@@ -445,7 +450,7 @@ ROLE_IF = types.MappingProxyType({
     "gate": "steps.targets.outputs.filled == 'true'",
 })
 
-TOP_KEYS = ("version", "toolchain", "runs_on", "shards", "gate", "action_pins", "delivery", "features", "release_tags")
+TOP_KEYS = ("version", "toolchain", "runs_on", "shards", "gate", "action_pins", "delivery", "overrides", "features", "release_tags")
 # Top-level keys a project.json once held, refused by name with the hand edit (no figures: the key has no replacement).
 RETIRED_TOP_KEYS = types.MappingProxyType({
     "preview": "the `previews` module is gone (it moved to Maestro): delete the `preview` "
@@ -736,8 +741,8 @@ def _check_version(data, path):
 def validate_config(data, path, module_answers=True):
     """Schema v3, as the header states it (`module_answers` False leaves the module answers beside their blocks to the caller); returns the read-only profiles, runner, shards and gate switches.
 
-    The optional `action_pins`, `delivery`, `features` and `release_tags` blocks are validated by
-    render_pins.py, render_delivery.py, render_features.py and render_tags.py and never rendered."""
+    The optional `action_pins`, `delivery`, `overrides`, `features` and `release_tags` blocks are validated by
+    render_pins.py, render_delivery.py, render_overrides.py, render_features.py and render_tags.py and never rendered."""
     if not isinstance(data, dict):
         _fail(path, "(top level)", "must be an object")
     _check_version(data, path)
@@ -763,6 +768,8 @@ def validate_config(data, path, module_answers=True):
         PINS.validate_action_pins(data[PINS.BLOCK], path)
     if DELIVERY.BLOCK in data:
         DELIVERY.validate_delivery(data[DELIVERY.BLOCK], path)
+    if OVERRIDES.BLOCK in data:
+        OVERRIDES.validate_overrides(data[OVERRIDES.BLOCK], path)
     if FEATURES.BLOCK in data:
         FEATURES.validate_features(data[FEATURES.BLOCK], path)
         if module_answers:
@@ -843,6 +850,7 @@ CACHE = _load_sibling("render_cache")
 PROOF = _load_sibling("render_proof")
 PINS = _load_sibling("render_pins")
 DELIVERY = _load_sibling("render_delivery")
+OVERRIDES = _load_sibling("render_overrides")
 FEATURES = _load_sibling("render_features")
 TAGS = _load_sibling("render_tags")
 # Reads `_steps_lines` and the profiles at call time: it loads before they are defined.
