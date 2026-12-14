@@ -1,7 +1,7 @@
 id	owner	heading	delivery	trigger	mirrors	enforcement	override
-gate-before-ready	AGENTS.md	7. Commit	core	committing, or marking a pull request ready	AGENTS.md § Gate,docs/pipeline.md § Gate,.claude/skills/land/SKILL.md § 7. Commit,.claude/skills/land/SKILL.md § Ready for review	-	locked
+gate-before-ready	AGENTS.md	7. Commit	core	committing, or marking a pull request ready	AGENTS.md § Gate,docs/pipeline.md § Gate,.claude/skills/land/SKILL.md § 7. Commit,.claude/skills/land/SKILL.md § Ready for review	-	overridable
 no-commit-on-main	AGENTS.md	1. Spec	core	always	docs/guards.md § Branch protection	.githooks/pre-commit,.githooks/pre-merge-commit,.githooks/pre-push,.githooks/protected-branches,.githooks/protected-branches.test.sh	locked
-explicit-staging	AGENTS.md	7. Commit	core	always	.claude/skills/full-review/SKILL.md § 8. Docs, then land the fixes on the PR,docs/pipeline.md § What is not worth delegating,.claude/skills/land/SKILL.md § 7. Commit	-	locked
+explicit-staging	AGENTS.md	7. Commit	core	always	.claude/skills/full-review/SKILL.md § 8. Docs, then land the fixes on the PR,docs/pipeline.md § What is not worth delegating,.claude/skills/land/SKILL.md § 7. Commit	-	overridable
 no-no-verify	AGENTS.md	7. Commit	core	always	.claude/skills/full-review/SKILL.md § Never,docs/pipeline.md § What is not worth delegating,.claude/skills/land/SKILL.md § 7. Commit	.claude/hooks/dangerous-actions-blocker.sh,.claude/hooks/dangerous-actions-blocker.test.sh	locked
 worktrees-under-worktrees	AGENTS.md	1. Spec	core	a lot or any code-writing sub-agent	docs/guards.md § What each hook does, and what fails open	.claude/bin/lot,.claude/bin/lot.test.sh,.claude/hooks/dangerous-actions-blocker.sh	locked
 plan-challenge	AGENTS.md	Plan challenge — automatic, every plan	core	before ExitPlanMode	docs/codex.md § The plan gate,docs/codex.md § Challenging a plan	.claude/hooks/plan-challenge-gate.sh,.claude/hooks/plan-challenge-gate.test.sh,.claude/bin/codex-run	locked
@@ -10,15 +10,15 @@ gate-before-commit	AGENTS.md	7. Commit	retired	decision:replaced by gate-before-
 pr-body-recap-three-sections	AGENTS.md	1. Spec	core	opening an issue or a PR	AGENTS.md § 9. PR,.claude/skills/specify/SKILL.md § 7. File the issues,.claude/skills/full-review/SKILL.md § 8. Docs, then land the fixes on the PR,.claude/agents/oss-spec-planner.md § The lot body template,.claude/skills/land/SKILL.md § The recap	.github/scripts/recap.py,.github/scripts/recap.test.sh,.github/scripts/spec-check	locked
 never-merge-unasked	AGENTS.md	10. Land	core	a PR is green	AGENTS.md § Before a bot pull request merges,docs/pipeline.md § 10. Land,.claude/skills/land/SKILL.md § 10. After the merge	-	locked
 tf-apply-only	AGENTS.md	Applying	core	an infrastructure apply	docs/terraform.md § The digest	.claude/bin/tf-apply,.claude/bin/tf-apply.test.sh,.claude/settings.json	locked
-review-cap	AGENTS.md	Review cycle	core	reviewing a diff	.claude/skills/full-review/SKILL.md § 7. Decide the cycle, then docs	-	locked
-fix-lands-two-inputs	AGENTS.md	Review cycle	core	fixing a review finding	docs/pipeline.md § Review cycle	-	locked
-docs-after-freeze	AGENTS.md	Review cycle	core	a change that has docs	.claude/skills/full-review/SKILL.md § 7. Decide the cycle, then docs	-	locked
-full-review-doors	AGENTS.md	full-review	core	a diff not built in lots	.claude/skills/full-review/SKILL.md § The threshold	-	locked
+review-cap	AGENTS.md	Review cycle	core	reviewing a diff	.claude/skills/full-review/SKILL.md § 7. Decide the cycle, then docs	-	overridable
+fix-lands-two-inputs	AGENTS.md	Review cycle	core	fixing a review finding	docs/pipeline.md § Review cycle	-	overridable
+docs-after-freeze	AGENTS.md	Review cycle	core	a change that has docs	.claude/skills/full-review/SKILL.md § 7. Decide the cycle, then docs	-	overridable
+full-review-doors	AGENTS.md	full-review	core	a diff not built in lots	.claude/skills/full-review/SKILL.md § The threshold	-	overridable
 integrator-owns-registries	AGENTS.md	1. Spec	core	planning lots	.claude/skills/specify/SKILL.md,docs/agent-loop.md,docs/lots.md § Planning in lots	.github/scripts/spec-audit	locked
 no-secrets-in-source	AGENTS.md	Conventions	core	always	AGENTS.md § Security,.claude/agents/oss-reviewer.md § Checklist	-	locked
 deploy-queues	.claude/rules/skeleton-github.md	Deploy workflows	path-rule	writing a deploy workflow	docs/terraform.md § Deploy concurrency,.claude/agents/oss-reviewer.md	-	locked
-post-deploy-runbook	AGENTS.md	10. Land	core	after a merge deploys	.claude/skills/land/SKILL.md § After a deploy,docs/pipeline.md § After a deploy	-	locked
+post-deploy-runbook	AGENTS.md	10. Land	core	after a merge deploys	.claude/skills/land/SKILL.md § After a deploy,docs/pipeline.md § After a deploy	-	overridable
 no-flaky-tests	AGENTS.md	TDD — 80% coverage, enforced	core	writing or changing a test	docs/standards.md § TDD	skeleton.mk,.skeleton/templates/.github/workflows/gate.yml,.github/scripts/skeleton-mk.test.sh,.github/scripts/workflows.test.sh	locked
-plans-not-committed	AGENTS.md	1. Spec	core	writing a plan or a spec	docs/pipeline.md § Tasks	-	locked
-review-agent	AGENTS.md	Review cycle	core	reviewing a diff	docs/standards.md § The review runs in a sub-agent,docs/standards.md § Review cycle,docs/standards.md § Review budgets	-	locked
-project-instructions-location	AGENTS.md	About this file	core	writing a project instruction	docs/instructions.md § Where project instructions go	-	locked
+plans-not-committed	AGENTS.md	1. Spec	core	writing a plan or a spec	docs/pipeline.md § Tasks	-	overridable
+review-agent	AGENTS.md	Review cycle	core	reviewing a diff	docs/standards.md § The review runs in a sub-agent,docs/standards.md § Review cycle,docs/standards.md § Review budgets	-	overridable
+project-instructions-location	AGENTS.md	About this file	core	writing a project instruction	docs/instructions.md § Where project instructions go	-	overridable

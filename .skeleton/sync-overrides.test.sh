@@ -202,4 +202,39 @@ check "reading the overrides writes no __pycache__ beside project-fields or agen
     '[ $rc -eq 0 ] && [ ! -e "$BC/.github/scripts/__pycache__" ] && [ ! -e "$BC/.skeleton/__pycache__" ]'
 check "and the field is still read: an empty set exits 0 (must remain allowed)" '[ $rc -eq 0 ]'
 
+# --- the ten prose rules of the real ledger are overridable; the rest stay locked
+ALL=$(python3 -I -c 'import json,sys; m = json.load(open(sys.argv[1]))["modules"]; print(" ".join(["core"] + [k for k in m if k != "core"]))' "$ROOT/.skeleton/catalogue.json")
+BLOCK_ALL=$TMP/block-all.md
+python3 -I "$ROOT/.skeleton/agents-block" compose --features "$ALL" "$ROOT/AGENTS.md" > "$BLOCK_ALL"
+# The real AGENTS.md with its Rule overrides field replaced by one override line.
+ov_fixture() {
+    awk -v id="$1" -v txt="$2" '/^- \*\*Rule overrides\*\*:/ { print "- **Rule overrides**:"; print "  - `" id "`: " txt; next } { print }' "$ROOT/AGENTS.md" > "$TMP/ov-$1.md"
+}
+PROSE_ROWS=("review-agent|oss-reviewer" "explicit-staging|git add -A" "gate-before-ready|A commit runs no" "review-cap|Three cycles maximum" "fix-lands-two-inputs|two inputs" "docs-after-freeze|Docs are not in that loop" "full-review-doors|Three doors" "post-deploy-runbook|Post-deploy runbook runs" "plans-not-committed|never committed" "project-instructions-location|Never write project instructions")
+for row in "${PROSE_ROWS[@]}"; do
+    id=${row%%|*}; lit=${row#*|}
+    ov_fixture "$id" "the project's rule"
+    out=$(python3 -I "$ROOT/.skeleton/agents-block" overrides --ledger "$ROOT/.skeleton/rules.tsv" "$TMP/ov-$id.md" 2>&1); rc=$?
+    check "an override of $id is accepted and printed" '[ $rc -eq 0 ] && [ "$out" = "$id" ]'
+    dropped=$(python3 -I "$ROOT/.skeleton/agents-block" compose --features "$ALL" --drop-rules "$id" "$ROOT/AGENTS.md" 2>&1); rc=$?
+    check "dropping $id leaves no marker and none of its text" \
+        '[ $rc -eq 0 ] && ! printf "%s" "$dropped" | grep -qF "<!-- rule:$id -->" && ! printf "%s" "$dropped" | grep -qF "$lit"'
+    others=$(grep -o '<!-- rule:[a-z0-9_-]* -->' "$BLOCK_ALL" | grep -vF "<!-- rule:$id -->" | sort -u)
+    kept=$(printf '%s' "$dropped" | grep -o '<!-- rule:[a-z0-9_-]* -->' | sort -u)
+    check "dropping $id keeps every other rule marker (must remain allowed)" '[ "$others" = "$kept" ]'
+done
+for id in no-no-verify tf-apply-only; do
+    ov_fixture "$id" mine
+    out=$(python3 -I "$ROOT/.skeleton/agents-block" overrides --ledger "$ROOT/.skeleton/rules.tsv" "$TMP/ov-$id.md" 2>&1); rc=$?
+    check "an override of $id is refused as locked (must remain refused)" '[ $rc -eq 2 ] && printf "%s" "$out" | grep -q locked'
+done
+BOUND=$(python3 -I "$ROOT/.skeleton/render_overrides.py" --keys | awk -F'\t' '$4 != "-" {print $4}')
+BAD=$(awk -F'\t' 'NR > 1 && $8 == "overridable" && $7 == "-" {print $1}' "$ROOT/.skeleton/rules.tsv" | wc -l | tr -d ' ')
+check "the ledger has exactly ten overridable rows, each with enforcement -" \
+    '[ "$(awk -F"\t" "NR > 1 && \$8 == \"overridable\"" "$ROOT/.skeleton/rules.tsv" | wc -l | tr -d " ")" = 10 ] && [ "$BAD" = 10 ]'
+check "every overridable row is unenforced or named by a bound key" \
+    '! awk -F"\t" "NR > 1 && \$8 == \"overridable\" && \$7 != \"-\" {print \$1}" "$ROOT/.skeleton/rules.tsv" | grep -vxF "$BOUND" | grep -q .'
+(cd "$ROOT" && out=$(python3 -I .skeleton/features meaning 2>&1); rc=$?; [ $rc -eq 0 ] && [ -z "$out" ]); rc=$?
+check "the catalogue's meaning is current" '[ $rc -eq 0 ]'
+
 sync_test_done
