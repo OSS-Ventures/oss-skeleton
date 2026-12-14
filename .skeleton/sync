@@ -406,8 +406,9 @@ $(cat "$ef")"
             OV_IDS=""; rm -f "$ef"; return 1
         fi
         for id in $bound; do
-            printf '%s\n' "$OV_IDS" | grep -qxF -- "$id" && continue
-            key=$(python3 -I "$dir/.skeleton/render_overrides.py" --keys 2>/dev/null | awk -F'\t' -v r="$id" '$4 == r { print $1; exit }') || key=""
+            grep -qxF -- "$id" <<< "$OV_IDS" && continue
+            keys=$(python3 -I "$dir/.skeleton/render_overrides.py" --keys 2>/dev/null) || keys=""
+            key=$(awk -F'\t' -v r="$id" '$4 == r { print $1; exit }' <<< "$keys")
             [ -n "$key" ] || key="the key bound to it"
             if [ -f "$agents" ] && has_markers "$agents"; then
                 advice="override the rule in § Project's Rule overrides, or put the key back (docs/instructions.md § Overriding a rule)"

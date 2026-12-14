@@ -398,10 +398,13 @@ def check_ledger(parsed, path, ledger):
 def project_fields():
     loader = importlib.machinery.SourceFileLoader("project_fields", PROJECT_FIELDS)
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader("project_fields", loader))
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # no __pycache__ in the project's tree
     try:
         loader.exec_module(module)
     except (OSError, SyntaxError) as err:
         raise Refused(f"cannot load {os.path.normpath(PROJECT_FIELDS)}: {err}") from err
+    finally:
+        sys.dont_write_bytecode = keep
     return module
 
 

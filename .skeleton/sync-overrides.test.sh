@@ -190,4 +190,16 @@ SYNC "$TMP/proj"; rc=$?
 check "a first import with a bound key set is refused, telling to put the key back first, then override and set it again" \
     '[ $rc -ne 0 ] && grep -q "first import" "$TMP/out" && grep -q "fixture_key" "$TMP/out" && grep -q "add the override" "$TMP/out" && grep -q "nothing was written" "$TMP/out" && untouched'
 
+# --- the loaders leave no bytecode in the tree ---------------------------------
+# Linux CI's python writes __pycache__ beside a module loaded by path unless told
+# not to; a sync that leaves one there is a second sync that dirties the tree.
+BC=$TMP/bytecode; mkdir -p "$BC/.skeleton" "$BC/.github/scripts"
+cp "$ROOT/.skeleton/agents-block" "$ROOT/.skeleton/rules.tsv" "$BC/.skeleton/"
+cp "$ROOT/.github/scripts/project-fields" "$BC/.github/scripts/"
+{ printf '# AGENTS.md\n\n## Project\n\n- **Rule overrides**: `none`\n\n'; block_of "$ROOT/AGENTS.md"; } > "$BC/AGENTS.md"
+env -u PYTHONDONTWRITEBYTECODE python3 -I "$BC/.skeleton/agents-block" overrides --ledger "$BC/.skeleton/rules.tsv" "$BC/AGENTS.md" >/dev/null 2>&1; rc=$?
+check "reading the overrides writes no __pycache__ beside project-fields or agents-block" \
+    '[ $rc -eq 0 ] && [ ! -e "$BC/.github/scripts/__pycache__" ] && [ ! -e "$BC/.skeleton/__pycache__" ]'
+check "and the field is still read: an empty set exits 0 (must remain allowed)" '[ $rc -eq 0 ]'
+
 sync_test_done
