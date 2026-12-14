@@ -806,7 +806,26 @@ say(rc == 0 and not any(l.startswith("Off in") for l in section(text, "## Model 
     and text.count("which tier") == 1 and text.count("at its tier") == 1,
     "rendered, every module on: Model routing and Reviewer tiers are live, which tier and at its tier each once (must remain allowed)")
 rc, text = compose(" ".join(slugs))
-print(("ok   " if rc == 0 and len(text.encode()) <= 22000 else "FAIL ") + "the block with every module on stays within its 22000-byte cap (%d)" % len(text.encode()))
+print(("ok   " if rc == 0 and len(text.encode()) <= 16000 else "FAIL ") + "the block with every module on stays within its 16000-byte cap (%d)" % len(text.encode()))
+block = text
+def shared_chunks(body):
+    chunks, cur = [], []
+    for line in body.split("\n"):
+        if not line.strip() or re.match(r"\s*(- |\d+\. )", line):
+            chunks.append(cur); cur = []
+            if line.strip():
+                cur = [line]
+        else:
+            cur.append(line)
+    chunks.append(cur)
+    return ["; ".join(re.findall(r"rule:([a-z0-9-]+)", "\n".join(c))) for c in chunks if len(re.findall(r"<!-- rule:", "\n".join(c))) > 1]
+shared = shared_chunks(block)
+print(("ok   " if shared_chunks("one rule <!-- rule:a -->\ntwo rule <!-- rule:b -->\n\nok <!-- rule:c -->") == ["a; b"] and not shared_chunks("one <!-- rule:a -->\n\n- two <!-- rule:b -->") else "FAIL ") + "the chunk check flags two rule markers in one chunk and passes one per chunk (must remain allowed)")
+print(("ok   " if not shared else "FAIL ") + "on the all-on block no chunk holds two rule markers" + ("" if not shared else ": " + " | ".join(shared)))
+review = "\n".join(section(block, "## Review cycle"))
+print(("ok   " if block.count("oss-reviewer") == 1 and review.count("oss-reviewer") == 1 else "FAIL ") + "oss-reviewer is named once on the all-on block, under Review cycle (%d)" % block.count("oss-reviewer"))
+spec = "\n".join(section(block, "### 1. Spec"))
+print(("ok   " if block.count("recap.py") >= 1 and spec.count("recap.py") == block.count("recap.py") else "FAIL ") + "recap.py appears only under 1. Spec on the all-on block (%d)" % block.count("recap.py"))
 PY
     while IFS= read -r line; do
         case "$line" in "ok   "*) ok "${line#ok   }" ;; "FAIL "*) nok "${line#FAIL }" ;; *) echo "      ${line# }" ;; esac

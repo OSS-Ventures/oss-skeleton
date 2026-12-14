@@ -332,7 +332,7 @@ make_project; mkdir -p "$TMP/proj/.skeleton"; ln -s nowhere.json "$TMP/proj/.ske
 "$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
 check "a project.json that is a dangling symlink is refused by a skeleton with modules" \
     '[ $rc -ne 0 ] && grep -qF "a symlink sits on its path" "$TMP/out"'
-# The real owner back: the sync says the real ceilings, 10768 outside and 32768 in all.
+# The real owner back: the sync says the real ceilings, 16768 outside and 32768 in all.
 cp "$ROOT"/.skeleton/render_*.py "$TMP/skel/.skeleton/" && commit_all "$TMP/skel"
 # project_of <§ Project bytes>: a project whose AGENTS.md holds that many bytes in § Project, no project.json.
 project_of() {
@@ -348,16 +348,16 @@ outside_project() {
     zero=$(( $(wc -c < "$TMP/proj/AGENTS.md") - $(sed -n '/^<!-- skeleton:begin/,/^<!-- skeleton:end/p' "$TMP/proj/AGENTS.md" | wc -c) ))
     project_of $(( $1 - zero ))
 }
-outside_project 10769
+outside_project 16769
 "$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
-check "--preview: 10769 bytes outside the markers draw the outside line with the figure 10768 (the sync did not go blind)" \
-    'grep -q "^  would fail docs-check: AGENTS.md holds 10769 bytes outside the skeleton block .*over the 10768 docs-check allows" "$TMP/out"'
+check "--preview: 16769 bytes outside the markers draw the outside line with the figure 16768 (the sync did not go blind)" \
+    'grep -q "^  would fail docs-check: AGENTS.md holds 16769 bytes outside the skeleton block .*over the 16768 docs-check allows" "$TMP/out"'
 "$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
 check "…and so does the sync, the same figure" \
-    '[ $rc -eq 0 ] && grep -q "^sync: AGENTS.md holds 10769 bytes outside the skeleton block .*over the 10768 docs-check allows" "$TMP/out"'
-outside_project 10768
+    '[ $rc -eq 0 ] && grep -q "^sync: AGENTS.md holds 16769 bytes outside the skeleton block .*over the 16768 docs-check allows" "$TMP/out"'
+outside_project 16768
 "$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
-check "…while 10768 bytes outside draw no line from --preview (must remain allowed)" '! grep -q "bytes outside the skeleton block" "$TMP/out"'
+check "…while 16768 bytes outside draw no line from --preview (must remain allowed)" '! grep -q "bytes outside the skeleton block" "$TMP/out"'
 "$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
 check "…nor from the sync" '[ $rc -eq 0 ] && ! grep -q "bytes outside the skeleton block" "$TMP/out"'
 # A scratch file the budgets line cannot allocate after the writes is a line,
@@ -377,7 +377,7 @@ check "…while the same sync with a working mktemp exits 0 and says nothing of 
     '[ $rc -eq 0 ] && [ -f "$TMP/proj/.skeleton/lock" ] && ! grep -q "budgets cannot be said" "$TMP/out"'
 # A skeleton that ships docs-check but whose owner of the budgets is broken or
 # absent says so, and never draws no line: the silent vanish the owner replaced.
-project_of 10800
+project_of 16800
 cp "$TMP/skel/.skeleton/render_docs.py" "$TMP/render_docs.real"
 printf 'import sys\nsys.exit(1)\n' > "$TMP/skel/.skeleton/render_docs.py" && commit_all "$TMP/skel"
 "$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
@@ -386,7 +386,7 @@ check "an owner that does not answer --defaults draws the loud budgets line, not
 cp "$TMP/render_docs.real" "$TMP/skel/.skeleton/render_docs.py" && commit_all "$TMP/skel"
 "$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
 check "…while the real owner prints no such line (must remain allowed), and the over-budget line is back" \
-    '! grep -q "budgets cannot be said" "$TMP/out" && grep -q "bytes outside the skeleton block .*over the 10768 docs-check allows" "$TMP/out"'
+    '! grep -q "budgets cannot be said" "$TMP/out" && grep -q "bytes outside the skeleton block .*over the 16768 docs-check allows" "$TMP/out"'
 git -C "$TMP/skel" rm -q .skeleton/render .skeleton/render_*.py && commit_all "$TMP/skel"
 "$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
 check "an absent owner says it is missing, with no empty colon" \

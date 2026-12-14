@@ -1216,7 +1216,7 @@ anything stays unpinned or unchecked.
 
 `docs-check` holds `AGENTS.md` to three byte budgets (`docs/instructions.md`
 § Who reads `AGENTS.md`, and why it stays lean): `ROOT_MAX` 32768 for the whole
-root file, `BLOCK_MAX` 22000 for the skeleton block, and `OUTSIDE_MAX` 10768
+root file, `BLOCK_MAX` 16000 for the skeleton block, and `OUTSIDE_MAX` 16768
 (`ROOT_MAX - BLOCK_MAX`) for the bytes outside the markers, § Project in a
 project. They are literals, owned by `.claude/bin/docs-check` and mirrored by
 `.skeleton/render_docs.py --defaults`; no `project.json` key moves them.

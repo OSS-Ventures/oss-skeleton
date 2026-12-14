@@ -96,7 +96,7 @@ set -uo pipefail
 ROOT_MAX=32768
 # The skeleton block composed with every module on: what a project that
 # enables the whole catalogue receives, leaving room for its own § Project.
-BLOCK_MAX=22000
+BLOCK_MAX=16000
 # What a project writes outside the markers (§ Project): the rest of ROOT_MAX
 # once the block is at its budget. .skeleton/render_docs.py spells the same
 # subtraction over its mirrors of these literals (DEFAULT_OUTSIDE_MAX), the one

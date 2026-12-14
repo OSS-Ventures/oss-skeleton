@@ -470,15 +470,15 @@ check "render_docs --codex-fallbacks: no key prints nothing, exit 0" '[ "$rc" -e
 # own over its literals (it applies it on every run): the three literals mirror,
 # the two spellings agree.
 check "render_docs.py's budgets mirror docs-check's ROOT_MAX, BLOCK_MAX and derived OUTSIDE_MAX" \
-    'grep -qx "ROOT_MAX=32768" "$ROOT/.claude/bin/docs-check" && grep -qx "BLOCK_MAX=22000" "$ROOT/.claude/bin/docs-check" \
+    'grep -qx "ROOT_MAX=32768" "$ROOT/.claude/bin/docs-check" && grep -qx "BLOCK_MAX=16000" "$ROOT/.claude/bin/docs-check" \
      && grep -qx "OUTSIDE_MAX=\$((ROOT_MAX - BLOCK_MAX))" "$ROOT/.claude/bin/docs-check" \
-     && grep -qx "DEFAULT_ROOT_MAX = 32768" "$DOCS" && grep -qx "BLOCK_MAX = 22000" "$DOCS" \
+     && grep -qx "DEFAULT_ROOT_MAX = 32768" "$DOCS" && grep -qx "BLOCK_MAX = 16000" "$DOCS" \
      && grep -qx "DEFAULT_OUTSIDE_MAX = DEFAULT_ROOT_MAX - BLOCK_MAX" "$DOCS"'
 check "…and the two spellings evaluate to the same figures: render_docs --defaults and docs-check's constants" \
     '[ "$(python3 -I "$DOCS" --defaults)" = "$(eval "$(sed -n "/^ROOT_MAX=/p;/^BLOCK_MAX=/p;/^OUTSIDE_MAX=/p" "$ROOT/.claude/bin/docs-check")"; echo "ROOT_MAX=$ROOT_MAX OUTSIDE_MAX=$OUTSIDE_MAX")" ]'
 python3 -I "$DOCS" --defaults >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_docs --defaults prints the default ceilings, needing no file and no render" \
-    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=10768" ] && [ ! -s "$TMP/err" ]'
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=16768" ] && [ ! -s "$TMP/err" ]'
 check "render_docs.py's Codex default mirrors docs-check's CODEX_DOC_MAX" \
     'grep -q "^CODEX_DOC_MAX=32768 " "$ROOT/.claude/bin/docs-check" && grep -qx "CODEX_DEFAULT_DOC_MAX = 32768" "$DOCS"'
 # --codex-cap: the one reader of Codex's project_doc_max_bytes, needing no render.
