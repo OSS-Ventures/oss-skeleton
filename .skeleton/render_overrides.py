@@ -48,6 +48,9 @@ BLOCK = "overrides"
 # key -> (default, values, rule): the ledger id the key is bound to, or None.
 KEYS = {
     "terraform_binary": ("terraform", ("terraform", "tofu"), None),
+    # The values mirror WORKTREE_DIRS in .claude/hooks/dangerous-actions-blocker.sh and in
+    # .claude/bin/allowlist-reach; .claude/bin/lot.test.sh pins all three equal.
+    "worktrees_dir": ("worktrees", ("worktrees", ".worktrees"), "worktrees-under-worktrees"),
 }
 EXIT_OK, EXIT_ERROR = 0, 2
 

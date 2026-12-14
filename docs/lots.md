@@ -124,12 +124,26 @@ For a `maestro:go` issue the same five fields are the body Maestro admits
 ## Worktrees and isolation
 
 Every lot is a code-writing sub-agent, so it gets its own worktree under
-AGENTS.md's rule (step 1, `<repo-root>/worktrees/<name>` only).
+AGENTS.md's rule (step 1, `<repo-root>/worktrees/<name>` only, or `.worktrees/<name>`
+for a project that sets the key below).
 
 **`make lot name=<slug> n=<1..9> [base=<ref>]` makes one**: `worktrees/<slug>`
 on its own branch `lot/<slug>`, since Git refuses to check one branch out twice.
+The directory is `overrides.worktrees_dir` of `.skeleton/project.json`, `worktrees`
+or `.worktrees`, and `worktrees` when that file is absent; a reader that fails, or a
+value outside those two, refuses before anything is made. `list` and `remove` read
+no key: they find a lot where Git registers it, so a lot made under either name stays
+found after a switch, and `list` prints `lots under <dir>:` before each directory's lots, with any other worktree registered there labelled as not made by lot.
 It refuses before acting on a bad name or `n`, on an existing directory or
-branch, and when `.env.lot` would not be ignored. The `Agent` tool's own
+branch, when the lot directory is not ignored by the repository's `.gitignore`, and when `.env.lot` would not be ignored.
+
+**A project that keeps its lots under `.worktrees/`** sets `overrides.worktrees_dir`
+to `.worktrees`, ignores `.worktrees/` in its own `.gitignore` (the skeleton's required
+ignore lists only `worktrees/`), and overrides `worktrees-under-worktrees` in § Project's
+Rule overrides; the sync refuses the key without that override. The write guard already
+accepts both names and keeps both its witnesses.
+
+The `Agent` tool's own
 `isolation:"worktree"`/`"remote"` is no substitute: it branches from the default
 branch rather than your `HEAD`, and lands outside the one location this repo
 ignores and cleans up, with none of the env setup below. A dispatched sub-agent
@@ -275,7 +289,7 @@ make lot-remove name=<slug>                    # per lot: its remove hook, workt
 branch. It refuses a lot you are standing in, one with uncommitted changes, one
 not merged into your `HEAD`, and a directory git does not register as a
 worktree; discarding unmerged work is a `git branch -D` the human types.
-`make lot-list` reporting no lot is the check that this step happened.
+`make lot-list` reporting no lot is the check that this step happened; a worktree it labels "not made by .claude/bin/lot" is a stray, not a lot, and is removed by hand.
 
 ## The hook contract
 
