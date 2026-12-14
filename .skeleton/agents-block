@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Compose AGENTS.md's skeleton block for a feature selection (.skeleton/sync).
 
-    agents-block compose --features "<on slugs>" <AGENTS.md>
+    agents-block compose --features "<on slugs>" [--drop-rules "<ids>"] <AGENTS.md>
     agents-block project-template --features "<on slugs>" <AGENTS.md>
-    agents-block check [--catalogue <catalogue.json>] <AGENTS.md>
+    agents-block check [--catalogue <catalogue.json>] [--ledger <rules.tsv>] <AGENTS.md>
+    agents-block overrides --ledger <rules.tsv> <AGENTS.md>
 
 The block is what .skeleton/sync's block() prints: the `<!-- skeleton:begin`
 line, the `<!-- skeleton:end` line and everything between them. Run with
@@ -20,6 +21,16 @@ The module grammar, inside the block:
 - a `<!-- rule:… -->` marker sits only on a line whose region and tag name, in
   all, one slug and no negation, or none (rule_marker_allowed), since the rule
   ledger gives each rule one module.
+
+A rule extent runs from the line that carries `<!-- rule:ID -->` to the next
+whole line `<!-- /rule -->`, inside the block only; the close line is never
+printed, and text in a fence is never a marker; any other `<!--/rule` text in or
+after the block (a trailing space, an indent, a tag after it) is a stray close.
+Extents are flat and sit inside one region: a close with none open (stray) and
+a region marker while one is open (crossing) are each refused. A rule marker
+opens an extent only when a close line comes after it in the block before the
+next rule marker; otherwise it opens none. An extent line is kept only where its marker line is
+kept, its own region and tag applying on top.
 
 Before the block — § Project's template — only line tags are allowed; after it,
 no module marker at all. Any other `<!-- module:` or `<!-- /module` text is a
@@ -41,6 +52,24 @@ check validates the grammar of the whole file and prints nothing. Slugs come
 from --catalogue's `modules` keys, plus `core`, when it is given; otherwise any
 slug matching SLUG is accepted.
 
+check --ledger also refuses a ledger row whose field 8 is `overridable` while
+its marker opens no extent (overridable-without-extent).
+
+compose --drop-rules "<ids>" drops every line of each named extent, with no
+stub; an id whose marker opens no extent is refused.
+
+overrides prints, sorted, the rule ids § Project's `Rule overrides` field names
+(an entry is an indented `-` bullet `` - `<id>`: <rule> `` under the field; a
+deeper line, or one that is no list item, belongs to the entry above; a tab counts
+as four spaces; an example in a ``` or ~~~ fence is skipped; a blank line does not
+end the field, which ends at the first non-blank line not indented under it),
+exit 0, nothing when there is none. It refuses, every fault on stderr as
+`<path>: <id>: <reason>` (or `<path>: <line>: malformed`, or
+`<path>: <line>: duplicate field` for a second field), nothing on stdout, exit 2:
+locked (ledger field 8 is `locked`, or absent), unknown, retired, duplicate,
+empty, malformed (a list item at the entry indent, `-` `*` `+` `1.` or `1)`, that
+is not `` - `<id>`: ``).
+
 --features takes the on slugs, separated by spaces or commas; `features
 selected` prints them.
 
@@ -52,7 +81,10 @@ nothing on stdout), or a composition refused.
 one parser of a line tag.
 """
 import collections
+import importlib.machinery
+import importlib.util
 import json
+import os
 import re
 import sys
 
@@ -66,6 +98,17 @@ REGION_CLOSE = "<!-- /module -->"
 LINE_TAG = re.compile(rf"^(.*\S) <!-- module:({EXPR}) -->$")
 ANY_MARKER = re.compile(r"<!-- */?module\b")
 RULE_MARKER = re.compile(r"<!-- rule:")
+RULE_ID = re.compile(r"<!-- rule:([a-z0-9-]+) -->")
+RULE_CLOSE = "<!-- /rule -->"
+NEAR_CLOSE = re.compile(r"<!--\s*/rule\b")
+LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])(?:\s|$)")
+TAB_WIDTH = 4
+PROJECT_FIELDS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "scripts", "project-fields")
+OVERRIDES_FIELD = "Rule overrides"
+OVERRIDE_ENTRY = re.compile(r"^\s*-\s+`([^`\s]+)`:\s*(.*)$")
+OVERRIDABLE = "overridable"
+LEDGER_OVERRIDE_FIELD = 7
+LEDGER_DELIVERY_FIELD = 3
 HEADING = re.compile(r"^#{1,6}(?:\s|$)")
 FENCE = re.compile(r"^\s{0,3}(```|~~~)")
 STUB = "Off in this project: module `{slug}` is deselected in .skeleton/project.json (docs/sync.md § Modules)."
@@ -131,8 +174,10 @@ def block_bounds(lines, path):
 
 # One source line with its markers taken off: the 1-based number, the text
 # without its line tag, the line ending as the source has it, the literals of
-# its region and tag together, and whether it is a heading outside a fence.
-Line = collections.namedtuple("Line", "number text ending literals is_heading")
+# its region and tag together (an extent line also those of its marker line's
+# tag), whether it is a heading outside a fence, and the rule whose extent
+# holds it, or None.
+Line = collections.namedtuple("Line", "number text ending literals is_heading rule")
 
 
 def region_marker(text, number, inside, region, error):
@@ -153,11 +198,54 @@ def region_marker(text, number, inside, region, error):
     return region
 
 
+def fence_states(texts):
+    """One state per line, by FENCE, the one fence predicate: "open" and "close"
+    for a delimiter, "in" for a line between them, None outside. A fence closes
+    on its own delimiter (``` or ~~~) only."""
+    states, delimiter = [], None
+    for text in texts:
+        match = FENCE.match(text)
+        if delimiter is None:
+            states.append("open" if match else None)
+            delimiter = match.group(1) if match else None
+        elif match and match.group(1) == delimiter:
+            states.append("close")
+            delimiter = None
+        else:
+            states.append("in")
+    return states
+
+
+def fenced_lines(lines):
+    """The 0-based indexes of lines in or on a ``` or ~~~ fence: text there is an
+    example, never markup."""
+    states = fence_states([split_ending(raw)[0] for raw in lines])
+    return {index for index, state in enumerate(states) if state}
+
+
+def opens_extent(lines, index, end, fence):
+    """A rule marker opens an extent iff a close line comes after it, inside the
+    block and outside a fence, before the next rule marker: extents are flat by
+    construction."""
+    for offset, raw in enumerate(lines[index + 1:end], index + 1):
+        if offset in fence:
+            continue
+        text = split_ending(raw)[0]
+        if text == RULE_CLOSE:
+            return True
+        if RULE_ID.search(text):
+            return False
+    return False
+
+
 def parse(lines, path, slugs=None):
-    """([Line], begin, end) for the whole file, region marker lines dropped and
-    begin and end the block's 0-based bounds; Refused lists every error."""
+    """([Line], begin, end) for the whole file, region marker and rule close
+    lines dropped and begin and end the block's 0-based bounds; Refused lists
+    every error."""
     begin, end = block_bounds(lines, path)
     errors, parsed, region, fenced = [], [], None, False
+    extent = None  # (rule id, marker line number, marker tag literals) while open
+    fence = fenced_lines(lines)
 
     def error(number, reason):
         errors.append(f"{path}:{number}: {reason}")
@@ -172,9 +260,24 @@ def parse(lines, path, slugs=None):
         text, ending = split_ending(raw)
         inside = begin < index < end
         if index in (begin, end):
-            parsed.append(Line(number, text, ending, [], False))
+            parsed.append(Line(number, text, ending, [], False, None))
+            continue
+        if index in fence:
+            pass
+        elif text != RULE_CLOSE and index > begin and NEAR_CLOSE.search(text):
+            error(number, f"a stray rule close: only the whole line {RULE_CLOSE} closes an extent")
+            continue
+        elif text == RULE_CLOSE:
+            if not inside:
+                error(number, f"a stray {RULE_CLOSE} outside the skeleton block")
+            elif extent is None:
+                error(number, f"a {RULE_CLOSE} with no open rule extent")
+            extent = None
             continue
         if text.startswith("<!-- module:") or text == REGION_CLOSE:
+            if extent and inside:
+                error(number, f"a module region marker inside the rule extent of `{extent[0]}` "
+                      f"(line {extent[1]}): an extent opens and closes in one region (crossing)")
             region = region_marker(text, number, inside, region, error)
             if region and region[0] == number:
                 known(number, region[1])
@@ -188,10 +291,16 @@ def parse(lines, path, slugs=None):
         if tag is not None:
             known(number, tag)
         literals = (region[1] if region and inside else []) + (tag or [])
+        marker = RULE_ID.search(body) if inside and index not in fence else None
         if RULE_MARKER.search(body) and not rule_marker_allowed(literals):
             error(number, "a rule marker under a negated or multi-slug module expr")
+        if marker and opens_extent(lines, index, end, fence):
+            extent = (marker.group(1), number, tag or [])
+        elif extent:
+            literals = literals + extent[2]
         is_fence = bool(FENCE.match(body))
-        parsed.append(Line(number, body, ending, literals, bool(HEADING.match(body)) and not fenced))
+        parsed.append(Line(number, body, ending, literals, bool(HEADING.match(body)) and not fenced,
+                           extent[0] if extent and inside else None))
         if is_fence:
             fenced = not fenced
     if region is not None:
@@ -210,8 +319,16 @@ def stub_slug(line, on):
     return next((slug for slug, wanted in line.literals if wanted and slug not in on), None)
 
 
-def compose(parsed, begin, end, on, path):
-    block = [line for line in parsed if begin <= line.number - 1 <= end]
+def extents(parsed):
+    """The ids of the rule extents the block holds."""
+    return {line.rule for line in parsed if line.rule}
+
+
+def compose(parsed, begin, end, on, path, drop=frozenset()):
+    absent = sorted(drop - extents(parsed))
+    if absent:
+        raise Refused(f"{path}: --drop-rules: no rule extent opens at the marker of: {' '.join(absent)}")
+    block = [line for line in parsed if begin <= line.number - 1 <= end and line.rule not in drop]
     kept = {heading_key(line.text) for line in block if line.is_heading and holds(line.literals, on)}
     out, errors = [], []
     for line in block:
@@ -259,6 +376,129 @@ def catalogue_slugs(path):
     return set(modules) | {"core"}
 
 
+def ledger_rows(path):
+    """[(line number, fields)] of the rows of a rule ledger, header skipped."""
+    rows = [(number, line.split("\t")) for number, line in
+            enumerate("".join(read_lines(path)).splitlines(), 1) if line.strip()]
+    return rows[1:]
+
+
+def check_ledger(parsed, path, ledger):
+    """Refuse an overridable row whose marker opens no extent."""
+    held = extents(parsed)
+    errors = [f"{ledger}:{number}: overridable-without-extent: `{fields[0]}` is overridable "
+              f"but its marker in {path} opens no extent"
+              for number, fields in ledger_rows(ledger)
+              if len(fields) > LEDGER_OVERRIDE_FIELD and fields[LEDGER_OVERRIDE_FIELD] == OVERRIDABLE
+              and fields[0] not in held]
+    if errors:
+        raise Refused("\n".join(errors))
+
+
+def project_fields():
+    loader = importlib.machinery.SourceFileLoader("project_fields", PROJECT_FIELDS)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("project_fields", loader))
+    try:
+        loader.exec_module(module)
+    except (OSError, SyntaxError) as err:
+        raise Refused(f"cannot load {os.path.normpath(PROJECT_FIELDS)}: {err}") from err
+    return module
+
+
+def indent_of(line):
+    """A tab counts as four spaces."""
+    expanded = line.expandtabs(TAB_WIDTH)
+    return len(expanded) - len(expanded.lstrip())
+
+
+class Numbered(str):
+    """A source line that remembers its 1-based number through project_lines."""
+
+    number = 0
+
+
+class SourceLines:
+    """What project_lines reads in place of a text: the file split once, as
+    read_lines splits it, so a numbered line is the line it was."""
+
+    def __init__(self, lines):
+        self.lines = lines
+
+    def splitlines(self):
+        return self.lines
+
+
+def override_entries(lines, path):
+    """([(line number, id, text)], [fault]) of § Project's Rule overrides field.
+
+    A head is a `- **Rule overrides**` bullet outside a fence (FENCE, ``` or ~~~);
+    a second head is a `duplicate field`. The field runs to the first non-blank
+    line not indented under it (a fence opening there ends it), so a blank line
+    inside it does not end it. The first list item under the head fixes the
+    entries' indent; a list item there (`-`, `*`, `+`, `1.` or `1)`) must read
+    `- `<id>`: <rule>` or it is `malformed`; a deeper line, or a line that is no
+    list item, is the text of the entry above (before the first entry, of the
+    field itself, and ignored)."""
+    fields = project_fields()
+    numbered = []
+    for index, raw in enumerate(lines):
+        line = Numbered(split_ending(raw)[0])
+        line.number = index + 1
+        numbered.append(line)
+    project = fields.project_lines(SourceLines(numbered))
+    states = fence_states(project)
+    heads = [i for i, text in enumerate(project) if states[i] is None
+             and (m := fields.BULLET.match(text)) and m.group(1) == OVERRIDES_FIELD]
+    entries = []
+    faults = [f"{path}: {project[i].number}: duplicate field" for i in heads[1:]]
+    if not heads:
+        return entries, faults
+    base, first = indent_of(project[heads[0]]), None
+    for offset, text in enumerate(project[heads[0] + 1:], heads[0] + 1):
+        state = states[offset]
+        if state in ("in", "close") or not text.strip():
+            continue
+        if indent_of(text) <= base:
+            break
+        if state == "open":
+            continue
+        item = LIST_ITEM.match(text)
+        first = indent_of(text) if item and first is None else first
+        if not item or indent_of(text) > first:
+            if entries:
+                entries[-1][2].append(text.strip())
+            continue
+        entry = OVERRIDE_ENTRY.match(text)
+        if indent_of(text) == first and entry:
+            entries.append((text.number, entry.group(1), [entry.group(2).strip()]))
+        else:
+            faults.append(f"{path}: {text.number}: malformed")
+    return entries, faults
+
+
+def overrides(lines, path, ledger):
+    """The sorted ids § Project overrides; Refused lists every fault."""
+    rows = {fields[0]: fields for _, fields in ledger_rows(ledger)}
+    entries, faults = override_entries(lines, path)
+    seen = set()
+    for _, rule, text in entries:
+        row = rows.get(rule)
+        if rule in seen:
+            faults.append(f"{path}: {rule}: duplicate")
+        elif row is None:
+            faults.append(f"{path}: {rule}: unknown")
+        elif len(row) > LEDGER_DELIVERY_FIELD and row[LEDGER_DELIVERY_FIELD] == "retired":
+            faults.append(f"{path}: {rule}: retired")
+        elif len(row) <= LEDGER_OVERRIDE_FIELD or row[LEDGER_OVERRIDE_FIELD] != OVERRIDABLE:
+            faults.append(f"{path}: {rule}: locked")
+        elif not " ".join(text).strip():
+            faults.append(f"{path}: {rule}: empty")
+        seen.add(rule)
+    if faults:
+        raise Refused("\n".join(faults))
+    return [f"{rule}\n" for rule in sorted(seen)]
+
+
 def options(args, allowed):
     """{flag: value}, positional file — every flag takes one value."""
     found, rest = {}, list(args)
@@ -277,19 +517,28 @@ def run(argv):
         raise Refused(__doc__.split("\n\n")[1])
     command, args = argv[0], argv[1:]
     if command == "check":
-        opts, path = options(args, {"--catalogue"})
+        opts, path = options(args, {"--catalogue", "--ledger"})
         slugs = catalogue_slugs(opts["--catalogue"]) if "--catalogue" in opts else None
-        parse(read_lines(path), path, slugs)
+        parsed, _, _ = parse(read_lines(path), path, slugs)
+        if "--ledger" in opts:
+            check_ledger(parsed, path, opts["--ledger"])
         return []
+    if command == "overrides":
+        opts, path = options(args, {"--ledger"})
+        if "--ledger" not in opts:
+            raise Refused("overrides needs --ledger")
+        lines = read_lines(path)
+        block_bounds(lines, path)
+        return overrides(lines, path, opts["--ledger"])
     if command not in ("compose", "project-template"):
         raise Refused(f"unknown subcommand {command!r}\n{__doc__.split(chr(10) * 2)[1]}")
-    opts, path = options(args, {"--features"})
+    opts, path = options(args, {"--features", "--drop-rules"})
     if "--features" not in opts:
         raise Refused(f"{command} needs --features")
     on = parse_on(opts["--features"])
     parsed, begin, end = parse(read_lines(path), path)
     if command == "compose":
-        return compose(parsed, begin, end, on, path)
+        return compose(parsed, begin, end, on, path, set(re.split(r"[\s,]+", opts.get("--drop-rules", ""))) - {""})
     return project_template(parsed, begin, on)
 
 

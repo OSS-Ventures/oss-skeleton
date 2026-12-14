@@ -80,6 +80,7 @@ rule:
 | `trigger` | When it applies, or `always`; for `retired`, a `docs/` path or `decision:<text>` naming why |
 | `mirrors` | Comma-separated files, each optionally followed by the `§` sign and a heading in it, or `-` |
 | `enforcement` | Comma-separated files that enforce it, or `-` |
+| `override` | Optional: `overridable`, `locked`, or `-` (retired rows only). A seven-field row reads as `locked`; `rules.project.tsv` may omit the field (§ Overriding a rule) |
 
 The canonical sentence carries the marker `<!-- rule:<id> -->` at the end of its
 line or on the line before. A comma followed by a space belongs to a heading,
@@ -91,7 +92,7 @@ It reads every instruction file, every doc and the ledger, so it is slow on a
 large tree (it took about 90 seconds on one imported project's tree on 2026-10-20): run it with a Bash
 timeout to match, not the two-minute default.
 
-Run by `make harness`: every row has seven fields and a known `delivery`; each id
+Run by `make harness`: every row has seven or eight fields, an eighth that is `overridable`, `locked` or `-` (`-` on a retired row only), and a known `delivery`; each id
 is a marker exactly once across the scanned instruction files, in its owner and under the row's heading, never inside a code fence;
 every marker has a row; the owner has the heading; every mirror, its heading,
 and every enforcement file exists. The scan covers the root and nested
@@ -131,11 +132,15 @@ exempt from all three.
 In a project whose `.skeleton/project.json` turns modules off, a rule those
 modules carry is not looked for, and fails if its marker is still in the
 composed block; a mirror or enforcement file the sync withheld is not required.
+In a composed tree that holds `.skeleton/agents-block` and the ledger, it runs
+`overrides`: a refusal fails, naming each reason, and an id it prints is skipped
+like a rule of an off module, failing if its marker is still in the block.
 In the skeleton's own `AGENTS.md`, whose block carries every module's markup,
 it also proves the markup: the regions parse and name only modules
 `.skeleton/catalogue.json` holds, each rule marker sits in the module the
-catalogue lists it under, and the routing row of a module's path rule carries
-that module's tag, so the row leaves with the file. Only markup inside the
+catalogue lists it under, the rule extents parse (flat, closed, inside one region), a row whose
+`override` is `overridable` has a marker that opens an extent, and the routing row
+of a module's path rule carries that module's tag, so the row leaves with the file. Only markup inside the
 block makes a tree the skeleton's source: a composed block carries none, and a
 template copy's § Project keeps the source's tags outside it.
 In the source it also fails a shipped file whose backticked `docs/` reference
@@ -151,6 +156,37 @@ reads it, routes to it or obeys it: that is behaviour, and `make agents-eval`
 measures it, outside the gate. A mirror naming an `AGENTS.md` heading passes on
 the heading alone, so in a project that turned that heading's module off it
 passes on the `Off in this project` stub, which carries no rule.
+
+## Overriding a rule
+
+A project replaces a rule of the block by its ledger id, in § Project, instead of
+leaving the agent two rules that contradict each other. The field is
+`- **Rule overrides**:`, then one indented bullet per rule, each
+`` - `<rule-id>`: <the project's rule> ``; a line indented deeper, or one that is no
+bullet, belongs to the entry above (a tab counts as four spaces); a blank line does
+not end the field, which ends at the first non-blank line not indented under it. An
+example in a fence (backticks or tildes) is not the field, and a second field is
+refused as a `duplicate field`. The field's own
+text (`none`, a placeholder) is ignored. `.skeleton/agents-block overrides` reads
+it and prints the ids; composition then drops each rule's extent, from the line
+carrying its marker to the next `<!-- /rule -->` line, which is never printed.
+
+It refuses, naming the file and the id, an entry that is `locked` (the ledger's
+`override` field says so, or the row has none), `unknown` (no ledger row), `retired`,
+a `duplicate`, `empty` (no rule text), or `malformed` (a list item at the entry
+indent, whatever its marker, that is not `` - `<id>`: ``). Rows of the project's own `rules.project.tsv` read as
+`unknown`: a project edits its own rule instead of overriding it.
+
+What is overridable is the ledger's `override` column, which this page does not
+list: the column is the one place a rule's status is decided. A rule a script or
+hook enforces stays `locked`, since the script refuses the action whatever the
+replacement text says.
+
+The `Full-review doors` field only narrows the skeleton's doors; an override
+replaces the rule. A rule § Project overrides by id replaces the skeleton's rule
+wherever the skeleton restates it (block, skill, doc), and an override never widens
+what a bound key's values allow. A skill or doc that restates an overridden rule is
+not rewritten: the project's rule wins there.
 
 ## Which agents get what
 
@@ -190,7 +226,7 @@ in a project, only § Project, since the block arrives through `.skeleton/sync`.
 | `docs/review-gate.md` | When a finding is real, for the diff reviewer and the code audit: the pre-report gate, zero findings is a valid review, convention or preference; it ships with no module |
 | `docs/codex.md` | Codex CLI behaviour, the launcher's contract, the plan gate's three legs | <!-- module:codex -->
 | `docs/agents-eval.md` | The behavioural eval of Claude Code and Codex on the critical rules: what `make agents-eval` runs, how a run is graded, what its results mean | <!-- module:agents-eval -->
-| `docs/instructions.md` | Which instruction file each agent loads and when, where each kind of rule belongs, and what the rule ledger `.skeleton/rules.tsv` proves |
+| `docs/instructions.md` | Which instruction file each agent loads and when, where each kind of rule belongs, what the rule ledger `.skeleton/rules.tsv` proves, and how a project overrides a rule |
 | `docs/guards.md` | How the three guard layers work, what the permission matcher actually matches, the named gaps |
 | `docs/secret-dump-guard.md` | The hook that refuses a command printing a credential file, and the `Read` deny list beside it |
 | `docs/lots.md` | Planning in lots, the lot brief, worktrees and isolation, building and reviewing a wave, the cleanup; the `make lot` hook contract and a worked Postgres-per-lot example |
