@@ -133,7 +133,7 @@ The directory is `overrides.worktrees_dir` of `.skeleton/project.json`, `worktre
 or `.worktrees`, and `worktrees` when that file is absent; a reader that fails, or a
 value outside those two, refuses before anything is made. `list` and `remove` read
 no key: they find a lot where Git registers it, so a lot made under either name stays
-found after a switch, and `list` prints `lots under <dir>:` before each directory's lots.
+found after a switch, and `list` prints `lots under <dir>:` before each directory's lots, with any other worktree registered there labelled as not made by lot.
 It refuses before acting on a bad name or `n`, on an existing directory or
 branch, when the lot directory is not ignored by the repository's `.gitignore`, and when `.env.lot` would not be ignored.
 
@@ -289,7 +289,7 @@ make lot-remove name=<slug>                    # per lot: its remove hook, workt
 branch. It refuses a lot you are standing in, one with uncommitted changes, one
 not merged into your `HEAD`, and a directory git does not register as a
 worktree; discarding unmerged work is a `git branch -D` the human types.
-`make lot-list` reporting no lot is the check that this step happened.
+`make lot-list` reporting no lot is the check that this step happened; a worktree it labels "not made by .claude/bin/lot" is a stray, not a lot, and is removed by hand.
 
 ## The hook contract
 
