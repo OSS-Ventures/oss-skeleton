@@ -74,7 +74,7 @@ marked as such.
   open decision and refuses the lot, and a decision is never a dependency edge. A lot whose how-to-test or output reads another lot's work is blocked by it even if its unit tests use a fixture, unless it reads that work only through a `serves:` seam, and its How to test shows the absent state or the sample, never the producer's live value.
 - **How to test, when present, is runnable on demo data**, never a real customer's; a check that
   needs real data sits in the post-merge section of the epic. A lot without one is not a gap: the
-  recap's « Comment on saura que c'est fait » is the expectation every issue carries — unless the run
+  recap's « Comment on saura que c'est fait » is the expectation every issue carries (where the project's AGENTS.md carries the recap rule) — unless the run
   facts' Spec checker field says `how-to-test: required`: then every lot that changes behaviour with neither
   the section nor a `No reader-visible change: <reason>` line is a gap.
 - **A decision a lot would have to invent is a `## Questions` entry**, never a blocker.

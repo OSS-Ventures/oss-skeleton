@@ -597,6 +597,38 @@ reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes $'- [ ] #11 first
 check "a Tasks line naming owner/repo#7 is refused" eq "$RC" 1
 check "…as tasks-unreadable" has "tasks-unreadable"
 
+echo "spec-check: the recap policy at the audited commit"
+polproj() {  # <project.json text or ->: commits it (or removes it) in a copy of the repo, which becomes $PROJ
+    rm -rf "$PROJ"; cp -R "$REPO" "$PROJ"; mkdir -p "$PROJ/.skeleton"
+    if [ "$1" = - ]; then rm -f "$PROJ/.skeleton/project.json"; else printf '%s\n' "$1" > "$PROJ/.skeleton/project.json"; fi
+    git -C "$PROJ" add -A
+    git -C "$PROJ" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q --allow-empty -m policy
+}
+RECAP_OFF='{"version": 3, "overrides": {"recap": "off"}}'; RECAP_FR='{"version": 3, "overrides": {"recap": "fr"}}'
+reset; lot 20 'src/a.py' ''; sed -i.bak '1,5d' "$FIX/20.md"; rm -f "$FIX/20.md.bak"
+polproj "$RECAP_OFF"; RUNREPO=$PROJ run 20; RUNREPO=
+check "a lot with no recap draws no recap refusal when the commit's policy is off" lacks "recap-missing"
+check "...and exits 0" eq "$RC" 0
+polproj "$RECAP_FR"; RUNREPO=$PROJ run 20; RUNREPO=
+check "the same lot is recap-missing when the policy is fr (must remain refused)" has "^spec-check: #20: recap-missing: "
+polproj -; RUNREPO=$PROJ run 20; RUNREPO=
+check "...and when the commit holds no project.json, with no warning (must remain refused)" has "^spec-check: #20: recap-missing: "
+check "...no recap-policy warning there" lacks "recap-policy-invalid"
+polproj "$RECAP_OFF"; OFFSHA=$(git -C "$PROJ" rev-parse HEAD)
+printf '%s\n' "$RECAP_FR" > "$PROJ/.skeleton/project.json"; git -C "$PROJ" add -A
+git -C "$PROJ" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m fr
+RUNREPO=$PROJ run --ref "$OFFSHA" 20; RUNREPO=
+check "off at the audited commit and fr at HEAD: no recap refusal" lacks "recap-missing"
+polproj "$RECAP_FR"; FRSHA=$(git -C "$PROJ" rev-parse HEAD)
+printf '%s\n' "$RECAP_OFF" > "$PROJ/.skeleton/project.json"; git -C "$PROJ" add -A
+git -C "$PROJ" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m off
+RUNREPO=$PROJ run --ref "$FRSHA" 20; RUNREPO=
+check "fr at the audited commit and off at HEAD: recap-missing (the reverse case)" has "^spec-check: #20: recap-missing: "
+polproj '{"version": 3, "overrides": {"recap": "en"}}'; BADSHA=$(git -C "$PROJ" rev-parse --short=12 HEAD); RUNREPO=$PROJ run 20; RUNREPO=
+check "an invalid recap value is exactly one recap-policy-invalid warning" eq "$(grep -c 'warning recap-policy-invalid' <<<"$OUT" | tr -d ' ')" 1
+check "...naming the file at the commit and overrides.recap" has "warning recap-policy-invalid: .skeleton/project.json at $BADSHA: overrides.recap"
+check "...with the recap still refused" has "^spec-check: #20: recap-missing: "
+
 echo "spec-check: the plain French recap"
 reset; lot 20 'src/a.py' ''; sed -i.bak '1,5d' "$FIX/20.md"; rm -f "$FIX/20.md.bak"; run 20
 check "a lot body with no recap is refused" eq "$RC" 1

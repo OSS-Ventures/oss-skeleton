@@ -3,7 +3,7 @@
   "modules": {
     "pipeline": {
       "rev": 2,
-      "meaning": "fab26d75ed72d4ca32e006f97b264e40189a040633c10fc4d3de8848a324a8ad",
+      "meaning": "3a956dc694d71f0cc4b282bf59f0a84115dbbf59b7fd7f328a23168608fdb835",
       "name_fr": "Pipeline",
       "accroche": "le chemin de chaque changement",
       "c_est_quoi": "une marche à suivre fixe pour tout changement : chercher ce qui existe, planifier, construire, faire relire, valider, ouvrir une demande de fusion (PR), livrer. Chaque PR et chaque ticket commence par un court récap en français simple.",

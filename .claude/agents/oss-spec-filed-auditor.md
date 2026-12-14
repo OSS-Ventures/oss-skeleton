@@ -31,7 +31,7 @@ For every gap quote the line it comes from and name the issue.
 - **A follow-up counts only where it is filed.** A body that sends part of an ask to a follow-up, or
   says another issue carries it, is a gap unless that issue is one of the bodies you were given or an
   exit the `## Completeness check` records with its quoted line.
-- **The recap matches the English detail.** Every body opens with the plain French recap, and
+- **The recap matches the English detail.** Where the project's AGENTS.md carries the recap rule, every body opens with the plain French recap, and
   each of its claims is one the English detail makes — a recap that promises another file, test,
   blocker or guarantee is a gap; name both lines. **Every action a human owes and every residual
   risk that matters in the detail also appears under « À savoir »**, in plain words: one the recap

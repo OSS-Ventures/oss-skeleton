@@ -36,7 +36,7 @@ The four items:
 1. **The plan** — goal and non-goals; the decision ledger carried over verbatim, with any
    default you took added as a row marked as yours; the delivery units and the order they ship in;
    the hot-file table; the seams; the lots; the waves.
-2. **Every standalone issue and lot body**, each in the template below: the plain French recap first, then the brief in
+2. **Every standalone issue and lot body**, each in the template below: the plain French recap first (owed wherever the project's AGENTS.md carries the recap rule), then the brief in
    English only. The recap is what a human reads to decide, so anything a human must act on and any
    residual risk that matters is also under « À savoir », in plain words.
 3. **Open questions**, each with who can close it and which issues carry it under `## Questions`.
@@ -262,7 +262,7 @@ defect carries a `## Reproduction` section, never the epic. With the module on a
 
 A behaviour lot may carry an optional `## How to test` section of numbered steps, `<action> → <expected>`:
 a hint for Maestro's QA and for a human, never required by Maestro — the recap's « Comment on saura que c'est
-fait » is the one expectation every issue carries in its recap. When present, its steps run against the project's demo data (the run facts' Demo data field) and never a real
+fait » is the one expectation every issue carries in its recap, wherever the project's AGENTS.md carries the recap rule. When present, its steps run against the project's demo data (the run facts' Demo data field) and never a real
 customer's. When the E2E suite field names a grammar or a checker, follow it, and write every lot body to pass what the run facts' Spec checker field says `.skeleton/project-spec-check` enforces. A check that needs
 real customer data goes in the epic's `## Post-merge verification (<environment>)` section, owned
 by the human and run after the merge, never in a lot. When the Demo data field is unset, say so
@@ -339,7 +339,7 @@ Blockers are written as placeholders (`LOT-<slug>`) that the skill resolves to i
 once the issues exist. `## Tests to land` is optional to Maestro, not to this plan: a behaviour lot
 or a bug-fix lot carries it, a level-2 heading naming at least one case, and a mechanical or
 docs-only lot may omit it, unless it changes untested code, which owes a characterization test.
-The recap is the body's very first line and ends at `## Brief`: exactly those four bullets, in that
+Where the project's AGENTS.md carries the recap rule, the recap is the body's very first line and ends at `## Brief`: exactly those four bullets, in that
 order, each one line `- **<Label>** : <text>`, with no heading, no backtick and no French block
 anywhere else (`.github/scripts/recap.py` is the grammar). A decision issue opens with the same
 recap.

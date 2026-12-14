@@ -11,7 +11,7 @@ non-empty `## Completeness check` and a `## Tasks` list Maestro can read in full
 maxChildren lots. Any other issue is audited alone: as its own integrator (spec-audit --standalone) when it has
 no parent issue or a closed one, and as an epic's lot when its parent is open or cannot be read. Every body audited — the issue, and an epic's
 open lots — must open with the plain French recap (recap.py: the epic profile for an epic, naming each of its
-lots, the issue profile otherwise); one in the old English-then-French format has no recap and is recap-missing. spec-audit reads the commit --ref names
+lots, the issue profile otherwise); one in the old English-then-French format has no recap and is recap-missing. The check follows `overrides.recap` of the project.json at the audited commit (agent-issue-brief's recap_policy): `off` skips it, and an invalid block is a recap-policy-invalid warning with the check kept on. spec-audit reads the commit --ref names
 (default HEAD) of the current checkout, so run this from the default branch as Maestro will build it.
 
 One line per refusal on stderr, `spec-check: #<n>: <code>: <message>`, the codes being CODES in
@@ -768,8 +768,9 @@ def main(args):
         title, body, _state = fetch(number)
         lots, refusals, hints = classify(slug, number, title, body)
         standalone, parent, parent_warnings = standalone_issue(slug, number) if number in lots else (False, None, [])
-        recap_refusals = recap_checks(number, body, lots, hints)
-        warnings = list(parent_warnings)
+        policy, policy_warning = brief.recap_policy(resolve_ref(sha))  # `overrides.recap` at the audited commit
+        recap_refusals = recap_checks(number, body, lots, hints) if policy == "fr" else []
+        warnings = list(parent_warnings) + ([(number, *policy_warning)] if policy_warning else [])
         refusals += recap_refusals + tier_checks(number, body, lots)
         maestro = brief.maestro_selected(resolve_ref(sha))  # the module at the audited commit, read once
         sized, size_warnings = size_checks(number, body, lots, standalone, resolve_ref(sha), maestro)
