@@ -29,6 +29,7 @@ Every value the skeleton's rules leave to the project lives here, and only here
 - **Spec checker**: `<what .skeleton/project-spec-check enforces on a lot body; the keyword how-to-test: required makes ## How to test mandatory for a lot that changes behaviour>` <!-- module:specify -->
 - **Delivery sizing**: `<minutes per task kind, this project's own estimates>` — what `Expected size` is estimated from; the limits themselves are the `delivery` block of `.skeleton/project.json` <!-- module:specify -->
 - **Full-review doors**: `<default (three doors) | no door 3; offer: size rows, new module or public interface; run: <extra paths>; bot review: cross-family>` — how this project narrows § full-review's doors; it overrides the three doors of the block above for this project <!-- module:codex -->
+- **Rule overrides**: `<none>`, or one indented line per skeleton rule this project replaces, ``- `<rule-id>`: <this project's rule>``: the rule leaves the composed block and replaces the skeleton's rule wherever the skeleton restates it (block, skill, doc), and an override never widens what a bound key's values allow (`docs/instructions.md` § Overriding a rule)
 - **Demo data**: `<the seed command and the data How-to-test steps run against>`
 - **Accepted unverifiable action orgs**: `<none | the orgs listed in .skeleton/project.json action_pins.accepted_unverifiable, each with who accepted it and when — an accepted risk: every repo and tag of that org goes uncompared in CI (docs/project-json.md § Getting a uses SHA)>`
 - **Post-deploy runbook** (step 10): `<none | path; optionally "no go on: <envs>">` <!-- module:post-deploy -->
@@ -66,11 +67,14 @@ Read under § LLM Docs' rule: fetch before working with the library.
 
 ## About this file
 
-**An agent that does not read this file gets none of these rules.** **Never write project instructions anywhere but § Project** (`docs/instructions.md` § Where project instructions go). **A convention change is mirrored where it is enforced.**
+**An agent that does not read this file gets none of these rules.**
+**Never write project instructions anywhere but § Project** (`docs/instructions.md` § Where project instructions go). <!-- rule:project-instructions-location -->
+<!-- /rule -->
+**A convention change is mirrored where it is enforced.**
 
 ## Which agents this supports
 
-**The guards do not travel with the rules** (`docs/instructions.md` § Which agents get what): `[Claude Code]` and `[Codex]` sections are tool-bound, skip them if neither is you; **if the guards do not cover you, say so once per session**: only `.githooks/` stops a commit or push to `main`.
+**The guards do not travel with the rules** (`docs/instructions.md` § Which agents get what): `[Claude Code]` and `[Codex]` sections are tool-bound, skip them if neither is you; **if the guards do not cover you, say so once per session**.
 
 ## Setup
 
@@ -130,6 +134,7 @@ Its very first line is `## Récap en français`; what a human must act on, or a 
 It is enforced by `make spec-check` on issues and by `/specify` before it files. <!-- module:specify -->
 It is enforced by `make spec-check` on issues; `recap.py --profile <pr|issue|epic> <file>` checks a body before it is filed. <!-- module:maestro+!specify -->
 `recap.py --profile <pr|issue|epic> <file>` checks a body before it is filed. <!-- module:!specify+!maestro -->
+<!-- /rule -->
 <!-- /module -->
 <!-- module:specify -->
 
@@ -150,12 +155,14 @@ Plan in lots so builders can run at once (`docs/lots.md` § Planning in lots): a
 <!-- /module -->
 <!-- module:pipeline -->
 
-Neither plans nor specs are ever committed to this repo: the issue carries the plan and the rejected objections.
+Plans and specs are never committed: the issue carries the plan and the rejected objections. <!-- rule:plans-not-committed -->
+<!-- /rule -->
 <!-- /module -->
 
 **Always branch. Never commit to `main`.** <!-- rule:no-commit-on-main -->
 
 **Any code-writing sub-agent gets its own worktree, only under `<repo-root>/worktrees/<name>`** — never `/tmp`, never `~/.worktrees`. <!-- rule:worktrees-under-worktrees -->
+<!-- /rule -->
 <!-- module:lots -->
 
 `make lot name=<slug> n=<1..9>` makes the worktree, never the `Agent` tool's `isolation:"worktree"`.
@@ -172,7 +179,7 @@ One builder per lot, a wave's lots all at once, each in its own worktree. A lot 
 <!-- /module -->
 <!-- module:artifact-port -->
 
-A slice that starts from a Claude artifact has a skill, `.claude/skills/artifact-port/`, which stops for the human's sign-off before any component is written.
+A slice that starts from a Claude artifact has a skill, `.claude/skills/artifact-port/`.
 <!-- /module -->
 <!-- module:pipeline -->
 
@@ -197,8 +204,10 @@ In the code's commit: conventions in `AGENTS.md`, reference in `docs/*`; one pas
 ### 7. Commit
 
 **A commit runs no `make all`**: the gate runs once, just before the pull request is marked ready, and only when `local-gate check` says run (§ Gate). <!-- rule:gate-before-ready -->
+<!-- /rule -->
 
 **Commit on the feature branch, never on `main`; stage explicit paths, never `git add -A`.** <!-- rule:explicit-staging -->
+<!-- /rule -->
 
 **Never `--no-verify`**: the hooks are the point. <!-- rule:no-no-verify -->
 
@@ -232,6 +241,7 @@ Each `lot/*` branch and worktree goes too: `make lot-remove name=<slug>`.
 
 **After a deploy, only § Project's Post-deploy runbook runs, and nothing else**: a merge is not a deploy, and each state-changing step waits for the human's go, unless the runbook lists that environment under `no go on:` (`docs/pipeline.md` § After a deploy). <!-- rule:post-deploy-runbook -->
 A Terraform-managed resource is never a step. <!-- module:terraform -->
+<!-- /rule -->
 <!-- /module -->
 <!-- module:release-tags -->
 
@@ -240,7 +250,7 @@ A Terraform-managed resource is never a step. <!-- module:terraform -->
 
 ## Gate
 
-`make all` is the gate: one target that replays what CI replays (`docs/pipeline.md` § Gate). Locally it runs only through `local-gate run`, just before ready (§ 7. Commit); never report a gate you did not run.
+`make all` is the gate: one target that replays what CI replays (`docs/pipeline.md` § Gate). Locally it runs only through `local-gate run` (§ 7. Commit); never report a gate you did not run.
 <!-- module:lots -->
 
 Building in lots is the one exception: a lot branch is not gated; the integrated tree's run is the record.
@@ -321,7 +331,7 @@ which findings survive and whether another cycle is owed.
 
 ### What is not worth delegating
 
-Delegate work whose output is the work, not a claim about work: never the commits, pushes and PRs (a code-writing sub-agent's own narrative-free commit, in its own worktree, aside), nor running the gate and reporting what it printed.
+Delegate work whose output is the work, not a claim about work: never the commits, pushes and PRs (a sub-agent's commit in its own worktree aside), nor running the gate and reporting what it printed.
 A lot commit is outside this (step 2). <!-- module:lots -->
 <!-- /module -->
 <!-- module:model-routing -->
@@ -338,9 +348,12 @@ Build runs on a Sonnet sub-agent, except a one-line or mechanical edit.
 
 The ordinary cycle, for a change that was not built in lots. <!-- module:lots -->
 The ordinary cycle, for every change. <!-- module:!lots -->
-Implement → spawn oss-reviewer (never the agent that built it) on the complete diff → challenge its findings → fix what survives → repeat while a finished cycle still finds something → freeze → docs → gate.
+The reviewer is oss-reviewer, never the builder. <!-- rule:review-agent -->
+<!-- /rule -->
+Implement → review the complete diff → challenge its findings → fix what survives → repeat while a finished cycle still finds something → freeze → docs → gate.
 
 Docs are not in that loop: they come after the source freezes. <!-- rule:docs-after-freeze -->
+<!-- /rule -->
 <!-- /module -->
 <!-- module:review+lots -->
 
@@ -355,8 +368,10 @@ Neither budget is spent from the other; a lot whose review never finishes does n
 **Re-review only if the fixes touched real code**: docs, comments or a brand-new test file → stop; a production source file, or an edit to a line of an existing test or fixture → one more cycle.
 
 **A fix lands two inputs, not one**: the reviewer's reproducing input as a test that fails before the fix, **and one input that must remain allowed**, in the same commit. <!-- rule:fix-lands-two-inputs -->
+<!-- /rule -->
 
 **Three cycles maximum, and only a finished review counts as a cycle.** A run that died, hit a rate limit, or fell back to a different model is a **retry**; say which model actually ran. <!-- rule:review-cap -->
+<!-- /rule -->
 
 Hitting the cap is never silent: a named residual goes into the PR's `## Limitations`; an unresolved finding on a security boundary does not land. Every finding is a claim to verify; accept no fix that weakens a test or a guard (`docs/standards.md` § Review cycle).
 <!-- /module -->
@@ -386,6 +401,7 @@ Anything built in lots needs no door (`docs/lots.md` § Reviewing lots). <!-- mo
 The ordinary single-reviewer cycle is the default. **Three doors:** <!-- rule:full-review-doors -->
 
 - The user asked; a run row of the skill's threshold (its § The threshold; a size row only offers one); your judgement. Say which door, and for this one why, in one line.
+<!-- /rule -->
 <!-- /module -->
 
 ## Hooks
