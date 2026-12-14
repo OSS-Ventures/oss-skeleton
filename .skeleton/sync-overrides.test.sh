@@ -231,8 +231,8 @@ for id in no-no-verify tf-apply-only; do
 done
 BOUND=$(python3 -I "$ROOT/.skeleton/render_overrides.py" --keys | awk -F'\t' '$4 != "-" {print $4}')
 BAD=$(awk -F'\t' 'NR > 1 && $8 == "overridable" && $7 == "-" {print $1}' "$ROOT/.skeleton/rules.tsv" | wc -l | tr -d ' ')
-check "the ledger has exactly eleven overridable rows: the ten prose rules, unenforced, and worktrees-under-worktrees, bound to worktrees_dir" \
-    '[ "$(awk -F"\t" "NR > 1 && \$8 == \"overridable\"" "$ROOT/.skeleton/rules.tsv" | wc -l | tr -d " ")" = 11 ] && [ "$BAD" = 10 ] && printf "%s\n" "$BOUND" | grep -qxF worktrees-under-worktrees'
+check "the ledger has exactly twelve overridable rows: the ten prose rules, unenforced, and two bound rules, worktrees-under-worktrees and pr-body-recap-three-sections" \
+    '[ "$(awk -F"\t" "NR > 1 && \$8 == \"overridable\"" "$ROOT/.skeleton/rules.tsv" | wc -l | tr -d " ")" = 12 ] && [ "$BAD" = 10 ] && printf "%s\n" "$BOUND" | grep -qxF worktrees-under-worktrees && printf "%s\n" "$BOUND" | grep -qxF pr-body-recap-three-sections'
 check "every overridable row is unenforced or named by a bound key" \
     '! awk -F"\t" "NR > 1 && \$8 == \"overridable\" && \$7 != \"-\" {print \$1}" "$ROOT/.skeleton/rules.tsv" | grep -vxF "$BOUND" | grep -q .'
 (cd "$ROOT" && out=$(python3 -I .skeleton/features meaning 2>&1); rc=$?; [ $rc -eq 0 ] && [ -z "$out" ]); rc=$?
@@ -271,5 +271,43 @@ SYNC "$TMP/proj"; rc=$?
 check "the same project with the rule overridden is accepted" '[ $rc -eq 0 ]'
 check "the composed block holds no marker of the rule" '! grep -q "rule:$RULE_ID" "$TMP/proj/AGENTS.md"'
 check "and the lock carries an overrides entry for the set (its stamp hashes the id)" 'lock_has_entry'
+# --- the recap key, with the real reader and the real ledger row ---------------
+RECAP_ID=pr-body-recap-three-sections
+printf '{"version": 3, "overrides": {"recap": "off"}}\n' > "$TMP/recap-off.json"
+printf '{"version": 3, "overrides": {"recap": "fr"}}\n' > "$TMP/recap-fr.json"
+check "the real reader --bound prints the recap rule for off" \
+    '[ "$(python3 -I "$ROOT/.skeleton/render_overrides.py" --bound "$TMP/recap-off.json")" = "$RECAP_ID" ]'
+check "...and nothing for fr (must remain allowed)" \
+    '[ -z "$(python3 -I "$ROOT/.skeleton/render_overrides.py" --bound "$TMP/recap-fr.json")" ]'
+make_recap_skeleton() {
+    make_ov_skeleton
+    local s=$TMP/skel
+    cp "$ROOT/.skeleton/render" "$ROOT"/.skeleton/render_*.py "$s/.skeleton/"
+    { head -1 "$ROOT/.skeleton/rules.tsv"; awk -F'\t' -v id="$RECAP_ID" '$1 == id' "$ROOT/.skeleton/rules.tsv"; } > "$s/.skeleton/rules.tsv"
+    { sed -n '1,/^<!-- skeleton:begin -->$/p' "$s/AGENTS.md"
+      printf '## Rules\n\nRecap rule line. <!-- rule:%s -->\nRecap extent detail.\n<!-- /rule -->\nKept line.\n<!-- skeleton:end -->\n' "$RECAP_ID"
+    } > "$s/AGENTS.md.new" && mv "$s/AGENTS.md.new" "$s/AGENTS.md"
+    commit_all "$s"
+}
+make_recap_project() {  # [override: yes]
+    make_project
+    local p=$TMP/proj
+    {
+        printf '# AGENTS.md\n\n## Project\n\n- **Stack**: `mine`\n- **Rule overrides**:'
+        if [ $# -eq 0 ]; then printf ' `none`\n'; else printf '\n  - `%s`: this project writes no French recap.\n' "$RECAP_ID"; fi
+        printf '\n'; block_of "$TMP/skel/AGENTS.md"
+    } > "$p/AGENTS.md"
+    mkdir -p "$p/.skeleton"; cp "$TMP/recap-off.json" "$p/.skeleton/project.json"
+    commit_all "$p"
+}
+make_recap_skeleton; make_recap_project
+SYNC "$TMP/proj"; rc=$?
+check "recap off with no override of the recap rule is refused, naming the rule, before any write" \
+    '[ $rc -ne 0 ] && grep -q "$RECAP_ID" "$TMP/out" && grep -q "nothing was written" "$TMP/out" && untouched'
+make_recap_skeleton; make_recap_project yes
+SYNC "$TMP/proj"; rc=$?
+check "recap off with the rule overridden is accepted" '[ $rc -eq 0 ]'
+check "...the lock records the overrides#skeleton entry for that id's set" 'lock_has_entry'
+check "...and the recap rule's extent is gone from the block" '! grep -q "Recap extent detail" "$TMP/proj/AGENTS.md" && grep -q "Kept line" "$TMP/proj/AGENTS.md"'
 
 sync_test_done

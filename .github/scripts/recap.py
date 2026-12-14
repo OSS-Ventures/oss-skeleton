@@ -9,6 +9,9 @@ validate(); the `specify` skill runs the command line on its body files before a
   recap.py --profile <pr|issue|epic> <file>...
       one line per problem on stderr, `recap: <file>: <code>: <message>`, and for a body written before
       the recap format, `recap-missing`; exit 0 no problem, 1 a problem, 2 usage or an unreadable file. An epic's lots are read off its own `## Tasks`.
+      The command line reads `overrides.recap` of the checkout's .skeleton/project.json (agent-issue-brief's recap_policy_at):
+      `off` prints `recap: off in .skeleton/project.json, nothing checked` and exits 0; an invalid block warns
+      on stderr (`recap: warning recap-policy-invalid: ...`) and the check stays on. validate() reads no policy.
 
 The grammar mirrors Maestro's `run.CheckRecapSection`;
 the epic profile is this repository's extension, which Maestro does not read yet. A change to one is a
@@ -172,10 +175,28 @@ def epic_lots(body):
     return list(module.task_hints(body))
 
 
+def project_policy(checkout):
+    """`fr` or `off` from the checkout's project.json, loading agent-issue-brief by path; a warning goes to stderr."""
+    config = checkout / ".skeleton" / "project.json"
+    brief_path = checkout / ".github" / "agent-issue-brief"
+    if not config.is_file() or not brief_path.is_file():
+        return "fr"
+    loader = importlib.machinery.SourceFileLoader("agent_issue_brief", str(brief_path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    value, warned = module.recap_policy_at(config, ".skeleton/project.json")
+    if warned:
+        print("recap: warning %s: %s" % warned, file=sys.stderr)
+    return value
+
+
 def main(args):
     if len(args) < 3 or args[0] != "--profile" or args[1] not in PROFILES:
         print("recap: usage: recap.py --profile <pr|issue|epic> <file>...", file=sys.stderr)
         return 2
+    if project_policy(Path(__file__).resolve().parent.parent.parent) == "off":
+        print("recap: off in .skeleton/project.json, nothing checked")
+        return 0
     profile, refused = args[1], False
     for name in args[2:]:
         try:

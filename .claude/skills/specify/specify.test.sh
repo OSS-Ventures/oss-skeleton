@@ -731,6 +731,10 @@ check "step 7 names standalone issues in its recap list (AUD4)" pin "$SKILL" "th
 check "step 7 names standalone issues in its profile clause (AUD5)" pin "$SKILL" "a lot, a standalone issue or a decision issue the four issue bullets"
 check "step 7 old recap list is gone (must remain refused)" absent "$SKILL" "the epic, each lot, each decision issue — opens"
 check "step 7 old profile clause is gone (must remain refused)" absent "$SKILL" "a lot or a decision issue the four issue bullets"
+for f in "$SKILL" "$AGENTS/oss-spec-planner.md" "$AGENTS/oss-spec-filed-auditor.md" "$AGENTS/oss-spec-auditor.md"; do
+    check "${f#$ROOT/} says the recap is owed where the project's AGENTS.md carries the recap rule" \
+        bash -c 'tr "\n" " " < "$1" | grep -qE "wherever the project.s AGENTS.md carries the recap rule|Where the project.s AGENTS.md carries the recap rule|where the project.s AGENTS.md carries the recap rule"' _ "$f"
+done
 check "the template goal line has no epic-only opening (AUD6)" grep -qxF '<goal, two or three lines>' <<<"$TEMPLATE"
 check "the planner says a lot of an epic opens its goal so and a standalone issue never does (AUD7)" pin "$AUDPLAN" 'The template serves a standalone issue and a lot alike: a lot of an epic opens its goal with "Part of the epic.", and a standalone issue, which merges alone, never does.'
 read -r -d '' WEB1 <<'EOF'

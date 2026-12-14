@@ -26,7 +26,7 @@ Before step 7 the source is frozen and the docs are written (`AGENTS.md` § 5. F
 
 ## 9. The PR
 
-`gh pr create --draft --body-file <file>`, never an inline `--body` for anything multi-line. **The PR opens as a draft and is marked ready once** (§ Ready for review): a review cycle and any fixes all push to the draft. The title is meaningful and in English. The body is a plain French recap, then the detail in English only. The recap is for a human who reads no code: it is what they decide on.
+`gh pr create --draft --body-file <file>`, never an inline `--body` for anything multi-line. **The PR opens as a draft and is marked ready once** (§ Ready for review): a review cycle and any fixes all push to the draft. The title is meaningful and in English. The body is a plain French recap, then the detail in English only. The recap is owed wherever the project's AGENTS.md carries the recap rule (a project can override it, and the checker then checks nothing); where it is owed, it is for a human who reads no code: it is what they decide on.
 
 ### The recap
 
@@ -42,7 +42,7 @@ Before step 7 the source is frozen and the docs are written (`AGENTS.md` § 5. F
 - **A PR's labels are exactly** Ce que ça change, Pourquoi, Comment le voir, À savoir, in that order. **An issue's, a lot's and a decision issue's** are Pourquoi, Ce que ça fera, Comment on saura que c'est fait, À savoir. **An epic** adds `- **Lots** :` after them, then one `  - #<n> — <plain sentence>` line per lot its `## Tasks` names.
 - **One physical line per bullet**, one space or no-break space before the colon and one space after it, and four to eight lines in all — an epic's lot lines apart. One optional `*…*` snapshot line may close it.
 - **Plain means no heading line and no backtick** inside the recap; nothing more is checked.
-- **The recap is mandatory everywhere.** A change nobody will see writes `- **Ce que ça change** : rien de visible — <plain reason>`. A PR whose recap could not be written carries one line, `Récap indisponible : <reason>`, and nothing else in it.
+- **The recap is owed wherever the project's AGENTS.md carries the recap rule**, where it is mandatory. A change nobody will see writes `- **Ce que ça change** : rien de visible — <plain reason>`. A PR whose recap could not be written carries one line, `Récap indisponible : <reason>`, and nothing else in it.
 - **Anything in `## Limitations` or `## What you need to know` that a human must act on, or a residual risk that matters, is also under « À savoir »** — a recap that hides the risk the detail admits is the failure this rule exists for.
 
 `.github/scripts/recap.py` is the grammar. Check the body before it is filed: `python3 -I .github/scripts/recap.py --profile pr <file>`, and `--profile issue` or `--profile epic` for an issue body.

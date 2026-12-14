@@ -175,5 +175,45 @@ check "an unknown profile is a usage error, exit 2" eq "$RC" 2
 run --profile pr "$TMP/nope.md"
 check "an unreadable file is exit 2" eq "$RC" 2
 
+echo "recap: the project's recap policy"
+# A tree holding what recap.py reads: the script, the brief, the one overrides reader and its renderer.
+POL=$TMP/pol
+mkdir -p "$POL/.github/scripts" "$POL/.skeleton"
+cp "$RECAP" "$POL/.github/scripts/recap.py"; cp "$HERE/../agent-issue-brief" "$POL/.github/agent-issue-brief"
+cp "$HERE/../../.skeleton/render" "$POL/.skeleton/"; cp "$HERE"/../../.skeleton/render_*.py "$POL/.skeleton/"
+polrun() { OUT=$(python3 -I "$POL/.github/scripts/recap.py" "$@" 2>"$TMP/pol.err"); RC=$?; ERR=$(cat "$TMP/pol.err"); }
+printf '## Brief\n' > "$TMP/norecap.md"
+polrun --profile issue "$TMP/norecap.md"
+check "no project.json: a body with no recap is still recap-missing, with no warning (must remain refused)" \
+    bash -c '[ "$1" = 1 ] && grep -q "recap-missing" <<<"$2" && ! grep -q "warning" <<<"$2"' _ "$RC" "$ERR"
+printf '{"version": 3, "overrides": {"recap": "fr"}}\n' > "$POL/.skeleton/project.json"
+polrun --profile issue "$TMP/norecap.md"
+check "recap fr: a body with no recap is refused (must remain refused)" eq "$RC" 1
+printf '{"version": 3, "overrides": {"recap": "off"}}\n' > "$POL/.skeleton/project.json"
+polrun --profile issue "$TMP/norecap.md"
+check "recap off: a body with no recap exits 0" eq "$RC" 0
+check "...and stdout says nothing was checked" eq "$OUT" "recap: off in .skeleton/project.json, nothing checked"
+polrun --profile issue "$TMP/old.md" "$TMP/norecap.md"
+check "recap off: every file is skipped, a body in the old format too" eq "$RC" 0
+polrun --profile pr "$TMP/nope.md"
+check "recap off: a file that does not exist still exits 0, as nothing is read" eq "$RC" 0
+polrun --profile doc "$TMP/norecap.md"
+check "recap off: an unknown profile is still a usage error" eq "$RC" 2
+printf '{"version": 3, "overrides": {"recap": "en"}}\n' > "$POL/.skeleton/project.json"
+polrun --profile issue "$TMP/norecap.md"
+check "an invalid recap value: the body is still refused" eq "$RC" 1
+check "...with one recap-policy-invalid warning naming overrides.recap" \
+    bash -c '[ "$(grep -c "^recap: warning recap-policy-invalid: " <<<"$1")" = 1 ] && grep -q "overrides.recap" <<<"$1" && grep -q "recap-missing" <<<"$1"' _ "$ERR"
+check "...and the warning never names a temp path" bash -c '! grep "warning" <<<"$1" | grep -q "/var/folders\|/tmp/"' _ "$ERR"
+printf '{"version": 3, "overrides": {"recap": "off"}}\n' > "$POL/.skeleton/project.json"
+check "validate() stays pure: called directly on a tree with recap off, a body with no recap is still recap-missing" \
+    eq "$(python3 -I -c 'import sys; from importlib.machinery import SourceFileLoader as L; sys.dont_write_bytecode=True; r=type(sys)("r"); L("r", sys.argv[1]).exec_module(r); print(r.validate("## Brief\n", "issue").problems[0][0])' "$POL/.github/scripts/recap.py")" "recap-missing"
+
+echo "recap: the land skills carry the policy clause"
+for f in "$HERE/../../.claude/skills/land/SKILL.md" "$HERE/../../.agents/skills/land/SKILL.md"; do
+    check "${f#$HERE/../../} says the recap is owed wherever the project's AGENTS.md carries the recap rule" \
+        grep -qF "owed wherever the project's AGENTS.md carries the recap rule" "$f"
+done
+
 echo "recap: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

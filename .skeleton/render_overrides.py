@@ -51,6 +51,7 @@ KEYS = {
     # The values mirror WORKTREE_DIRS in .claude/hooks/dangerous-actions-blocker.sh and in
     # .claude/bin/allowlist-reach; .claude/bin/lot.test.sh pins all three equal.
     "worktrees_dir": ("worktrees", ("worktrees", ".worktrees"), "worktrees-under-worktrees"),
+    "recap": ("fr", ("fr", "off"), "pr-body-recap-three-sections"),
 }
 EXIT_OK, EXIT_ERROR = 0, 2
 

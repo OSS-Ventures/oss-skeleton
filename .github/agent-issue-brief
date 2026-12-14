@@ -20,6 +20,8 @@ rather than each other. Stdlib only. The only I/O is fold() loading
   expected_size(body)             ((minutes, lines), None) from the `Expected size` line, or (None, (code, message))
   size_findings(...)              the size line's refusals and warnings for one body, against the project's limits
   delivery_limits(ref)            (limits, warning or None) read at a commit; I/O: git, python3
+  recap_policy(ref)               ("fr" | "off", warning or None) read at a commit; I/O: git, python3
+  recap_policy_at(path, label)    the same from a project.json on disk, `fr` when the file is absent; I/O: python3
   maestro_selected(ref)           whether the `maestro` module is on at a commit; I/O: git, python3
   migration_dirs(ref)             the migration directories .github/agent-migrations configures at a commit; I/O: git
   task_hints(epic_body)           {issue: hint} from the epic's `## Tasks`
@@ -112,6 +114,7 @@ CODES = {
 }
 # Warnings never change an exit code: `<tool>: <where>: warning <code>: <message>`.
 WARNINGS = {
+    "recap-policy-invalid": "the `overrides` block of the project's project.json does not validate, so the recap stays checked",
     "entry-points-absent": "a lot has no `### Entry points` line",
     "entry-points-malformed": "an entry point is not `path:<symbol or section>`",
     "open-lot-overlap": "a lot owns what another open `lot` issue owns; information, the resync owns the conflict",
@@ -522,6 +525,34 @@ def delivery_limits(ref):
     if not defaults:
         raise EnvError("audit-failed", "the delivery limits reader printed nothing readable")
     return defaults, warning("delivery-limits-invalid", "%s; the default limits apply" % reason)
+
+
+def recap_policy_at(path, label):
+    """(`fr` or `off`, warning or None): `overrides.recap` of the project.json at `path`, read by the one reader
+    (`.skeleton/render_overrides.py --get recap`). `fr` when the file is absent, without running the reader, and,
+    with a warning, when the reader refuses: the check stays on. The reason names `label`, never the path."""
+    if not Path(path).is_file():
+        return "fr", None
+    reader = here().parent / ".skeleton" / "render_overrides.py"
+    done = subprocess.run([sys.executable, "-I", str(reader), "--get", "recap", str(path)],
+                          capture_output=True, text=True)
+    value = done.stdout.strip()
+    if done.returncode == 0 and value in ("fr", "off"):
+        return value, None
+    reason = (done.stderr.strip().splitlines() or ["the overrides reader failed"])[-1][:600]
+    reason = re.sub(r"^render_overrides: ", "", reason).replace(str(path), label)
+    return "fr", warning("recap-policy-invalid", "%s; the recap is checked" % reason)
+
+
+def recap_policy(ref):
+    """(`fr` or `off`, warning or None) from the project.json at the commit `ref`: `fr` when it holds none."""
+    data = git_show(ref, PROJECT_JSON)
+    if data is None:
+        return "fr", None
+    with tempfile.TemporaryDirectory() as workdir:
+        path = Path(workdir) / "project.json"
+        path.write_bytes(data)
+        return recap_policy_at(path, "%s at %s" % (PROJECT_JSON, ref[:12]))
 
 
 # What a tool prints (its own name in %s) when the commit holds no `.maestro.yml` and the module is on.

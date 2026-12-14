@@ -228,6 +228,26 @@ check "…and seam=True exempts without any Creates (must remain allowed)" eq "$
 check "the size codes are CODES, mechanical" eq "$(call '[b.CODES[c][0] for c in ("size-missing", "size-malformed")]')" "['mechanical', 'mechanical']"
 check "the three size warnings exist and carry a message" eq "$(call 'all(b.WARNINGS.get(w) for w in ("unit-below-floor", "unit-above-ceiling", "step-above-ceiling"))')" "True"
 
+echo "agent-issue-brief recap_policy"
+RPDIR=$TMP/recappol; mkdir -p "$RPDIR"
+printf '{"version": 3, "overrides": {"recap": "off"}}\n' > "$RPDIR/off.json"
+printf '{"version": 3, "overrides": {"recap": "fr"}}\n' > "$RPDIR/fr.json"
+printf '{"version": 3, "overrides": {"recap": "en"}}\n' > "$RPDIR/bad.json"
+check "recap_policy_at: no file is (fr, None), without running the reader" \
+    eq "$(call 'b.recap_policy_at(sys.argv[3] + "/absent.json", "L")' "$RPDIR")" "('fr', None)"
+check "recap_policy_at: an off block is (off, None)" eq "$(call 'b.recap_policy_at(sys.argv[3] + "/off.json", "L")' "$RPDIR")" "('off', None)"
+check "recap_policy_at: an fr block is (fr, None)" eq "$(call 'b.recap_policy_at(sys.argv[3] + "/fr.json", "L")' "$RPDIR")" "('fr', None)"
+check "recap_policy_at: an invalid block is fr plus a recap-policy-invalid warning naming the label and the key, not the path" \
+    eq "$(call 'b.recap_policy_at(sys.argv[3] + "/bad.json", "LABEL")[1][0] + "|" + str("LABEL: overrides.recap" in b.recap_policy_at(sys.argv[3] + "/bad.json", "LABEL")[1][1]) + "|" + b.recap_policy_at(sys.argv[3] + "/bad.json", "LABEL")[0] + "|" + str(sys.argv[3] in b.recap_policy_at(sys.argv[3] + "/bad.json", "LABEL")[1][1])' "$RPDIR")" "recap-policy-invalid|True|fr|False"
+RPREPO=$TMP/recaprepo; mkdir -p "$RPREPO"; git -C "$RPREPO" init -q
+printf 'x\n' > "$RPREPO/f"; git -C "$RPREPO" add f; git -C "$RPREPO" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m a
+check "recap_policy(ref): a commit with no project.json is (fr, None)" \
+    eq "$(GIT_DIR="$RPREPO/.git" call 'b.recap_policy("HEAD")')" "('fr', None)"
+mkdir -p "$RPREPO/.skeleton"; cp "$RPDIR/off.json" "$RPREPO/.skeleton/project.json"; git -C "$RPREPO" add -A
+git -C "$RPREPO" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m b
+check "recap_policy(ref): a commit whose project.json says off is (off, None)" \
+    eq "$(GIT_DIR="$RPREPO/.git" call 'b.recap_policy("HEAD")')" "('off', None)"
+
 echo "agent-issue-brief the code tables"
 check "every code names a known kind and a summary" eq "$(call 'all(k in ("mechanical","semantic","human","environment") and s for k, s in b.CODES.values())')" "True"
 check "problem() returns the (code, message) pair for a known code" eq "$(call 'b.problem("no-owns", "m")')" "('no-owns', 'm')"
