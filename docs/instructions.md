@@ -176,6 +176,9 @@ not in `GEMINI.md`, which are one-line pointers or nothing. The one exception is
 a project's own tree-scoped rules in `.claude/rules/<project>-*.md`, each routed
 by a row of a `## Before you touch a tree`-style table inside § Project.
 
+Update `AGENTS.md` in the code's commit when a change affects how agents work;
+in a project, only § Project, since the block arrives through `.skeleton/sync`.
+
 ## The docs, one line each
 
 `AGENTS.md` § Docs map points here.
@@ -208,6 +211,23 @@ every pair of concurrent pull requests, and GitHub's server-side merge ignores
 its docs index under `AGENTS.md` § Project libraries and search it before the
 task, rather than trusting recall.
 
+## Installing ECC
+
+`AGENTS.md` § Install ECC points here. ECC is the human's to install, per
+machine, never an agent's step: `npx ecc-universal setup`, from the official
+repository or npm package only, by one method. Keep one rules directory: this
+file wins over ECC's rules. A clone's first agent file needs `/reload-skills`
+or a new session. This repo's reviewer is `oss-reviewer`, never ECC's
+`code-reviewer` in its place.
+
+## Starting a project
+
+`AGENTS.md` § Setup points here. Start a project from a template copy, not a
+clone: `gh repo create <org>/<name> --template OSS-Ventures/oss-skeleton
+--private --clone`, then `cd <name>` and `git config core.hooksPath .githooks`
+once per clone, first. `/skeleton-sync` follows, merged, then `make doctor`
+(`docs/sync.md`).
+
 ## Mirroring a convention
 
 A convention change is mirrored where it is enforced. In the skeleton, into
@@ -224,12 +244,12 @@ through `.skeleton/sync`.
 
 `make harness` runs `docs-check`, which holds three byte budgets, because Codex
 reads only the first 32 768 bytes of the root `AGENTS.md` and drops the rest
-silently (§ Loader matrix). `BLOCK_MAX` (22 000) bounds the skeleton block
+silently (§ Loader matrix). `BLOCK_MAX` (16 000) bounds the skeleton block
 composed with every module on: in the skeleton's source `docs-check` composes it
 through `.skeleton/agents-block compose`, and a compose failure fails the check
 closed; in a composed tree it measures the block as it stands. `ROOT_MAX`
 (32 768) bounds the whole root file, and `OUTSIDE_MAX` bounds the bytes outside
-the markers, § Project in a project: it is `ROOT_MAX - BLOCK_MAX` (10 768), the
+the markers, § Project in a project: it is `ROOT_MAX - BLOCK_MAX` (16 768), the
 room the root file leaves once the block is at its own budget, so no byte of the
 root file is reserved for nobody. The subtraction is spelled as two named
 mirrors, one per consumer: in `.skeleton/render_docs.py` (`DEFAULT_OUTSIDE_MAX`),

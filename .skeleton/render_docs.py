@@ -32,7 +32,7 @@ import sys
 
 DEFAULT_ROOT_MAX = 32768
 # The skeleton block with every module on.
-BLOCK_MAX = 22000
+BLOCK_MAX = 16000
 # What a project writes outside the markers: the rest of the root budget once the
 # block is at its own. The one place this subtraction is spelled for the sync.
 DEFAULT_OUTSIDE_MAX = DEFAULT_ROOT_MAX - BLOCK_MAX

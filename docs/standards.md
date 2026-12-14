@@ -97,6 +97,10 @@ budget.
 
 **What "a review" is depends on whether Codex is on.**
 
+A lot's review is given the worktree's absolute path and the lot's base commit,
+and a lot whose review never finishes does not merge. The integrator, not the
+builder, fixes what a review finds.
+
 - **Codex on.** A lot's review is `full-review` scoped to the lot: both
   reviewers, cross-challenged, the Claude side at the lot's tier. The assembled
   review is `full-review` on Opus, always: no door to come through, because
@@ -195,8 +199,8 @@ contract sync that brings that in replaces this line.
 
 ## Conventions
 
-The one-line rules are in `AGENTS.md` § Conventions; this is the detail of
-those that have more than their line.
+The terse rules are in `AGENTS.md` § Conventions; this holds their full
+wording and the detail of those that have more than their line.
 
 - **Files and functions.** Files stay focused (~400 lines, 800 hard max);
   organize by feature, not by type. Roughly 50 lines is the signal to split a
@@ -325,7 +329,14 @@ green). Why each rule has this shape: `docs/pipeline.md` § TDD.
 
 ## Security
 
-The rules are in `AGENTS.md` § Security. `oss-reviewer` checks them at review time
+The terse rules are in `AGENTS.md` § Security; in full: no secret, key or
+credential in source, a fixture or a log line; queries parameterized, HTML
+escaped, errors free of secrets, traces and paths; every HTTP route carries the
+authorization and rate limiting it needs; where the project ships a client
+bundle it is public, so nothing secret or tenant-specific is compiled into it;
+one authorisation predicate, never re-spelled inline; role comes from the
+verified token, never a request parameter (the tenant too), and a missing grant,
+claim or role fails closed. `oss-reviewer` checks them at review time
 through its context-loading table (auth, tokens and crypto, an HTTP route's
 middleware chain, a database query) and its Security checklist, which replaces a
 separately run checklist that nobody re-reads before committing. A project with

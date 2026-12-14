@@ -26,6 +26,9 @@ stale: `docs/lots.md` § The code index has the measurement, and the
 of a library's API is unreliable and silently out of date; the `llms.txt` costs
 one fetch and settles it.
 
+The skeleton's own: Claude Code, https://code.claude.com/docs/llms.txt (CLI,
+agents, hooks, MCP).
+
 ## 0. Research & reuse
 
 **Read the library's own docs** (`AGENTS.md` § LLM Docs) for the version this repo pins, not from
@@ -185,6 +188,20 @@ its checklist, and a comment saying what landed, what the plan promised that was
 and why, and what is left. A merged PR then leaves the feature branch, and any `lot/*` branch and
 worktree it spawned, behind: a stale worktree holds real credentials, and the next `make lot`
 refuses a name that survived.
+
+### After a deploy
+
+The rule is `AGENTS.md` § 10. Land. A merge, a green PR or a
+built image is not a deploy: wait for that deploy's own success status on the
+environment the runbook names, and show it with the first request. Each
+state-changing step (a migration, a reseed, a cache purge, a rollback) runs only
+on the human's go for that step, unless the runbook field lists that environment
+under `no go on:`. A step that does not say how to verify it, why running it
+twice is safe and how to roll it back does not run; a failed check stops the run
+and is reported. A step is a data operation against the deployed app. `none`, a
+missing field or a placeholder means nothing runs, and a Terraform-managed
+resource is never a step. The cleanup above does not wait for a deploy
+(`.claude/skills/land/SKILL.md` § After a deploy).
 
 ## Gate
 

@@ -3,7 +3,7 @@
   "modules": {
     "pipeline": {
       "rev": 2,
-      "meaning": "7d5c9760c3a85eb89c4fc2ed91bada604eeed682cfdafc17e67ef088199b8bdd",
+      "meaning": "ffd4bea1931525568525f7d7a5acb3ef94fc49440dd620d0dc256263f6987f70",
       "name_fr": "Pipeline",
       "accroche": "le chemin de chaque changement",
       "c_est_quoi": "une marche à suivre fixe pour tout changement : chercher ce qui existe, planifier, construire, faire relire, valider, ouvrir une demande de fusion (PR), livrer. Chaque PR et chaque ticket commence par un court récap en français simple.",
@@ -47,7 +47,7 @@
     },
     "conventions": {
       "rev": 1,
-      "meaning": "ffe4d01904ed40ff95300bd1a29d695f89517807da98b633c554a0e46cbfb259",
+      "meaning": "e231e5e285886a657de8b8261ae73aeb0608cfc5025b0b4825cb46e455693e90",
       "name_fr": "Conventions",
       "accroche": "les règles d'écriture du code",
       "c_est_quoi": "un ensemble de règles de qualité et de sécurité : fichiers courts, erreurs toujours gérées, aucun secret dans le code, requêtes à la base toujours paramétrées.",
@@ -78,7 +78,7 @@
     },
     "tdd": {
       "rev": 2,
-      "meaning": "4e992fb7ad521efbcbb060b28e9429fd04e79c46b6ffff67dd8d13c0bb54b3ca",
+      "meaning": "fee1bf61d43378d9889ad37ba49a5d72bc104f4c842493c61ab221b9ff9c70c0",
       "name_fr": "TDD et couverture 80 %",
       "accroche": "le test d'abord",
       "c_est_quoi": "le « développement piloté par les tests » (TDD) : on écrit d'abord un test qui échoue, puis le code qui le fait passer. La « couverture » est la part du code exercée par les tests ; ici, au moins 80 %.",
@@ -111,7 +111,7 @@
     },
     "review": {
       "rev": 1,
-      "meaning": "4b06885b07ece53bc0b866b0ff6b02421e8b782991d4ff593f2c739874f94bf1",
+      "meaning": "b4e7e06ea94789c63c9efd429dbeb72ccf427dd6430cfc27268b46637f1219fd",
       "name_fr": "Relecture",
       "accroche": "un second regard sur chaque changement",
       "c_est_quoi": "un agent relecteur, qui n'a pas écrit le code, relit chaque changement et signale les défauts par gravité. On corrige et on relit au plus trois fois.",
@@ -150,7 +150,7 @@
     },
     "model-routing": {
       "rev": 1,
-      "meaning": "b2f2d56a8e6258ce04625e44684961138487af5a5b0ebda3422d2df170cc9edc",
+      "meaning": "1c7b2763d1eb42c924fd1be6d10d5a497a4f75436d66d97881a45c989e862e5a",
       "name_fr": "Routage des modèles",
       "accroche": "quel modèle fait quel travail",
       "c_est_quoi": "le choix du modèle d'IA de chaque agent : les paliers de capacité (le moins cher qui suffit pour chercher et construire, le plus capable pour planifier et juger), la construction sur Sonnet, le modèle choisi tâche par tâche et la baisse de niveau du relecteur. Fonctionne sans le reste du pipeline.",
@@ -175,7 +175,7 @@
     },
     "codex": {
       "rev": 1,
-      "meaning": "6f56dca3252cacd63caa69f525afcc9822f7566f76335082c8ed0e387baa453a",
+      "meaning": "dee9425fcda97c5c9f7a2e701f8765fe9584e9c97efe81db83ed54a4030423b7",
       "name_fr": "Codex",
       "accroche": "un deuxième modèle d'IA qui conteste",
       "c_est_quoi": "Codex est l'outil d'IA d'OpenAI, différent de Claude. Le squelette l'utilise comme contradicteur : il attaque chaque plan avant qu'il vous soit présenté, et il double les relectures importantes.",
@@ -228,7 +228,7 @@
     },
     "lots": {
       "rev": 1,
-      "meaning": "d3b226c49016b771f9a5cfdd241693fcb4454c90ec8a1c277091ed1a33d539c5",
+      "meaning": "1c266051341d077ee2563fb3e2c392f235235b4bb38dff29236f031a819bc297",
       "name_fr": "Lots",
       "accroche": "construire à plusieurs en parallèle",
       "c_est_quoi": "une grosse fonctionnalité est découpée en « lots », chacun confié à un agent qui travaille dans sa propre copie du dépôt (un « worktree »), avec ses ports et sa base de données. Un intégrateur assemble ensuite les lots.",
@@ -266,7 +266,7 @@
     },
     "specify": {
       "rev": 1,
-      "meaning": "56686bc5b5e6ad800eee99eeed50040e75cf234d89550d8436ace12fe0c4387b",
+      "meaning": "0645346be0037f4a0a07689bd4ca5a6cdb48b116724faee066f65e482735a84f",
       "name_fr": "Specify",
       "accroche": "de l'idée aux tickets, avec ou sans Maestro",
       "c_est_quoi": "la commande `/specify` transforme une idée en plan discuté avec vous, challengé et audité, puis en tickets GitHub au format que Maestro accepte. Elle marche sans Maestro ; quand le module Maestro est actif, elle propose en plus l'étiquette `maestro:go` sur les tickets déposés.",
@@ -316,7 +316,7 @@
     },
     "maestro": {
       "rev": 2,
-      "meaning": "ad3d49b32c63ce9786f407d173c06efb3b91556eb7bbe7e2bde37b1f01fa6163",
+      "meaning": "be9702e86874426f45c212cfe8e6bd6faaae729ca943645525d35040a3b57a14",
       "name_fr": "Maestro",
       "accroche": "des tickets que des agents construisent seuls",
       "c_est_quoi": "Maestro est le service de construction interne d'OSS Ventures, que le squelette atteint comme un service de construction externe compatible : il prend un ticket GitHub validé et le fait construire par des agents, jusqu'à une PR qu'un humain fusionne, ou que Maestro fusionne seul quand l'humain a aussi posé `maestro:merge`.",
@@ -389,7 +389,7 @@
     },
     "terraform": {
       "rev": 1,
-      "meaning": "92fd486ec9691a4b803e9c44dcc002bda0a3d59a9b911b8b5af7d543a2138f46",
+      "meaning": "526eeb47f398ce76deafb80f3321aabff24de63fede4a4e1b0a59a5a94d189da",
       "name_fr": "Terraform",
       "accroche": "l'infrastructure décrite en code",
       "c_est_quoi": "Terraform décrit toute l'infrastructure cloud (serveurs, bases, droits) dans des fichiers, pour qu'elle soit relue et reproduite comme du code. Ici, tout changement passe par `tf-apply`, qui montre le plan exact et attend votre accord.",
@@ -440,7 +440,7 @@
     },
     "post-deploy": {
       "rev": 1,
-      "meaning": "0c1c5f47f2cbf438a6f7e92a2c21e0695322abb24ae051187eead477ed4838cd",
+      "meaning": "28cadc3f44d85082eca6d1f77310809a8269eee72de771700de26eaa962b10ee",
       "name_fr": "Après déploiement",
       "accroche": "seul le runbook s'exécute",
       "c_est_quoi": "un « runbook » est la liste écrite des opérations à faire après une mise en production (une migration de données, par exemple). Ce module impose qu'après un déploiement, seul ce runbook s'exécute, étape par étape.",
@@ -467,7 +467,7 @@
     },
     "release-tags": {
       "rev": 1,
-      "meaning": "60ed0f794fbe4807bb140d63dadec5a197c973e7732b8fdd0785b2f9db60e6d2",
+      "meaning": "23ef93e45f9234f286c621855654b1974b892765671710835df7836dd55bb185",
       "name_fr": "Tags de release",
       "accroche": "la CI complète une fois, sur un tag",
       "c_est_quoi": "un « tag » est une étiquette posée à la main sur un commit de main pour dire « cette version part en staging, en préprod ou en production ». Ce module fait tourner la CI complète une seule fois, sur ce tag, et donne au déploiement du projet une commande qui dit si les runs de ce tag précis sont verts, job par job. En option, plus aucune CI GitHub sur les PR ni sur main : le gate complet tourne en local avant la fusion, ou à la demande dans GitHub pour une PR qui ne peut pas le lancer en local, et la marque qu'il pose sur le commit est exigée pour fusionner.",
@@ -559,7 +559,7 @@
     },
     "artifact-port": {
       "rev": 1,
-      "meaning": "fbe33c01c651190357af9dcef639b13bdb97f53b4026b0c7fa4244aae76c4ff3",
+      "meaning": "5d5043f3236f446caa563c667b28c66e4001a4c528a3157da6afc83d0f68cd14",
       "name_fr": "Maquette vers composant",
       "accroche": "d'un artefact Claude au vrai code",
       "c_est_quoi": "quand une maquette a été faite dans Claude (un « artefact » HTML), cette compétence la transforme en vrai composant du projet, branché sur les vraies données, avec une vérification visuelle automatique.",
@@ -631,7 +631,7 @@
     },
     "codegraph": {
       "rev": 1,
-      "meaning": "fdc993d271f80fdaa4ece94c251bf29e6055408fef38db29d23e9a7709260264",
+      "meaning": "7acab1709c76fc9c51f38471d7279de17767bb11a945baf632a95022c1fb4c30",
       "name_fr": "CodeGraph",
       "accroche": "un index pour chercher dans le code",
       "c_est_quoi": "CodeGraph construit une carte du code (qui appelle quoi, où est défini quoi) que l'agent interroge au lieu de parcourir les fichiers un par un.",
@@ -662,7 +662,7 @@
     },
     "ecc": {
       "rev": 1,
-      "meaning": "d1e612b8146361d3583b9c97148780f77f72c7ac00452d69f32e450181422218",
+      "meaning": "2fec22cc412c7364581be1fb2bfdf41dc9b0043f9029a0602845ca2b6c9b7993",
       "name_fr": "ECC",
       "accroche": "la boîte à outils autour de Claude Code",
       "c_est_quoi": "ECC est un ensemble public d'agents, de compétences et de règles pour Claude Code, installé une fois par poste, hors du dépôt. Le squelette suppose sa présence mais n'en dépend pas.",

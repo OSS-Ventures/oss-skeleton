@@ -245,7 +245,7 @@ dn dnindent 'Nothing here.' $'  # a comment\nacme-downstream'
 check "an indented comment line in the list is skipped and a clean tree passes" passes dnindent
 
 echo "docs-check AGENTS.md budgets:"
-# BLOCK_MAX 22000, ROOT_MAX 32768 and OUTSIDE_MAX, their difference 10768, are
+# BLOCK_MAX 16000, ROOT_MAX 32768 and OUTSIDE_MAX, their difference 16768, are
 # the script's; every fixture straddles its budget by one byte.
 fill() {  # <name> <total bytes>: pad the fixture AGENTS.md to exactly that size
     local have; have=$(wc -c < "$TMP/$1/AGENTS.md" | tr -d ' ')
@@ -260,28 +260,28 @@ padblock() {
     printf '' > "$TMP/$1/AGENTS.md"
     python3 -c 'import sys; n=int(sys.argv[1])-len(b"<!-- skeleton:begin -->\n<!-- skeleton:end -->\n"); sys.stdout.write("<!-- skeleton:begin -->\n"+("x"*79+"\n")*(n//80)+"x"*(n%80-1 if n%80 else 0)+("\n" if n%80 else "")+"<!-- skeleton:end -->\n")' "$2" > "$TMP/$1/AGENTS.md"
 }
-tree outsideok "$SCRIPT" 'short' 'readme'; fill outsideok 10768
+tree outsideok "$SCRIPT" 'short' 'readme'; fill outsideok 16768
 check "text outside the markers of exactly OUTSIDE_MAX (ROOT_MAX - BLOCK_MAX) passes" passes outsideok
 tree outsideold "$SCRIPT" 'short' 'readme'; fill outsideold 8228
 check "…and so does 8228 bytes, over the old budget of 8000" passes outsideold
-tree outsideover "$SCRIPT" 'short' 'readme'; fill outsideover 10769
+tree outsideover "$SCRIPT" 'short' 'readme'; fill outsideover 16769
 check "…one byte over fails, naming OUTSIDE_MAX, the bytes and the budget" \
-    fails outsideover "10769 bytes outside the skeleton markers, over the OUTSIDE_MAX budget of 10768"
+    fails outsideover "16769 bytes outside the skeleton markers, over the OUTSIDE_MAX budget of 16768"
 check "…and names the remedy" fails outsideover "Move reference detail from § Project"
-padblock blockok 22000
+padblock blockok 16000
 check "a composed block of exactly BLOCK_MAX passes" passes blockok
-padblock blockover 22001
+padblock blockover 16001
 check "…one byte over fails, naming BLOCK_MAX, the bytes and the budget" \
-    fails blockover "the skeleton block is 22001 bytes, over the BLOCK_MAX budget of 22000"
+    fails blockover "the skeleton block is 16001 bytes, over the BLOCK_MAX budget of 16000"
 check "…and names the remedy" fails blockover "Move reference detail into the docs/ page or skill"
-# ROOT_MAX cannot be reached under the two budgets above (22000 + 10768 = 32768,
+# ROOT_MAX cannot be reached under the two budgets above (16000 + 16768 = 32768,
 # the block at its budget leaving exactly the outside budget), so a mutant with
 # those two raised exercises it.
 LOOSE="$TMP/docs-check.loose"   # every budget raised: for fixtures about something else
-sed -e 's/^BLOCK_MAX=22000/BLOCK_MAX=999999/' -e 's/^OUTSIDE_MAX=.*/OUTSIDE_MAX=999999/' \
+sed -e 's/^BLOCK_MAX=16000/BLOCK_MAX=999999/' -e 's/^OUTSIDE_MAX=.*/OUTSIDE_MAX=999999/' \
     -e 's/^ROOT_MAX=32768/ROOT_MAX=999999/' "$SCRIPT" > "$LOOSE"
 RMUT="$TMP/docs-check.rootonly"
-sed -e 's/^BLOCK_MAX=22000/BLOCK_MAX=99999/' -e 's/^OUTSIDE_MAX=.*/OUTSIDE_MAX=99999/' "$SCRIPT" > "$RMUT"
+sed -e 's/^BLOCK_MAX=16000/BLOCK_MAX=99999/' -e 's/^OUTSIDE_MAX=.*/OUTSIDE_MAX=99999/' "$SCRIPT" > "$RMUT"
 check "the root-only mutant differs from the script (both constants were found)" \
     bash -c "! cmp -s '$SCRIPT' '$RMUT'; [ \$(diff '$SCRIPT' '$RMUT' | grep -c '^>') -eq 2 ]"
 tree rootok "$RMUT" 'short' 'readme'; fill rootok 32768
@@ -291,7 +291,7 @@ check "…one byte over fails, naming ROOT_MAX, the bytes and the budget" \
     fails rootover "the root AGENTS.md is 32769 bytes as a project holds it, over the ROOT_MAX budget of 32768"
 tree passline "$SCRIPT" 'short' 'readme'
 check "the passing line reports all three budgets" \
-    bash -c "bash '$TMP/passline/.claude/bin/docs-check' | grep -q 'block 0/22000, outside .*/10768, root .*/32768 bytes'"
+    bash -c "bash '$TMP/passline/.claude/bin/docs-check' | grep -q 'block 0/16000, outside .*/16768, root .*/32768 bytes'"
 
 echo "docs-check AGENTS.md budgets, no derogation (the signed docs_check exception is retired):"
 SKEL="$(cd "$HERE/../.." && pwd)/.skeleton"
@@ -300,15 +300,15 @@ SKEL="$(cd "$HERE/../.." && pwd)/.skeleton"
 codexmax() { mkdir -p "$TMP/$1/.codex" && printf 'project_doc_max_bytes = %s\n' "$2" > "$TMP/$1/.codex/config.toml"; }
 tree dcretired "$SCRIPT" 'short' 'readme'; mkdir -p "$TMP/dcretired/.skeleton"; cp "$SKEL/render" "$SKEL"/render_*.py "$TMP/dcretired/.skeleton/"
 printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "docs_check": {"root_max": 65536, "outside_max": 40000, "reason": "r", "accepted_by": "Joyd", "accepted_on": "2026-10-26"}}\n' > "$TMP/dcretired/.skeleton/project.json"
-codexmax dcretired 65536; fill dcretired 10769
-check "a docs_check block raises nothing: 10769 bytes outside still fail at 10768" \
-    fails dcretired "10769 bytes outside the skeleton markers, over the OUTSIDE_MAX budget of 10768"
+codexmax dcretired 65536; fill dcretired 16769
+check "a docs_check block raises nothing: 16769 bytes outside still fail at 16768" \
+    fails dcretired "16769 bytes outside the skeleton markers, over the OUTSIDE_MAX budget of 16768"
 check "…and docs-check says nothing of a derogation" bash -c "! bash '$TMP/dcretired/.claude/bin/docs-check' 2>&1 | grep -qi 'derogat\|docs_check'"
-tree dcout "$SCRIPT" 'short' 'readme'; fill dcout 10768
-check "exactly 10768 bytes outside the markers pass (must remain allowed)" passes dcout
+tree dcout "$SCRIPT" 'short' 'readme'; fill dcout 16768
+check "exactly 16768 bytes outside the markers pass (must remain allowed)" passes dcout
 tree dcnonepass "$SCRIPT" 'short' 'readme'
 check "the passing line says nothing of a derogation" \
-    bash -c "bash '$TMP/dcnonepass/.claude/bin/docs-check' | grep -q 'block 0/22000, outside .*/10768, root .*/32768 bytes\$'"
+    bash -c "bash '$TMP/dcnonepass/.claude/bin/docs-check' | grep -q 'block 0/16000, outside .*/16768, root .*/32768 bytes\$'"
 
 
 echo "docs-check wider scan:"
@@ -785,13 +785,13 @@ STUB
 srccomposed() {  # <name> <exit> <composed bytes>
     srcledger "$1" "$REGION" "$LROW"; catalogue "$1" "$CAT_LOTS"; stubcompose "$1" "$2" "$3"
 }
-srccomposed sblockok 0 22000
+srccomposed sblockok 0 16000
 check "a source tree whose all-on composition is exactly BLOCK_MAX passes" passes sblockok
 check "…and compose was asked for every catalogue slug" \
     bash -c "grep -q -- '--features core lots terraform' '$TMP/sblockok/.skeleton/agents-block.args'"
-srccomposed sblockover 0 22001
+srccomposed sblockover 0 16001
 check "…one byte over fails, naming BLOCK_MAX and the composed bytes" \
-    fails sblockover "the skeleton block is 22001 bytes, over the BLOCK_MAX budget of 22000"
+    fails sblockover "the skeleton block is 16001 bytes, over the BLOCK_MAX budget of 16000"
 srccomposed scompfail 3 10
 check "a compose failure fails closed, with its words" \
     fails scompfail "agents-block compose failed, so the all-on block cannot be sized: agents-block: stub compose broke"
