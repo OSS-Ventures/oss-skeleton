@@ -1,0 +1,193 @@
+#!/bin/bash
+# Rule overrides — one part of the self-check for .skeleton/sync; the helpers are in sync.test.lib.sh.
+# Run: bash .skeleton/sync-overrides.test.sh
+
+source "$(dirname "${BASH_SOURCE[0]}")/sync.test.lib.sh"
+
+echo "skeleton sync (rule overrides)"
+
+# A skeleton holding the real composer and field lister, a fixture ledger with
+# an overridable row (alpha, with an extent) and a locked one (beta), and a stub
+# reader for the keys bound to rules: it prints alpha for a project.json holding
+# FIXTURE_KEY, and exits 2 on one holding BROKEN.
+make_ov_skeleton() {
+    make_skeleton
+    local s=$TMP/skel
+    cp "$ROOT/.skeleton/agents-block" "$s/.skeleton/agents-block"
+    mkdir -p "$s/.github/scripts"
+    cp "$ROOT/.github/scripts/project-fields" "$s/.github/scripts/project-fields"
+    printf 'owned .github/scripts/project-fields\n' >> "$s/.skeleton/manifest"
+    printf 'id\towner\theading\tdelivery\ttrigger\tmirrors\tenforcement\toverride\n' > "$s/.skeleton/rules.tsv"
+    {
+        printf 'alpha\tAGENTS.md\tRules\tcore\talways\t-\t-\toverridable\n'
+        printf 'beta\tAGENTS.md\tRules\tcore\talways\t-\t-\tlocked\n'
+    } >> "$s/.skeleton/rules.tsv"
+    cat > "$s/.skeleton/render_overrides.py" <<'PY'
+import sys
+if sys.argv[1:2] == ["--keys"]:
+    print("fixture_key\toff\toff,on\talpha")
+    sys.exit(0)
+if len(sys.argv) != 3 or sys.argv[1] != "--bound":
+    sys.exit(2)
+try:
+    text = open(sys.argv[2], encoding="utf-8").read()
+except FileNotFoundError:
+    sys.exit(0)
+if "BROKEN" in text:
+    print("render_overrides: the fixture block is broken", file=sys.stderr)
+    sys.exit(2)
+if "FIXTURE_KEY" in text:
+    print("alpha")
+PY
+    cat > "$s/AGENTS.md" <<'EOF2'
+# AGENTS.md
+
+## Project
+
+- **Stack**: `<stack>`
+- **Rule overrides**: `none`
+
+<!-- skeleton:begin -->
+## Rules
+
+Alpha rule line. <!-- rule:alpha -->
+Alpha extent detail.
+<!-- /rule -->
+Beta rule line. <!-- rule:beta -->
+Beta extent detail.
+<!-- /rule -->
+Kept line.
+<!-- skeleton:end -->
+EOF2
+    commit_all "$s"
+}
+
+block_of() { awk 'index($0, "<!-- skeleton:begin") == 1 { on = 1 } on { print } index($0, "<!-- skeleton:end") == 1 { on = 0 }' "$1"; }
+
+# A project whose § Project carries the given Rule overrides entries.
+make_ov_project() {  # <entry id>…
+    make_project
+    local p=$TMP/proj id
+    {
+        printf '# AGENTS.md\n\n## Project\n\n- **Stack**: `mine`\n- **Rule overrides**:'
+        if [ $# -eq 0 ]; then printf ' `none`\n'; else printf '\n'; fi
+        for id in "$@"; do printf '  - `%s`: the project does otherwise.\n' "$id"; done
+        printf '\n'; block_of "$TMP/skel/AGENTS.md"
+    } > "$p/AGENTS.md"
+    commit_all "$p"
+}
+
+lock_has_entry() { grep -q ' overrides#skeleton$' "$TMP/proj/.skeleton/lock"; }
+
+# --- an override drops the extent --------------------------------------------
+make_ov_skeleton; make_ov_project alpha
+SYNC "$TMP/proj"; rc=$?
+check "an override of an overridable rule syncs" '[ $rc -eq 0 ]'
+check "the overridden rule's whole extent is gone from the written block" \
+    '! grep -q "Alpha" "$TMP/proj/AGENTS.md" && grep -q "Beta extent detail" "$TMP/proj/AGENTS.md" && grep -q "Kept line" "$TMP/proj/AGENTS.md"'
+check "the project's own § Project text survives" 'grep -q "the project does otherwise" "$TMP/proj/AGENTS.md"'
+check "the lock records the overrides entry" 'lock_has_entry'
+commit_all "$TMP/proj"
+CHECK; rc=$?
+check "--check is green right after the sync" '[ $rc -eq 0 ]'
+SYNC "$TMP/proj"; rc=$?
+check "a second sync writes nothing" '[ $rc -eq 0 ] && untouched'
+
+# --- --check: the field edited since the last sync ---------------------------
+sed -i.bak '/`alpha`: the project/d; s/Rule overrides\*\*:/Rule overrides**: `none`/' "$TMP/proj/AGENTS.md" && rm -f "$TMP/proj/AGENTS.md.bak"
+CHECK; rc=$?
+check "--check reports an id removed from the field since the last sync, naming Rule overrides" \
+    '[ $rc -ne 0 ] && grep -q "Rule overrides" "$TMP/out"'
+git -C "$TMP/proj" checkout -q -- AGENTS.md
+grep -v ' overrides#skeleton$' "$TMP/proj/.skeleton/lock" > "$TMP/lock.new" && cp "$TMP/lock.new" "$TMP/proj/.skeleton/lock"
+CHECK; rc=$?
+check "--check reports a lock with no entry while the set is non-empty" '[ $rc -ne 0 ] && grep -q "Rule overrides" "$TMP/out"'
+
+# --- --preview ---------------------------------------------------------------
+make_ov_skeleton; make_ov_project alpha
+SYNC --preview "$TMP/proj"; rc=$?
+check "--preview with an override exits 0" '[ $rc -eq 0 ]'
+check "and writes nothing" 'untouched && [ ! -e "$TMP/proj/.skeleton/lock" ]'
+
+# --- refusals, before any write ----------------------------------------------
+make_ov_skeleton; make_ov_project beta
+SYNC "$TMP/proj"; rc=$?
+check "an override of a locked rule is refused, naming locked and the rule" \
+    '[ $rc -ne 0 ] && grep -q "locked" "$TMP/out" && grep -q "beta" "$TMP/out" && grep -q "nothing was written" "$TMP/out"'
+check "and nothing was written" 'untouched && [ ! -e "$TMP/proj/.skeleton/lock" ]'
+
+make_ov_skeleton; make_ov_project
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+mkdir -p "$TMP/proj/.skeleton"; printf '{"FIXTURE_KEY": true}\n' > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a key set away from its default with no override of its rule is refused, naming the rule and the way out" \
+    '[ $rc -ne 0 ] && grep -q "alpha" "$TMP/out" && grep -q "project.json" "$TMP/out" && grep -q "§ Overriding a rule" "$TMP/out" && grep -q "nothing was written" "$TMP/out"'
+check "and nothing was written" 'untouched'
+CHECK; rc=$?
+check "--check reports the same key as drift" '[ $rc -ne 0 ] && grep -q "alpha" "$TMP/out"'
+
+make_ov_skeleton; make_ov_project alpha
+mkdir -p "$TMP/proj/.skeleton"; printf '{"FIXTURE_KEY": true}\n' > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "the same key with the rule overridden is accepted, and the extent is gone" \
+    '[ $rc -eq 0 ] && ! grep -q "Alpha" "$TMP/proj/AGENTS.md"'
+
+make_ov_skeleton; make_ov_project
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+mkdir -p "$TMP/proj/.skeleton"; printf 'BROKEN\n' > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a reader that fails refuses the sync with its reason, before any write" \
+    '[ $rc -ne 0 ] && grep -q "fixture block is broken" "$TMP/out" && untouched'
+CHECK; rc=$?
+check "and --check reports it as drift with the reader's reason" '[ $rc -ne 0 ] && grep -q "fixture block is broken" "$TMP/out"'
+
+# --- what must remain as it was ----------------------------------------------
+make_ov_skeleton; make_project
+SYNC "$TMP/proj"; rc=$?
+check "a project with no AGENTS.md syncs (must remain allowed)" '[ $rc -eq 0 ] && ! lock_has_entry'
+
+make_ov_skeleton; make_ov_project
+SYNC "$TMP/proj"; rc=$?
+check "an empty set writes no entry (must remain allowed)" '[ $rc -eq 0 ] && ! lock_has_entry'
+check "and the block is the skeleton's, byte for byte (must remain allowed)" \
+    'block_of "$TMP/proj/AGENTS.md" | cmp -s - <(block_of "$TMP/skel/AGENTS.md")'
+commit_all "$TMP/proj"
+CHECK; rc=$?
+check "--check is green on an old lock with no entry and no override (must remain allowed)" '[ $rc -eq 0 ]'
+SYNC "$TMP/proj"; rc=$?
+check "and the next sync writes nothing, no entry either (must remain allowed)" '[ $rc -eq 0 ] && untouched && ! lock_has_entry'
+
+make_ov_skeleton; rm -f "$TMP/skel/.skeleton/rules.tsv"; commit_all "$TMP/skel"
+make_ov_project alpha
+SYNC "$TMP/proj"; rc=$?
+check "a skeleton with no ledger syncs as before: no entry, the extent stays (must remain allowed)" \
+    '[ $rc -eq 0 ] && ! lock_has_entry && grep -q "Alpha extent detail" "$TMP/proj/AGENTS.md"'
+
+make_ov_skeleton; make_project
+printf '# AGENTS.md\n\n## Project\n\n- **Rule overrides**:\n  - `beta`: mine.\n' > "$TMP/proj/AGENTS.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a project AGENTS.md with no skeleton markers imports, its set empty, with a ledger present (must remain allowed)" \
+    '[ $rc -eq 0 ] && ! lock_has_entry && grep -q "Alpha extent detail" "$TMP/proj/AGENTS.md"'
+
+# Marker-like text outside the block, and no Rule overrides field: nothing to read, nothing refused.
+make_ov_skeleton; make_project
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+printf '\nA note: write `<!-- module:x -->` to tag a line.\n' >> "$TMP/proj/AGENTS.md"
+sed -i.bak '/Rule overrides/d' "$TMP/proj/AGENTS.md" && rm -f "$TMP/proj/AGENTS.md.bak"
+printf '\nAfter the block: `<!-- module:x -->` and `<!-- /module -->`.\n' >> "$TMP/proj/AGENTS.md"
+commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "marker-like text outside the block and no Rule overrides field: the sync passes (must remain allowed)" '[ $rc -eq 0 ]'
+commit_all "$TMP/proj"
+CHECK; rc=$?
+check "and --check is green (must remain allowed)" '[ $rc -eq 0 ]'
+
+# A first import cannot override anything yet: the advice says how to get there.
+make_ov_skeleton; make_project
+printf '# AGENTS.md\n\n## Project\n\nmine\n' > "$TMP/proj/AGENTS.md"
+mkdir -p "$TMP/proj/.skeleton"; printf '{"FIXTURE_KEY": true}\n' > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a first import with a bound key set is refused, telling to put the key back first, then override and set it again" \
+    '[ $rc -ne 0 ] && grep -q "first import" "$TMP/out" && grep -q "fixture_key" "$TMP/out" && grep -q "add the override" "$TMP/out" && grep -q "nothing was written" "$TMP/out" && untouched'
+
+sync_test_done

@@ -203,7 +203,16 @@ copy, the sync refuses:
   git cannot see that rename, so the sync prints the one `git mv -f` to run
   first;
 - the project's own file at a path the skeleton owns, unless `--replace-owned`
-  is given (below).
+  is given (below);
+- an entry of § Project's `Rule overrides` that `.skeleton/agents-block
+  overrides` refuses (a locked, unknown, retired, duplicate or empty rule), and
+  a key of `.skeleton/project.json` set away from its default while the rule
+  bound to it is not overridden there, or that `.skeleton/render_overrides.py
+  --bound` cannot read: each is read before the first write and ends with
+  "nothing was written" (`docs/instructions.md` § Overriding a rule). The
+  overridden rules' extents are then dropped from the block the sync writes; a
+  tree with no ledger, or a project with nothing overridden, is written exactly
+  as before.
 
 ### The project's own file at an owned path
 
@@ -289,7 +298,8 @@ Read(//**/*.tfvars)
 
 The sync writes `.skeleton/lock`: the skeleton commit, and per owned file and
 rendered output its hash and executable bit, plus a hash of the block and, with
-modules, of the selection (§ Modules) — and
+modules, of the selection (§ Modules), and, when a rule is overridden, of the
+sorted override ids (the `overrides#skeleton` entry) — and
 keeps the skeleton's own Codex rules, locked, at
 `.skeleton/upstream/.codex/rules/default.rules`.
 
@@ -297,6 +307,10 @@ keeps the skeleton's own Codex rules, locked, at
 changed here — the edit the next sync would silently revert:
 
 - an owned file or the `AGENTS.md` block edited;
+- the `Rule overrides` of § Project refused, a bound key set with its rule not
+  overridden, or the override ids changed since the last sync (an id added or
+  removed; an edited rule text goes unseen), or a lock with no entry while one
+  is overridden; a tree with no lock and nothing overridden stays green;
 - the module selection in `project.json` refused by `.skeleton/features check`,
   or changed since the last sync, and an active file of an off module still
   present (§ Modules);

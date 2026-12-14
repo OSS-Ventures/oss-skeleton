@@ -372,6 +372,57 @@ features_stamp() {  # <features script> <project.json> → `<sha256>:-`, or fail
     h=$(printf '%s' "$on" | sha256) || return 1
     printf '%s:-' "$h"
 }
+# --- rule overrides: § Project's Rule overrides, read by agents-block ----------
+OVERRIDES_LOCK_PATH="overrides#skeleton"
+# The lock's stamp of an override set: the sorted ids, newline-joined, hashed.
+overrides_stamp() {  # <ids, one a line> → `<sha256>:-`, or fail
+    local h
+    h=$(printf '%s' "$1" | sha256) || return 1
+    printf '%s:-' "$h"
+}
+# The rule ids a project overrides, in OV_IDS (one a line, sorted, possibly none), read from the tree
+# whose copies of the ledger, the composer and the key reader are <dir>. Only what `overrides` documents
+# is relied on: sorted ids at exit 0, `<path>: <id>: <reason>` at exit 2. A refusal returns 1 with its
+# reason in OV_ERR. A tree with no ledger, no `overrides` subcommand or no AGENTS.md has none.
+overrides_read() {  # <dir> <the project's AGENTS.md> <the project.json read>
+    local dir=$1 agents=$2 config=$3 ef bound id key advice rc=0
+    OV_IDS="" OV_ERR=""
+    ef=$(mktemp) || { OV_ERR="could not create a scratch file"; return 1; }
+    # A markerless AGENTS.md has never been synced: its set is empty (agents-block refuses it).
+    if [ -f "$dir/.skeleton/rules.tsv" ] && [ -f "$agents" ] && [ ! -L "$agents" ] && has_markers "$agents"; then
+        OV_IDS=$(python3 -I "$dir/.skeleton/agents-block" overrides --ledger "$dir/.skeleton/rules.tsv" "$agents" 2>"$ef") || rc=$?
+        if [ "$rc" -ne 0 ] && grep -q "unknown subcommand" "$ef"; then
+            OV_IDS=""; rc=0   # a composer that predates `overrides` has none
+        elif [ "$rc" -ne 0 ]; then
+            OV_ERR=$(cat "$ef")   # agents-block's own reasons, `<path>: <id>: <reason>`
+            OV_IDS=""; rm -f "$ef"; return 1
+        fi
+    fi
+    if [ -f "$dir/.skeleton/render_overrides.py" ]; then
+        bound=$(python3 -I "$dir/.skeleton/render_overrides.py" --bound "$config" 2>"$ef") || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            OV_ERR="$PROJECT_JSON's overrides block could not be read:
+$(cat "$ef")"
+            OV_IDS=""; rm -f "$ef"; return 1
+        fi
+        for id in $bound; do
+            printf '%s\n' "$OV_IDS" | grep -qxF -- "$id" && continue
+            key=$(python3 -I "$dir/.skeleton/render_overrides.py" --keys 2>/dev/null | awk -F'\t' -v r="$id" '$4 == r { print $1; exit }') || key=""
+            [ -n "$key" ] || key="the key bound to it"
+            if [ -f "$agents" ] && has_markers "$agents"; then
+                advice="override the rule in § Project's Rule overrides, or put the key back (docs/instructions.md § Overriding a rule)"
+            else
+                # No block yet: the field cannot be read before the first sync writes one.
+                advice="for the first import, put \`$key\` back to its default in $PROJECT_JSON, sync, then add the override and set the key again (docs/instructions.md § Overriding a rule)"
+            fi
+            OV_ERR="$OV_ERR${OV_ERR:+
+}the rule \`$id\` is not overridden in AGENTS.md § Project, but a key in $PROJECT_JSON is set away from its default — $advice"
+        done
+        if [ -n "$OV_ERR" ]; then OV_IDS=""; rm -f "$ef"; return 1; fi
+    fi
+    rm -f "$ef"
+}
+
 # Every slug the catalogue names, one a line. Read from the catalogue file the
 # CLI reads (its `modules` keys), since the CLI prints the on ones only.
 catalogue_slugs() {  # <catalogue.json>
@@ -513,6 +564,15 @@ if [ "${1:-}" = "--check" ]; then
             drift=1
         fi
     fi
+    # The Rule overrides in § Project, read from the project's own copies: a refusal is drift.
+    OV_STAMP="" OV_SEEN=0
+    if overrides_read . AGENTS.md "$PROJECT_JSON"; then
+        [ -z "$OV_IDS" ] || OV_STAMP=$(overrides_stamp "$OV_IDS") || OV_STAMP=unreadable
+    else
+        echo "sync --check: the Rule overrides cannot be applied — fix AGENTS.md § Project (or $PROJECT_JSON), then run the skeleton's sync:" >&2
+        printf '%s\n' "$OV_ERR" | sed 's/^/      /' >&2
+        drift=1
+    fi
     # The skeleton itself, or a template copy never synced, has no lock: only
     # its generated files are checked.
     while read -r want path; do
@@ -538,6 +598,14 @@ if [ "${1:-}" = "--check" ]; then
                 drift=1
             fi
             continue
+        elif [ "$path" = "$OVERRIDES_LOCK_PATH" ]; then
+            # The override set the last sync applied: an id added or removed since leaves the block stale.
+            OV_SEEN=1
+            if [ "$OV_STAMP" != "$want" ]; then
+                echo "sync --check: the Rule overrides in AGENTS.md § Project changed since the last sync — the AGENTS.md block still follows the old set. Run the skeleton's sync (<skeleton>/.skeleton/sync .), or put the field back" >&2
+                drift=1
+            fi
+            continue
         elif ! safe_rel "$path"; then
             have=unsafe
         elif through_symlink "$path"; then
@@ -555,6 +623,11 @@ if [ "${1:-}" = "--check" ]; then
             drift=1
         fi
     done < <(lock_entries "$LOCK")
+    # A lock that holds no entry while the set is not empty: the block was composed without it.
+    if [ -n "$OV_STAMP" ] && [ "$OV_SEEN" -eq 0 ] && [ -f "$LOCK" ]; then
+        echo "sync --check: the Rule overrides in AGENTS.md § Project changed since the last sync — the lock records none. Run the skeleton's sync (<skeleton>/.skeleton/sync .), or put the field back" >&2
+        drift=1
+    fi
     # A path the skeleton retired and the project still holds, kept for whatever
     # reason the sync gave: the lockless copy and the seeded file land here.
     read_retired .skeleton/retired
@@ -985,6 +1058,12 @@ $(cat "$GEN/fheld")"
     fi
 fi
 
+# The Rule overrides of § Project, read and checked here so a refusal still says nothing was written.
+overrides_read "$TREE" "$DST/AGENTS.md" "$CONFIG" || die "$OV_ERR
+nothing was written"
+OVERRIDE_IDS=$OV_IDS OVERRIDES_STAMP=""
+[ -z "$OVERRIDE_IDS" ] || OVERRIDES_STAMP=$(overrides_stamp "$OVERRIDE_IDS") || die "could not stamp the Rule overrides"
+
 WRITES=(AGENTS.md "$LOCK")
 [ -z "$GEN_PROJECT_JSON" ] || WRITES+=("$PROJECT_JSON")
 for f in ${OWNED[@]+"${OWNED[@]}"}; do
@@ -1039,7 +1118,7 @@ tracked() { [ "$(git -C "$DST" -c core.quotePath=false --literal-pathspecs ls-fi
 NAMED=("${WRITES[@]}" $SETTINGS $CODEX $GITIGNORE)
 NAMED_LOWER=$(printf '%s\n' "${NAMED[@]}" | LC_ALL=C tr 'A-Z' 'a-z')
 while read -r was path; do
-    [ -n "$path" ] && [ "$path" != "AGENTS.md#skeleton" ] && [ "$path" != "$FEATURES_LOCK_PATH" ] || continue
+    [ -n "$path" ] && [ "$path" != "AGENTS.md#skeleton" ] && [ "$path" != "$FEATURES_LOCK_PATH" ] && [ "$path" != "$OVERRIDES_LOCK_PATH" ] || continue
     in_list "$path" "${NAMED[@]}" && continue
     low=$(printf '%s' "$path" | LC_ALL=C tr 'A-Z' 'a-z')
     grep -qxF -- "$low" <<<"$NAMED_LOWER" || continue
@@ -1457,8 +1536,9 @@ for f in $CODEX; do note_owned "$UPSTREAM/$f" "$TREE/$f" "$f"; done
 # or, with modules, what agents-block composes for the on ones (module
 # markers stripped). Every write of AGENTS.md below and the edit test read these.
 BLOCK_FILE=$GEN/agents.block TEMPLATE_FILE=$GEN/agents.template
+DROP_RULES=(); [ -z "$OVERRIDE_IDS" ] || DROP_RULES=(--drop-rules "$(printf '%s' "$OVERRIDE_IDS" | paste -sd, -)")
 if [ -n "$HAS_FEATURES" ]; then
-    python3 -I "$TREE/.skeleton/agents-block" compose --features "$FEATURES_ON" "$TREE/AGENTS.md" >"$BLOCK_FILE" 2>"$GEN/err" \
+    python3 -I "$TREE/.skeleton/agents-block" compose --features "$FEATURES_ON" ${DROP_RULES[@]+"${DROP_RULES[@]}"} "$TREE/AGENTS.md" >"$BLOCK_FILE" 2>"$GEN/err" \
         || die "AGENTS.md: the block could not be composed for the modules on here — nothing was written:
 $(cat "$GEN/err")"
     python3 -I "$TREE/.skeleton/agents-block" project-template --features "$FEATURES_ON" "$TREE/AGENTS.md" >"$TEMPLATE_FILE" 2>"$GEN/err" \
@@ -1467,7 +1547,14 @@ $(cat "$GEN/err")"
     # Printed begin to end as block() prints it; anything else is refused.
     check_markers "$BLOCK_FILE"
 else
-    block "$TREE/AGENTS.md" >"$BLOCK_FILE"
+    if [ -n "$OVERRIDE_IDS" ]; then
+        python3 -I "$TREE/.skeleton/agents-block" compose --features "" "${DROP_RULES[@]}" "$TREE/AGENTS.md" >"$BLOCK_FILE" 2>"$GEN/err" \
+            || die "AGENTS.md: the block could not be composed without the overridden rules — nothing was written:
+$(cat "$GEN/err")"
+        check_markers "$BLOCK_FILE"
+    else
+        block "$TREE/AGENTS.md" >"$BLOCK_FILE"
+    fi
     # Every line after the title, up to the begin marker.
     awk -v b="$BEGIN" 'index($0, b) == 1 { exit } NR > 1 { print }' "$TREE/AGENTS.md" >"$TEMPLATE_FILE"
 fi
@@ -1580,7 +1667,7 @@ if [ "$PREVIEW" -eq 1 ]; then
     done
     printf '%s\n' ${OWNED[@]+"${OWNED[@]}"} ${RENDERED[@]+"${RENDERED[@]}"} ${UPSTREAM_COPIES[@]+"${UPSTREAM_COPIES[@]}"} > "$GEN/still-owned"
     while read -r was path; do
-        [ -n "$path" ] && [ "$path" != "AGENTS.md#skeleton" ] && [ "$path" != "$FEATURES_LOCK_PATH" ] || continue
+        [ -n "$path" ] && [ "$path" != "AGENTS.md#skeleton" ] && [ "$path" != "$FEATURES_LOCK_PATH" ] && [ "$path" != "$OVERRIDES_LOCK_PATH" ] || continue
         is_seeded "$path" && continue; is_generated "$path" && continue
         in_list "$path" ${WITHHELD[@]+"${WITHHELD[@]}"} && continue
         [ -f "$DST/$path" ] && echo "  would delete: $path (no longer shipped; only if unchanged since the last sync)"
@@ -1734,7 +1821,7 @@ SKONLY_REMOVED=0
 SKONLY_REMOVED_N=0
 printf '%s\n' ${NEW_OWNED[@]+"${NEW_OWNED[@]}"} > "$GEN/new-owned"
 while read -r was path; do
-    [ -n "$path" ] && [ "$path" != "AGENTS.md#skeleton" ] && [ "$path" != "$FEATURES_LOCK_PATH" ] || continue
+    [ -n "$path" ] && [ "$path" != "AGENTS.md#skeleton" ] && [ "$path" != "$FEATURES_LOCK_PATH" ] && [ "$path" != "$OVERRIDES_LOCK_PATH" ] || continue
     # Seeded or merged now: the project's, not retired.
     is_seeded "$path" && continue
     is_generated "$path" && continue
@@ -1840,6 +1927,7 @@ fi
 bs=$(block_stamp "$DST/AGENTS.md")
 echo "$bs AGENTS.md#skeleton" >> "$LOCK_TMP"
 [ -z "$FEATURES_STAMP" ] || echo "$FEATURES_STAMP $FEATURES_LOCK_PATH" >> "$LOCK_TMP"
+[ -z "$OVERRIDES_STAMP" ] || echo "$OVERRIDES_STAMP $OVERRIDES_LOCK_PATH" >> "$LOCK_TMP"
 
 mkdir -p "$DST/.skeleton"
 cp "$LOCK_TMP" "$DST/$LOCK"

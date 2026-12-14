@@ -61,6 +61,7 @@ HARNESS_SUITES += \
 	"bash .skeleton/sync-notices.test.sh" \
 	"bash .skeleton/sync-ledger.test.sh" \
 	"bash .skeleton/sync-paths.test.sh" \
+	"bash .skeleton/sync-overrides.test.sh" \
 	"bash .skeleton/update.test.sh" \
 	"bash .skeleton/render.test.sh" \
 	"bash .skeleton/settings-merge.test.sh" \
