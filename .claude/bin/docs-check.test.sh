@@ -375,7 +375,8 @@ check "a ledger whose row, marker, heading, mirror and enforcement all resolve p
 ledger lnone "$GOODA" "$LROW" "dash${TAB}AGENTS.md${TAB}Gate${TAB}doc${TAB}always${TAB}-${TAB}-"
 check "a row with no marker fails" fails lnone "rule dash: no marker"
 ledger lfields "$GOODA" "$LROW" "short${TAB}AGENTS.md${TAB}Gate"
-check "a row without seven fields fails" fails lfields "needs 7 fields"
+check "a row without seven or eight fields fails, with the new message" \
+    fails lfields "ledger row 'short' needs 7 or 8 fields, all non-empty; has 3"
 ledger ldeliv "$GOODA" "${LROW/core/bogus}"
 check "an unknown delivery fails" fails ldeliv "unknown delivery: bogus"
 ledger ldup "$GOODA"$' <!-- rule:alpha -->' "$LROW"
@@ -431,6 +432,49 @@ check "an id on both ledgers fails" fails lprojdup "rule alpha: id on more than 
 ledger lprojhead "$GOODA" "$LROW"
 printf '%s\n' "$LHEAD" > "$TMP/lprojhead/.skeleton/rules.project.tsv"
 check "a header-only project ledger passes" passes lprojhead
+
+echo "docs-check ledger field 8 and overrides:"
+OVER="${LROW}${TAB}overridable"
+ledger l8ok "$GOODA" "${LROW}${TAB}locked"
+check "an eight-field row whose override is locked passes" passes l8ok
+ledger l8over "$GOODA" "$OVER"
+check "an eight-field row whose override is overridable passes" passes l8over
+ledger l8bad "$GOODA" "${LROW}${TAB}maybe"
+check "an override of maybe fails" fails l8bad "rule alpha: override must be overridable, locked or - (retired rows only), is maybe"
+ledger l8dash "$GOODA" "${LROW}${TAB}-"
+check "a dash override on a live row fails" fails l8dash "rule alpha: override must be overridable, locked or - (retired rows only), is -"
+ledger l8ret "$GOODA" "$LROW" "${RET}${TAB}-"
+check "a dash override on a retired row passes" passes l8ret
+ledger l8nine "$GOODA" "${LROW}${TAB}locked${TAB}extra"
+check "a nine-field row fails" fails l8nine "needs 7 or 8 fields, all non-empty; has 9"
+ledger l8empty "$GOODA" "${LROW}${TAB}"
+check "an eight-field row whose eighth is empty fails" fails l8empty "needs 7 or 8 fields, all non-empty; has 8"
+
+# A composed tree: no module markers, the helper and the ledger present. § Project
+# overrides a rule by id; the helper decides which ids it may.
+OVERRIDES_AGENTS=$'# Index\n\n## Project\n\n- **Rule overrides**:\n  - `alpha`: mine\n\n<!-- skeleton:begin -->\n## Gate\n\nBody.\n<!-- skeleton:end -->'
+MARKED_AGENTS=$'# Index\n\n## Project\n\n- **Rule overrides**:\n  - `alpha`: mine\n\n<!-- skeleton:begin -->\n## Gate\n\nThe rule. <!-- rule:alpha -->\n<!-- skeleton:end -->'
+composed() {  # <name> <AGENTS.md text> <row…>: a ledger tree with the real helper installed
+    local n=$1 a=$2; shift 2
+    ledger "$n" "$a" "$@"
+    mkdir -p "$TMP/$n/.github/scripts"
+    cp "$HERE/../../.skeleton/agents-block" "$TMP/$n/.skeleton/agents-block"
+    cp "$HERE/../../.github/scripts/project-fields" "$TMP/$n/.github/scripts/project-fields"
+}
+composed cover "$OVERRIDES_AGENTS" "$OVER"
+check "a composed tree overriding an overridable rule whose marker is gone passes (must remain allowed)" passes cover
+composed ckept "$MARKED_AGENTS" "$OVER"
+check "…and fails while the rule's marker is still present, naming the rule" \
+    fails ckept "rule alpha: overridden by § Project, but its marker is still present in AGENTS.md"
+composed clock "$OVERRIDES_AGENTS" "${LROW}${TAB}locked"
+check "overriding a locked rule fails, naming locked" fails clock "alpha: locked"
+composed cunk "${OVERRIDES_AGENTS/alpha/ghost}" "$OVER"
+check "overriding an unknown id fails, naming unknown" fails cunk "ghost: unknown"
+composed cnone $'# Index\n\n## Project\n\n- **Rule overrides**: `none`\n\n<!-- skeleton:begin -->\n## Gate\n\nThe rule. <!-- rule:alpha -->\n<!-- skeleton:end -->' "$OVER"
+check "a composed tree with no override keeps its marker and passes (must remain allowed)" passes cnone
+
+composed cmark $'# Index\n\n## Project\n\n- **Stack**: `<!-- module:x -->` shows a tag\n- **Rule overrides**:\n  - `alpha`: mine\n\n<!-- skeleton:begin -->\n## Gate\n\nBody.\n<!-- skeleton:end -->' "$OVER"
+check "a composed tree whose § Project quotes a module marker still reads its overrides (must remain allowed)" passes cmark
 
 echo "docs-check discovery:"
 # gittree <name> <AGENTS.md text>: a git work tree, ignoring vendor/ and worktrees/.

@@ -276,5 +276,235 @@ slugs=$(grep -o '<!-- module:[^ ]*' "$ROOT/AGENTS.md" | sed 's/<!-- module://; s
 run compose --features "$slugs" "$ROOT/AGENTS.md"
 check "and with every module on composes with no module marker left" '[ $rc -eq 0 ] && lacks "<!-- module:" && lacks "<!-- /module"'
 
+# Rule extents (a marker line to a close line), --drop-rules, check --ledger,
+# overrides.
+cat > "$TMP/ext" <<'EOF2'
+# T
+<!-- skeleton:begin -->
+## Rules
+
+Before.
+Stage by path. <!-- rule:explicit-staging -->
+More about staging.
+<!-- /rule -->
+After the extent.
+Tagged. <!-- rule:tagged --> <!-- module:x -->
+Tagged detail.
+<!-- /rule -->
+Last line. <!-- rule:keep-me -->
+<!-- skeleton:end -->
+EOF2
+run compose --features "x" "$TMP/ext"
+check "a close line is never printed" '[ $rc -eq 0 ] && lacks "<!-- /rule -->" && has "More about staging." && has "Tagged detail."'
+cp "$TMP/out" "$TMP/ext.plain"
+run compose --features "x" --drop-rules explicit-staging "$TMP/ext"
+check "--drop-rules drops exactly the extent's lines, no stub" \
+    '[ $rc -eq 0 ] && diff <(grep -vxF -e "Stage by path. <!-- rule:explicit-staging -->" -e "More about staging." "$TMP/ext.plain") "$TMP/out" >/dev/null'
+run compose --features "" "$TMP/ext"
+check "an extent whose marker line carries a false tag is dropped whole" \
+    '[ $rc -eq 0 ] && lacks "Tagged" && has "Last line. <!-- rule:keep-me -->" && has "More about staging."'
+run compose --features "x" --drop-rules "nope" "$TMP/ext"
+check "--drop-rules naming no extent is refused, naming it" '[ $rc -eq 2 ] && [ ! -s "$TMP/out" ] && grep -q "nope" "$TMP/err"'
+run compose --features "x" --drop-rules "keep-me" "$TMP/ext"
+check "a rule marker that opens no extent cannot be dropped" '[ $rc -eq 2 ] && grep -q "keep-me" "$TMP/err"'
+run compose --features "x" --drop-rules "explicit-staging, tagged" "$TMP/ext"
+check "--drop-rules takes spaces and commas" '[ $rc -eq 0 ] && lacks "staging" && lacks "Tagged"'
+run compose --features "x" "$TMP/plain"; cp "$TMP/out" "$TMP/plain.base"
+run compose --features "x" --drop-rules "" "$TMP/plain"
+check "a source with no close line, --drop-rules empty, equals the composition without the flag (must remain allowed)" \
+    '[ $rc -eq 0 ] && cmp -s "$TMP/plain.base" "$TMP/out"'
+
+printf 'id\towner\theading\tdelivery\ttrigger\tmirrors\tenforcement\toverride\n' > "$TMP/led.tsv"
+{
+    printf 'explicit-staging\tAGENTS.md\tRules\tcore\talways\t-\t-\toverridable\n'
+    printf 'locked-one\tAGENTS.md\tRules\tcore\talways\t-\t-\tlocked\n'
+    printf 'seven\tAGENTS.md\tRules\tcore\talways\t-\t-\n'
+    printf 'gone\t-\t-\tretired\tdecision: x\t-\t-\t-\n'
+    printf 'noext\tAGENTS.md\tRules\tcore\talways\t-\t-\toverridable\n'
+} >> "$TMP/led.tsv"
+extent_refused() {  # <name> <reason pattern> <block body>
+    printf '# T\n<!-- skeleton:begin -->\n%s\n<!-- skeleton:end -->\n' "$3" > "$TMP/bad"
+    local reason=$2
+    run check "$TMP/bad"
+    check "$1" '[ $rc -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qi -- "$reason" "$TMP/err" && grep -q ":[0-9]" "$TMP/err"'
+}
+extent_refused "two close lines in a row: the second is stray" "no open" \
+    $'A <!-- rule:a -->\n<!-- /rule -->\n<!-- /rule -->'
+extent_refused "a close after a marker that opened no extent is stray" "no open" \
+    $'A <!-- rule:a -->\nB <!-- rule:b -->\nb text\n<!-- /rule -->\n<!-- /rule -->'
+extent_refused "a close line with no open extent is refused" "no open" \
+    $'Text\n<!-- /rule -->'
+extent_refused "an extent crossing a region marker is refused" "crossing\|region" \
+    $'A <!-- rule:a -->\n<!-- module:x -->\nT\n<!-- /module -->\n<!-- /rule -->'
+extent_refused "a region closing inside an extent that opened outside it is refused" "crossing\|region" \
+    $'<!-- module:x -->\nA <!-- rule:a -->\n<!-- /module -->\n<!-- /rule -->'
+printf '# T\n<!-- /rule -->\n<!-- skeleton:begin -->\n<!-- skeleton:end -->\n' > "$TMP/bad"
+run check "$TMP/bad"
+check "a close line outside the block is a stray marker" '[ $rc -eq 2 ] && grep -qi "stray\|outside" "$TMP/err" && grep -q ":2:" "$TMP/err"'
+cat > "$TMP/between" <<'EOF2'
+# T
+<!-- skeleton:begin -->
+First. <!-- rule:first -->
+First detail.
+<!-- /rule -->
+Locked guard. <!-- rule:locked-one -->
+Locked detail.
+Second. <!-- rule:second -->
+Second detail.
+<!-- /rule -->
+<!-- skeleton:end -->
+EOF2
+run check "$TMP/between"
+check "a locked marker between two extents is accepted, never read as opening one (must remain allowed)" '[ $rc -eq 0 ]'
+run compose --features "" "$TMP/between"
+check "and every composition keeps its lines" '[ $rc -eq 0 ] && has "Locked guard. <!-- rule:locked-one -->" && has "Locked detail." && has "Second detail."'
+run compose --features "" --drop-rules second "$TMP/between"
+check "dropping the second extent leaves the locked marker's lines" \
+    '[ $rc -eq 0 ] && has "Locked guard. <!-- rule:locked-one -->" && has "Locked detail." && lacks "Second" && has "First detail."'
+run compose --features "" --drop-rules locked-one "$TMP/between"
+check "the locked marker opens no extent, so it cannot be dropped" '[ $rc -eq 2 ] && grep -q "locked-one" "$TMP/err"'
+run check --ledger "$TMP/led.tsv" "$TMP/ext"
+check "check --ledger refuses an overridable row whose marker opens no extent, naming it" \
+    '[ $rc -eq 2 ] && grep -q "overridable-without-extent" "$TMP/err" && grep -q "noext" "$TMP/err" && ! grep -q "explicit-staging" "$TMP/err"'
+run check "$TMP/ext"
+check "check without --ledger accepts the extents (must remain allowed)" '[ $rc -eq 0 ]'
+
+# overrides: § Project's Rule overrides field, by ledger id.
+ov() {  # <name> <field lines…>: a source AGENTS file whose § Project holds them
+    local name=$1; shift
+    { printf '# T\n\n## Project\n\n- **Stack**: `x`\n'; printf '%s\n' "$@"; printf '\n<!-- skeleton:begin -->\n## Rules\n<!-- skeleton:end -->\n'; } > "$TMP/$name"
+}
+ov o-ok '- **Rule overrides**: `none`' '  - `explicit-staging`: Stage with git add -p only.' '    A deeper line.'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-ok"
+check "an entry on an overridable row prints its id (a deeper line is that entry's text, must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+ov o-two '- **Rule overrides**:' '  - `explicit-staging`: a' '- **Next**: field'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-two"
+check "the field ends at the next unindented line" '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+ov_refuses() {  # <name> <reason> <id> <field lines…>
+    local name=$1 reason=$2 id=$3; shift 3
+    ov "$name" "$@"
+    run overrides --ledger "$TMP/led.tsv" "$TMP/$name"
+    check "overrides refuses an entry that is $reason" \
+        '[ $rc -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF -- "$TMP/$name: $id: $reason" "$TMP/err"'
+}
+ov_refuses o-lock locked locked-one '- **Rule overrides**:' '  - `locked-one`: x'
+ov_refuses o-seven locked seven '- **Rule overrides**:' '  - `seven`: x'
+ov_refuses o-unk unknown ghost '- **Rule overrides**:' '  - `ghost`: x'
+ov_refuses o-ret retired gone '- **Rule overrides**:' '  - `gone`: x'
+ov_refuses o-dup duplicate explicit-staging '- **Rule overrides**:' '  - `explicit-staging`: a' '  - `explicit-staging`: b'
+ov_refuses o-empty empty explicit-staging '- **Rule overrides**:' '  - `explicit-staging`:'
+ov o-mal '- **Rule overrides**:' '  - explicit-staging: no backticks'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-mal"
+check "overrides refuses a first-level bullet with no backticked id, naming the line" \
+    '[ $rc -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF -- "$TMP/o-mal: 7: malformed" "$TMP/err"'
+ov o-none '- **Rule overrides**: `none`'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-none"
+check "a field reading none prints nothing (must remain allowed)" '[ $rc -eq 0 ] && [ ! -s "$TMP/out" ]'
+ov o-absent
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-absent"
+check "no field prints nothing (must remain allowed)" '[ $rc -eq 0 ] && [ ! -s "$TMP/out" ]'
+run overrides "$TMP/o-absent"
+check "overrides without --ledger is a usage error" '[ $rc -eq 2 ]'
+
+# Review fixes: near-miss closes, fences, composed-project overrides, line numbers, field edges.
+for near in $'Text\n<!-- /rule --> <!-- module:x -->' $'Text\n  <!-- /rule -->' $'Text\n<!-- /rule --> ' $'Text\n<!--/rule-->'; do
+    extent_refused "a near-miss close line (${near#*$'\n'}) is refused as stray" "stray" "$near"
+done
+printf '# T\n<!-- skeleton:begin -->\nT\n<!-- skeleton:end -->\n  <!-- /rule -->\n' > "$TMP/bad"
+run check "$TMP/bad"
+check "a near-miss close after the block is refused as stray" '[ $rc -eq 2 ] && grep -qi "stray" "$TMP/err" && grep -q ":5:" "$TMP/err"'
+printf '# T\n\n```md\n  <!-- /rule --> and <!-- /rule -->\n```\n<!-- skeleton:begin -->\nT\n<!-- skeleton:end -->\n' > "$TMP/fenced-example"
+run check "$TMP/fenced-example"
+check "close-looking text in a fenced example outside the block is allowed (must remain allowed)" '[ $rc -eq 0 ]'
+
+cat > "$TMP/fext" <<'EOF2'
+# T
+<!-- skeleton:begin -->
+Staging. <!-- rule:explicit-staging -->
+```md
+<!-- /rule -->
+```
+Still the extent.
+<!-- /rule -->
+After.
+<!-- skeleton:end -->
+EOF2
+FENCE3='```'
+run compose --features "" --drop-rules explicit-staging "$TMP/fext"
+check "a close line inside a fenced block does not close the extent" \
+    '[ $rc -eq 0 ] && lacks "Still the extent." && lacks "$FENCE3" && has "After."'
+printf '# T\n<!-- skeleton:begin -->\nA <!-- rule:a -->\n```\n<!-- /rule -->\n```\n<!-- skeleton:end -->\n' > "$TMP/fonly"
+run compose --features "" --drop-rules a "$TMP/fonly"
+check "a marker whose only later close line is fenced opens no extent" '[ $rc -eq 2 ] && grep -q "a" "$TMP/err"'
+
+# overrides on a composed project: module-marker text outside the block is not a grammar error.
+{ printf '# T\n\n## Project\n\n- **Stack**: `<!-- module:x -->` is how a tag reads\n- **Rule overrides**:\n  - `explicit-staging`: mine\n\n<!-- skeleton:begin -->\n## Rules\n<!-- skeleton:end -->\n\nAfter: `<!-- module:y -->`\n'; } > "$TMP/o-comp"
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-comp"
+check "overrides ignores module-marker text in § Project and after the block (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+
+# A fenced example of the field is not the field.
+ov o-fence '```md' '- **Rule overrides**:' '  - `explicit-staging`: example' '```' '- **Rule overrides**:' '  - `explicit-staging`: live'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-fence"
+check "a fenced example of the field is skipped, the live field read" '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+ov o-fence2 '```md' '- **Rule overrides**:' '  - `locked-one`: example' '```'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-fence2"
+check "a fenced example alone is no field" '[ $rc -eq 0 ] && [ ! -s "$TMP/out" ]'
+ov o-tilde '~~~md' '- **Rule overrides**:' '  - `locked-one`: example' '~~~'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-tilde"
+check "a ~~~ fenced example alone is no field" '[ $rc -eq 0 ] && [ ! -s "$TMP/out" ]'
+ov o-tilde2 '~~~md' '- **Rule overrides**:' '  - `locked-one`: example' '~~~' '- **Rule overrides**:' '  - `explicit-staging`: live'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-tilde2"
+check "a ~~~ example before the live field: only the live field is read (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+ov o-tilde3 '~~~md' '```' '- **Rule overrides**:' '  - `locked-one`: example' '```' '~~~'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-tilde3"
+check "a backtick-fence line inside a tilde fence does not close it" '[ $rc -eq 0 ] && [ ! -s "$TMP/out" ]'
+ov o-indfence '- **Rule overrides**:' '  - `explicit-staging`: a' '    ```' '    - `locked-one`: inside a fence' '    ```'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-indfence"
+check "a fence under an entry hides what it holds" '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+
+ov o-twice '- **Rule overrides**:' '  - `explicit-staging`: a' '' '- **Stack**: x' '- **Rule overrides**:' '  - `locked-one`: b'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-twice"
+check "a second Rule overrides field is refused, naming its line" \
+    '[ $rc -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF -- "$TMP/o-twice: 10: duplicate field" "$TMP/err"'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-ok"
+check "a single field still reads (must remain allowed)" '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+
+for marker in '+' '1.' '2)' '*'; do
+    ov o-list '- **Rule overrides**:' "  - \`explicit-staging\`: a" "  $marker \`locked-one\`: b"
+    run overrides --ledger "$TMP/led.tsv" "$TMP/o-list"
+    check "an entry written with '$marker' is malformed, never silently ignored" \
+        '[ $rc -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF -- "$TMP/o-list: 8: malformed" "$TMP/err"'
+done
+ov o-prose '- **Rule overrides**:' '  - `explicit-staging`: a' '    continues with 3 items, 2) of them' '  wrapped prose that is no list item'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-prose"
+check "deeper or non-list lines stay the entry's text (must remain allowed)" '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+
+# Line numbers come from one split of the file.
+printf '# T\n\n## Project\n\n- **Stack**: a\x0cb \xe2\x80\xa8 c\r d\n- **Rule overrides**:\n  - bad\n  - bad\n\n<!-- skeleton:begin -->\n  - bad\n<!-- skeleton:end -->\n' > "$TMP/o-ctl"
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-ctl"
+check "odd separator characters in § Project do not crash, and each malformed line keeps its own number" \
+    '[ $rc -eq 2 ] && grep -qF -- "$TMP/o-ctl: 7: malformed" "$TMP/err" && grep -qF -- "$TMP/o-ctl: 8: malformed" "$TMP/err" && ! grep -q Traceback "$TMP/err"'
+
+# Field edges.
+ov o-blank '- **Rule overrides**:' '  - `explicit-staging`: a' '' '  - `locked-one`: b'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-blank"
+check "a blank line inside the field does not end it: the later entry is read (and refused here)" \
+    '[ $rc -eq 2 ] && grep -qF -- "$TMP/o-blank: locked-one: locked" "$TMP/err"'
+ov o-wrap '- **Rule overrides**: `none` for now, because a long' '  wrapped note continues here' '  - `explicit-staging`: a' '    and more'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-wrap"
+check "a wrapped line of the field's own text is not malformed (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+ov o-tab '- **Rule overrides**:' $'\t- `explicit-staging`: a' $'\t\tdeeper line'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-tab"
+check "a tab counts as indentation" '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+
+run check --catalogue "$ROOT/.skeleton/catalogue.json" --ledger "$ROOT/.skeleton/rules.tsv" "$ROOT/AGENTS.md"
+check "the skeleton's own AGENTS.md checks clean against the ledger (must remain allowed)" '[ $rc -eq 0 ]'
+run overrides --ledger "$ROOT/.skeleton/rules.tsv" "$ROOT/AGENTS.md"
+check "and overrides prints nothing for it (must remain allowed)" '[ $rc -eq 0 ] && [ ! -s "$TMP/out" ]'
+
 echo "agents-block: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

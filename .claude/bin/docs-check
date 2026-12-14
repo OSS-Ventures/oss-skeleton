@@ -28,7 +28,11 @@
 #      `.skeleton/features`, a row whose id `features rules-off` names is not
 #      looked for, and fails if its marker is still present; a mirror or
 #      enforcement file `features withheld` names is skipped. Without
-#      `.skeleton/features` nothing is filtered.
+#      `.skeleton/features` nothing is filtered. A row's optional eighth field,
+#      `override`, is `overridable`, `locked` or `-` (retired rows only). In a
+#      composed tree with `.skeleton/agents-block` and the ledger, `agents-block
+#      overrides` runs: a refusal fails, naming each reason, and an id it prints
+#      is skipped like a rules-off row, failing if its marker is still present.
 #
 #   5. AGENTS.md fits three byte budgets, ROOT_MAX (the whole root file, which
 #      Codex reads only the first 32 768 bytes of), BLOCK_MAX (the skeleton block
@@ -53,7 +57,9 @@
 #
 #   7. the module markup, only where AGENTS.md carries module markers — the
 #      skeleton's source, never a composed project: the region grammar, by
-#      `.skeleton/agents-block check` when it exists; every rule marker in
+#      `.skeleton/agents-block check` when it exists (with the ledger, an
+#      `overridable` row's marker must open a rule extent; extents are flat and
+#      close inside one region); every rule marker in
 #      AGENTS.md inside the region (or on a line tagged) of the one module
 #      `.skeleton/catalogue.json` lists its id under, or untagged when it is
 #      listed under none or under core; and the routing row of a path rule
@@ -413,7 +419,7 @@ if [ -n "$FILTERED" ]; then
     else
         echo "  FAIL features rules-off failed: $(tr '\n' ' ' < "$FEATURES_ERR")"; FAIL=$((FAIL + 1))
     fi
-    if held=$(ledger_rows | while IFS=$'\t' read -r _ _ _ _ _ mirrors enforcement; do
+    if held=$(ledger_rows | while IFS=$'\t' read -r _ _ _ _ _ mirrors enforcement _; do
                   mirror_files "$mirrors" | sed 's/ § .*//'
                   [ "$enforcement" = "-" ] || printf '%s\n' "$enforcement" | tr , '\n'
               done | sort -u | python3 -I .skeleton/features withheld 2>"$FEATURES_ERR"); then
@@ -425,6 +431,16 @@ if [ -n "$FILTERED" ]; then
     echo "docs-check: module selection: $n_off rule(s) off, $n_held ledger path(s) withheld, both skipped"
 fi
 rm -f "$FEATURES_ERR"
+# A composed tree with the helper and the ledger: the ids § Project overrides
+# are not looked for in the block. A refusal names each reason.
+OVERRIDDEN=$'\n'
+if [ -z "$HAS_MODULES" ] && [ -f .skeleton/agents-block ] && [ -f .skeleton/rules.tsv ]; then
+    if ov=$(.skeleton/agents-block overrides --ledger .skeleton/rules.tsv AGENTS.md 2>&1); then
+        [ -z "$ov" ] || OVERRIDDEN=$'\n'$ov$'\n'
+    else
+        echo "  FAIL .skeleton/agents-block overrides refused AGENTS.md: $(printf '%s' "$ov" | tr '\n' ' ')"; FAIL=$((FAIL + 1))
+    fi
+fi
 heading_in() {  # <file> <heading>: the file has a ## or ### heading of exactly that text
     grep -qxF -- "$2" < <(sed -n 's/^#\{1,4\} //p' "$1")
 }
@@ -449,14 +465,27 @@ else
     while IFS= read -r line; do
         n=$(printf '%s' "$line" | awk -F'\t' '{print NF}')
         id=$(printf '%s' "$line" | cut -f1)
-        if [ "$n" -ne 7 ] || ! awk -F'\t' '{for(i=1;i<=7;i++) if($i=="") exit 1}' < <(printf '%s' "$line"); then
-            echo "  FAIL ledger row '${id:0:30}' needs 7 fields, all non-empty; has $n"
+        if { [ "$n" -ne 7 ] && [ "$n" -ne 8 ]; } || ! awk -F'\t' -v n="$n" '{for(i=1;i<=n;i++) if($i=="") exit 1}' < <(printf '%s' "$line"); then
+            echo "  FAIL ledger row '${id:0:30}' needs 7 or 8 fields, all non-empty; has $n"
             FAIL=$((FAIL + 1)); continue
         fi
-        IFS=$'\t' read -r id owner heading delivery trigger mirrors enforcement <<< "$line"
+        IFS=$'\t' read -r id owner heading delivery trigger mirrors enforcement override <<< "$line"
         printf '%s\n' "$id" >> "$IDS"
+        # The optional eighth field: a seven-field row reads as locked.
+        case "${override:-locked}" in overridable|locked) ;; -)
+            [ "$delivery" = retired ] || { echo "  FAIL rule $id: override must be overridable, locked or - (retired rows only), is -"; FAIL=$((FAIL + 1)); } ;;
+        *) echo "  FAIL rule $id: override must be overridable, locked or - (retired rows only), is $override"; FAIL=$((FAIL + 1)) ;; esac
         case "$delivery" in core|path-rule|skill|doc|retired) ;; *)
             echo "  FAIL rule $id: unknown delivery: $delivery"; FAIL=$((FAIL + 1)) ;; esac
+        if in_list "$id" "$OVERRIDDEN"; then
+            # § Project replaced it: the composed block dropped its extent, marker and all.
+            left=$(awk -F'\t' -v id="$id" '$1==id{print $2}' "$MARKS" | sort -u | tr '\n' ' ')
+            if [ -n "$left" ]; then
+                echo "  FAIL rule $id: overridden by § Project, but its marker is still present in ${left% }"
+                FAIL=$((FAIL + 1))
+            fi
+            continue
+        fi
         if in_list "$id" "$RULES_OFF"; then
             # Its module is off: the composed block dropped the region, marker and all.
             left=$(awk -F'\t' -v id="$id" '$1==id{print $2}' "$MARKS" | sort -u | tr '\n' ' ')
@@ -779,6 +808,7 @@ if [ -n "$HAS_MODULES" ]; then
         # With the catalogue, a slug it does not hold is refused: a misspelled
         # one would otherwise read as always off and drop its text everywhere.
         cat=(); [ ! -f .skeleton/catalogue.json ] || cat=(--catalogue .skeleton/catalogue.json)
+        [ ! -f .skeleton/rules.tsv ] || cat+=(--ledger .skeleton/rules.tsv)
         if ! grammar=$(.skeleton/agents-block check ${cat[@]+"${cat[@]}"} AGENTS.md 2>&1); then
             echo "  FAIL .skeleton/agents-block check AGENTS.md: $(printf '%s' "$grammar" | tr '\n' ' ')"
             FAIL=$((FAIL + 1))
