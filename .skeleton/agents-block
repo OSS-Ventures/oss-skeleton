@@ -106,6 +106,8 @@ TAB_WIDTH = 4
 PROJECT_FIELDS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "scripts", "project-fields")
 OVERRIDES_FIELD = "Rule overrides"
 OVERRIDE_ENTRY = re.compile(r"^\s*-\s+`([^`\s]+)`:\s*(.*)$")
+# An entry written on the head line itself, after the field name, with or without a marker.
+INLINE_ENTRY = re.compile(r"\*\*:?\s*(?:[-*+]\s+)?`[^`\s]+`:(?:\s|$)")
 OVERRIDABLE = "overridable"
 LEDGER_OVERRIDE_FIELD = 7
 LEDGER_DELIVERY_FIELD = 3
@@ -243,9 +245,10 @@ def parse(lines, path, slugs=None):
     lines dropped and begin and end the block's 0-based bounds; Refused lists
     every error."""
     begin, end = block_bounds(lines, path)
-    errors, parsed, region, fenced = [], [], None, False
+    errors, parsed, region = [], [], None
     extent = None  # (rule id, marker line number, marker tag literals) while open
     fence = fenced_lines(lines)
+    states = fence_states([split_ending(raw)[0] for raw in lines])
 
     def error(number, reason):
         errors.append(f"{path}:{number}: {reason}")
@@ -298,11 +301,9 @@ def parse(lines, path, slugs=None):
             extent = (marker.group(1), number, tag or [])
         elif extent:
             literals = literals + extent[2]
-        is_fence = bool(FENCE.match(body))
-        parsed.append(Line(number, body, ending, literals, bool(HEADING.match(body)) and not fenced,
+        parsed.append(Line(number, body, ending, literals,
+                           bool(HEADING.match(body)) and states[index] is None,
                            extent[0] if extent and inside else None))
-        if is_fence:
-            fenced = not fenced
     if region is not None:
         error(region[0], "an unclosed region")
     if errors:
@@ -457,18 +458,27 @@ def override_entries(lines, path):
     if not heads:
         return entries, faults
     base, first = indent_of(project[heads[0]]), None
+    if INLINE_ENTRY.search(project[heads[0]]):
+        faults.append(f"{path}: {project[heads[0]].number}: malformed")
+    # Under the head a fence sits inside a list item, as deep as the item's content.
+    inner = fence_states([text.lstrip() for text in project])
     for offset, text in enumerate(project[heads[0] + 1:], heads[0] + 1):
-        state = states[offset]
+        state = inner[offset]
         if state in ("in", "close") or not text.strip():
             continue
         if indent_of(text) <= base:
+            if first is None and state is None and OVERRIDE_ENTRY.match(text):
+                faults.append(f"{path}: {text.number}: malformed")  # flat entry, outside the slot
+                continue
             break
         if state == "open":
             continue
         item = LIST_ITEM.match(text)
         first = indent_of(text) if item and first is None else first
         if not item or indent_of(text) > first:
-            if entries:
+            if item and OVERRIDE_ENTRY.match(text):
+                faults.append(f"{path}: {text.number}: malformed")  # nested entry
+            elif entries:
                 entries[-1][2].append(text.strip())
             continue
         entry = OVERRIDE_ENTRY.match(text)

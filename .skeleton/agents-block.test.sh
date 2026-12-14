@@ -501,6 +501,33 @@ ov o-tab '- **Rule overrides**:' $'\t- `explicit-staging`: a' $'\t\tdeeper line'
 run overrides --ledger "$TMP/led.tsv" "$TMP/o-tab"
 check "a tab counts as indentation" '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
 
+# A fence's delimiter decides where § Project ends, and an entry outside the entry slot is refused.
+for fence in '~~~' '```'; do
+    ov_refuses "o-hfence-$fence" locked locked-one "${fence}md" '## Example' "$fence" '- **Rule overrides**:' '  - `locked-one`: x'
+done
+ov o-hfence-ok '~~~md' '## Example' '~~~' '- **Rule overrides**:' '  - `explicit-staging`: a'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-hfence-ok"
+check "a ~~~ fence holding a heading keeps § Project open for an allowed entry (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+ov o-flat '- **Rule overrides**:' '- `locked-one`: x'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-flat"
+check "a flat entry at the head's own indent is malformed, never dropped" \
+    '[ $rc -eq 2 ] && grep -qF -- "$TMP/o-flat: 7: malformed" "$TMP/err"'
+ov o-nest '- **Rule overrides**:' '  - `explicit-staging`: a' '    - `locked-one`: b'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-nest"
+check "an entry nested under another entry is malformed" \
+    '[ $rc -eq 2 ] && grep -qF -- "$TMP/o-nest: 8: malformed" "$TMP/err"'
+for inline in '- **Rule overrides**: - `locked-one`: x' '- **Rule overrides**: `locked-one`: x'; do
+    ov o-inline "$inline" '  - `explicit-staging`: a'
+    run overrides --ledger "$TMP/led.tsv" "$TMP/o-inline"
+    check "an entry inline on the head line is malformed ($inline)" \
+        '[ $rc -eq 2 ] && grep -qF -- "$TMP/o-inline: 6: malformed" "$TMP/err"'
+done
+ov o-wrap2 '- **Rule overrides**: `none`, or entries' '  - `explicit-staging`: a' '    wrapped text, with `code`: in it'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-wrap2"
+check "a plain wrapped continuation stays allowed (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+
 run check --catalogue "$ROOT/.skeleton/catalogue.json" --ledger "$ROOT/.skeleton/rules.tsv" "$ROOT/AGENTS.md"
 check "the skeleton's own AGENTS.md checks clean against the ledger (must remain allowed)" '[ $rc -eq 0 ]'
 run overrides --ledger "$ROOT/.skeleton/rules.tsv" "$ROOT/AGENTS.md"
