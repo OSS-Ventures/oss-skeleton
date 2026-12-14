@@ -65,6 +65,17 @@ elif cmd == "withheld":
         for s in slugs:
             if not on(s) and any(p.startswith(a) if a.endswith("/") else fnmatch.fnmatchcase(p, a) for a in cat[s].get("active", [])):
                 print(p)
+elif cmd == "compose-doc":
+    if os.environ.get("STUB_COMPOSE_FAIL"):
+        sys.exit("features: " + rest[0] + ":1: stub composition failure")
+    import re
+    onset = ["core"] + [s for s in slugs if on(s)]
+    for l in open(rest[0]).read().splitlines(True):
+        t = re.match(r"(.*\S) <!-- module:(\S+) -->(\r?\n?)$", l)
+        if not t:
+            sys.stdout.write(l)
+        elif t.group(2) in onset:
+            sys.stdout.write(t.group(1) + t.group(3))
 else:
     sys.exit("features: unknown subcommand " + cmd)
 EOF
@@ -587,5 +598,35 @@ check "a preview with a path both owned and seeded counts it once" \
 check "a sync with a path both owned and seeded counts it once" \
     '[ $rc -eq 0 ] && grep -q "^sync: Module codex is off. 1 files listed for this module still ship. Sync withholds only paths listed as active.$" "$TMP/out"'
 check "the off-module message never says unused nor nothing loads" '! grep -qi "unused\|nothing loads" "$TMP/out"'
+
+# An owned doc is composed by module (docs/sync.md § Modules): a line tagged with an off module is
+# dropped from the project's copy before anything is stamped; no tagged doc leaves the copy byte for byte.
+make_mod_skeleton
+make_project; : > "$STUB_LOG"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "no tagged doc: no compose-doc call, and the doc ships byte for byte (must remain allowed)" \
+    '[ $rc -eq 0 ] && ! grep -q "^features compose-doc" "$STUB_LOG" && cmp -s "$TMP/skel/docs/guide.md" "$TMP/proj/docs/guide.md"'
+printf 'guide v1\n| codex row | <!-- module:codex -->\n' > "$TMP/skel/docs/guide.md"
+commit_all "$TMP/skel"
+make_project; : > "$STUB_LOG"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "a doc tagged with an off module loses that row in the project's copy and keeps the rest" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/proj/docs/guide.md")" = "guide v1" ] && grep -q "^features compose-doc --config " "$STUB_LOG"'
+want=$(sha256sum_of() { shasum -a 256 "$1" | cut -d" " -f1; }; sha256sum_of "$TMP/proj/docs/guide.md")
+check "the lock stamps the composed copy, not the skeleton's" 'grep -q "^$want:[x-] docs/guide.md$" "$TMP/proj/.skeleton/lock"'
+CHECK; rc=$?
+check "--check is green on the composed doc" '[ $rc -eq 0 ]'
+commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a second sync of the same selection changes nothing" '[ $rc -eq 0 ] && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+make_project
+"$TMP/skel/.skeleton/sync" --features-from "$ALL_ON" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "with every module on the row is kept and its tag stripped (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/proj/docs/guide.md")" = "$(printf "guide v1\n| codex row |")" ]'
+commit_all "$TMP/proj"
+cp "$TMP/proj/.skeleton/lock" "$TMP/lock-before"
+STUB_COMPOSE_FAIL=1 "$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "a composition that fails stops the sync before any write" \
+    '[ $rc -ne 0 ] && grep -q "docs/guide.md: .*nothing was written" "$TMP/out" && grep -q "stub composition failure" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ] && cmp -s "$TMP/lock-before" "$TMP/proj/.skeleton/lock"'
 
 sync_test_done
