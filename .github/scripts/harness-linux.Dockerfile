@@ -8,7 +8,7 @@
 # every fixture repository, and make for the target itself. Unpinned, like
 # the runner's own: the point is the kernel's and coreutils' behaviour, not a
 # package version. No Node: nothing `make harness` runs here executes it.
-FROM ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         python3 python3-yaml python3-pip jq git make ca-certificates \

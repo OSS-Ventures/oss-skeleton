@@ -1172,7 +1172,7 @@ for name, verdict in (("node", "gate"), ("shards-two", "gate-shard"), ("gate-swi
            "%s, no skip_paths: a shallow checkout, no decision step, the plain readiness condition" % name)
 
 # --- gate: cache, restored after the readiness step on every run, saved after make all on a push alone --
-CACHE_PIN = "5a3ec84eff668545956fd18022155c47e93e2684"
+CACHE_PIN = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
 GO_PATHS = "~/go/pkg/mod\n~/.cache/go-build\n"
 def cache_pair(name, prefix, paths, cond):
     # The save takes the key its restore computed: make all may create or rewrite a hashed file.
@@ -1211,8 +1211,8 @@ for name, verdict, cond, wanted in (
     others = [s for jn, job in j.items() for s in job["steps"] if jn != verdict and "actions/cache" in str(s.get("uses", "")).lower()]
     expect(not others, "%s: no job but the %s job holds a cache step, the flake check included" % (name, verdict))
     raw = open("%s/golden-%s/gate-shape.yml" % (tmp, name), encoding="utf-8").read()
-    expect(raw.count("uses: actions/cache/restore@%s # v4.2.3\n" % CACHE_PIN) == n
-           and raw.count("uses: actions/cache/save@%s # v4.2.3\n" % CACHE_PIN) == n,
+    expect(raw.count("uses: actions/cache/restore@%s # v6.1.0\n" % CACHE_PIN) == n
+           and raw.count("uses: actions/cache/save@%s # v6.1.0\n" % CACHE_PIN) == n,
            "%s: every cache step is pinned by SHA with its tag comment" % name)
 for name in ("node", "shards-two", "gate-skip-paths", "shards-profiles"):
     j = jobs(name)
