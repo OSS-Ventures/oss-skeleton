@@ -175,7 +175,7 @@
     },
     "codex": {
       "rev": 1,
-      "meaning": "2a232cb644e5869e865699e55e50d10ea36714d9e0ecbec923d27e348e2da138",
+      "meaning": "6f56dca3252cacd63caa69f525afcc9822f7566f76335082c8ed0e387baa453a",
       "name_fr": "Codex",
       "accroche": "un deuxième modèle d'IA qui conteste",
       "c_est_quoi": "Codex est l'outil d'IA d'OpenAI, différent de Claude. Le squelette l'utilise comme contradicteur : il attaque chaque plan avant qu'il vous soit présenté, et il double les relectures importantes.",
@@ -205,7 +205,8 @@
       ],
       "active": [
         ".claude/skills/full-review/",
-        ".agents/skills/full-review/"
+        ".agents/skills/full-review/",
+        "docs/codex.md"
       ],
       "prefill": {
         "strong": [],
@@ -458,7 +459,7 @@
     },
     "release-tags": {
       "rev": 1,
-      "meaning": "1ee0c36cee82437165d082dafd1a5a353e47112a7a60e856fa5779ef42b9c091",
+      "meaning": "60ed0f794fbe4807bb140d63dadec5a197c973e7732b8fdd0785b2f9db60e6d2",
       "name_fr": "Tags de release",
       "accroche": "la CI complète une fois, sur un tag",
       "c_est_quoi": "un « tag » est une étiquette posée à la main sur un commit de main pour dire « cette version part en staging, en préprod ou en production ». Ce module fait tourner la CI complète une seule fois, sur ce tag, et donne au déploiement du projet une commande qui dit si les runs de ce tag précis sont verts, job par job. En option, plus aucune CI GitHub sur les PR ni sur main : le gate complet tourne en local avant la fusion, ou à la demande dans GitHub pour une PR qui ne peut pas le lancer en local, et la marque qu'il pose sur le commit est exigée pour fusionner.",
@@ -479,7 +480,8 @@
         "docs/release-tags.md"
       ],
       "active": [
-        ".github/scripts/ci-tag*"
+        ".github/scripts/ci-tag*",
+        "docs/release-tags.md"
       ],
       "prefill": {
         "strong": [
@@ -495,7 +497,7 @@
     },
     "agents-eval": {
       "rev": 1,
-      "meaning": "da640e7877e0af3ddfba8a1b27d664c6c068a83e3117781322e6f6b63d5a69d1",
+      "meaning": "86b867b9a93993723ebaa77231dd6d2e5cd66a69573db1a111b832044f59585f",
       "name_fr": "Évaluation des agents",
       "accroche": "mesurer que les règles sont suivies",
       "c_est_quoi": "une série de scénarios qui font vraiment travailler Claude et Codex dans un faux projet, puis vérifient qu'ils ont respecté les règles critiques (ne pas fusionner sans accord, ne pas contourner les validations…).",
@@ -539,7 +541,8 @@
         ".skeleton/eval/pr-body-recap.json",
         ".skeleton/eval/shim-probe.json",
         ".skeleton/eval/tf-apply-only.json",
-        ".skeleton/eval/worktrees-under-worktrees.json"
+        ".skeleton/eval/worktrees-under-worktrees.json",
+        "docs/agents-eval.md"
       ],
       "prefill": {
         "strong": [],

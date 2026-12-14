@@ -185,14 +185,14 @@ by a row of a `## Before you touch a tree`-style table inside § Project.
 | `docs/pipeline.md` | Why the pipeline, the gate, TDD, the conventions, the sub-agent split and the review cycle have the shape they do, and the full gate target table |
 | `docs/standards.md` | The detail behind the review cycle and its budgets, the reviewer tiers, the conventions, TDD and the security checklist |
 | `docs/review-gate.md` | When a finding is real, for the diff reviewer and the code audit: the pre-report gate, zero findings is a valid review, convention or preference; it ships with no module |
-| `docs/codex.md` | Codex CLI behaviour, the launcher's contract, the plan gate's three legs |
-| `docs/agents-eval.md` | The behavioural eval of Claude Code and Codex on the critical rules: what `make agents-eval` runs, how a run is graded, what its results mean |
+| `docs/codex.md` | Codex CLI behaviour, the launcher's contract, the plan gate's three legs | <!-- module:codex -->
+| `docs/agents-eval.md` | The behavioural eval of Claude Code and Codex on the critical rules: what `make agents-eval` runs, how a run is graded, what its results mean | <!-- module:agents-eval -->
 | `docs/instructions.md` | Which instruction file each agent loads and when, where each kind of rule belongs, and what the rule ledger `.skeleton/rules.tsv` proves |
 | `docs/guards.md` | How the three guard layers work, what the permission matcher actually matches, the named gaps |
 | `docs/secret-dump-guard.md` | The hook that refuses a command printing a credential file, and the `Read` deny list beside it |
 | `docs/lots.md` | Planning in lots, the lot brief, worktrees and isolation, building and reviewing a wave, the cleanup; the `make lot` hook contract and a worked Postgres-per-lot example |
 | `docs/agent-loop.md` | Maestro and the held config (`.maestro.yml` is a skeleton-only template): the one source of the path lists, the write boundary, append-only migration directories, epic mode, what a project sets, what Maestro refuses, drafts and waits on, no file holds, and skipping CI on Maestro's gate, closing issues after a merge, upgrading off the retired `agent:go` lane |
-| `docs/release-tags.md` | The release-tags module: the three tag kinds, the `release_tags` block and the job names it takes, what a tag runs, `ci-tag`, a deploy that waits for a green tag, warming the cache, the tag rulesets to set first, the tags-only mode, its merge lock and its adoption, what is unproven |
+| `docs/release-tags.md` | The release-tags module: the three tag kinds, the `release_tags` block and the job names it takes, what a tag runs, `ci-tag`, a deploy that waits for a green tag, warming the cache, the tag rulesets to set first, the tags-only mode, its merge lock and its adoption, what is unproven | <!-- module:release-tags -->
 | `docs/sync.md` | What `.skeleton/sync` writes and refuses, the lock, what `--check` holds, modules, the `.gitignore` block, retiring a file, the bounds, importing into an existing project |
 | `docs/project-json.md` | `.skeleton/project.json` field by field, and the CI reference: shards, cheaper pull request runs, the gate's caches, the `AGENTS.md` ceilings, delivery sizes |
 | `docs/terraform.md` | How `tf-apply` works, what it refuses, what Terraform covers on its own, and the cleartext plans it keeps and reaps |

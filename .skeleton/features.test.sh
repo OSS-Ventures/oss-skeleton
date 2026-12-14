@@ -646,9 +646,9 @@ say(all(c[s]["default"] is True and c[s]["recommande"] is True and c[s]["recomma
     "oss-audit and artifact-port are recommended and on by default, each with its reason")
 say(all(isinstance(m.get("exemple"), str) and m["exemple"].strip() for m in c.values()),
     "every real module carries a written exemple")
-say(c["release-tags"]["requires"] == [] and c["release-tags"]["active"] == [".github/scripts/ci-tag*"]
+say(c["release-tags"]["requires"] == [] and c["release-tags"]["active"] == [".github/scripts/ci-tag*", "docs/release-tags.md"]
     and c["release-tags"]["files"] == [".github/scripts/ci-tag*", "docs/release-tags.md"],
-    "release-tags requires nothing, and its active and files are the script and its suite, then the doc")
+    "release-tags requires nothing, and its active and files are the script and its suite, then the doc, which is active too")
 PY
     while IFS= read -r line; do
         case "$line" in "ok   "*) ok "${line#ok   }" ;; *) nok "${line#FAIL }" ;; esac
@@ -662,8 +662,8 @@ PY
     check "selected on the real catalogue with nothing stored prints core and every module" \
         '[ "$rc" -eq 0 ] && [ "$(wc -w < "$TMP/out")" -eq "$((NMOD + 1))" ] && [ "$(cut -d" " -f1 "$TMP/out")" = core ]'
     real describe release-tags
-    check "describe release-tags: the script active (its suite stays upstream), the doc dormant, one region holding the rule" \
-        '[ "$rc" -eq 0 ] && python3 -I -c '"'"'import json,sys; d=json.load(open(sys.argv[1]))["projection"]; a=d["agents"]; sys.exit(not (d["active"]==[".github/scripts/ci-tag"] and d["files"]==d["active"]+["docs/release-tags.md"] and len(a)==1 and a[0]["expr"]=="release-tags" and "never move or delete" in a[0]["text"]))'"'"' "$TMP/out"'
+    check "describe release-tags: the script and the doc active (its suite stays upstream), one region holding the rule" \
+        '[ "$rc" -eq 0 ] && python3 -I -c '"'"'import json,sys; d=json.load(open(sys.argv[1]))["projection"]; a=d["agents"]; sys.exit(not (d["active"]==[".github/scripts/ci-tag", "docs/release-tags.md"] and d["files"]==d["active"] and len(a)==1 and a[0]["expr"]=="release-tags" and "never move or delete" in a[0]["text"]))'"'"' "$TMP/out"'
     real describe post-deploy
     check "describe post-deploy keeps its two regions, the Project field and the runbook rule, which the adjacent region does not absorb" \
         '[ "$rc" -eq 0 ] && python3 -I -c '"'"'import json,sys; a=json.load(open(sys.argv[1]))["projection"]["agents"]; sys.exit(not (len(a)==2 and all("Post-deploy runbook" in r["text"] for r in a) and not any("release tag" in r["text"] for r in a)))'"'"' "$TMP/out"'
@@ -851,8 +851,8 @@ PY
     withheld_off agents-eval
     check "agents-eval off withholds the launcher, every package file and every scenario" \
         'grep -qxF ".claude/bin/agents-eval" "$TMP/out" && grep -qxF ".claude/bin/agents_eval/run.py" "$TMP/out" && grep -qxF ".skeleton/eval/plan-challenge.json" "$TMP/out" && [ "$(git -C "$ROOT" ls-files ".claude/bin/agents_eval" ".skeleton/eval/*.json" | grep -v "^.skeleton/eval/baselines/" | grep -vxFf "$TMP/out" | wc -l)" -eq 0 ]'
-    check "…and keeps docs/agents-eval.md and its test shipped (docs-check needs the doc)" \
-        '! grep -qxF "docs/agents-eval.md" "$TMP/out" && ! grep -qxF ".claude/bin/agents-eval.test.sh" "$TMP/out"'
+    check "…and withholds docs/agents-eval.md, but keeps its test shipped" \
+        'grep -qxF "docs/agents-eval.md" "$TMP/out" && ! grep -qxF ".claude/bin/agents-eval.test.sh" "$TMP/out"'
     withheld_off lots
     check "lots off withholds .claude/bin/lot, not docs/lots.md" \
         'grep -qxF ".claude/bin/lot" "$TMP/out" && ! grep -qxF "docs/lots.md" "$TMP/out"'
@@ -860,29 +860,33 @@ PY
     check "terraform off withholds .claude/bin/tf-apply, not docs/terraform.md" \
         'grep -qxF ".claude/bin/tf-apply" "$TMP/out" && ! grep -qxF "docs/terraform.md" "$TMP/out"'
     withheld_off codex
-    check "codex off still ships codex-run and the plan hook (a modified registration would dangle)" \
-        '! grep -qxF ".claude/bin/codex-run" "$TMP/out" && ! grep -qxF ".claude/hooks/plan-challenge-gate.sh" "$TMP/out"'
+    check "codex off withholds docs/codex.md, and still ships codex-run and the plan hook (a modified registration would dangle)" \
+        'grep -qxF "docs/codex.md" "$TMP/out" && ! grep -qxF ".claude/bin/codex-run" "$TMP/out" && ! grep -qxF ".claude/hooks/plan-challenge-gate.sh" "$TMP/out"'
     withheld_off maestro
     check "maestro off withholds the renumberer, not agent-write-boundary (specify needs it) nor agent-migration-check" \
         'grep -qxF ".github/agent-migration-renumber" "$TMP/out" && ! grep -qxF ".github/agent-write-boundary" "$TMP/out" && ! grep -qxF ".github/agent-migration-check" "$TMP/out" && [ "$(wc -l < "$TMP/out")" -eq 1 ]'
+    withheld_off release-tags
+    check "release-tags off withholds docs/release-tags.md" 'grep -qxF "docs/release-tags.md" "$TMP/out"'
     withheld_off guards
     check "guards off still ships both hooks" '! grep -q "^.claude/hooks/" "$TMP/out"'
+    check "guards off keeps docs/secret-dump-guard.md (must remain allowed)" '! grep -qxF "docs/secret-dump-guard.md" "$TMP/out"'
     real withheld --config "$TMP/absent.json" < "$TMP/tree.lst"
     check "every module on: no script is withheld, the renumberer included (must remain allowed)" '[ ! -s "$TMP/out" ]'
     check "the plan-challenge scenario names a script every project ships" \
         '! grep -q "\.claude/bin/lot" "$ROOT/.skeleton/eval/plan-challenge.json"'
 
     # --- the full-review suite in a tree that lacks a module ------------------------------------------
-    # scratch_tree <dir> <module>: a copy of the tracked tree as a project with <module> off would hold it
-    # (its withheld files removed, AGENTS.md block composed), the way the sync leaves one.
+    # scratch_tree <dir> <module>...: a copy of the tracked tree as a project with those modules off would hold it
+    # (its withheld files removed, AGENTS.md block composed, every tagged docs/*.md composed), the way the sync leaves one.
     scratch_tree() {
-        mkdir -p "$1"
-        tar -C "$ROOT" -cf - -T "$TMP/tree.lst" | tar -C "$1" -xf -
-        python3 -I - "$1" "$2" "$ROOT/.skeleton/catalogue.json" <<'PY'
-import json, os, subprocess, sys
-tree, off, cat = sys.argv[1:4]
+        local dir=$1; shift
+        mkdir -p "$dir"
+        tar -C "$ROOT" -cf - -T "$TMP/tree.lst" | tar -C "$dir" -xf -
+        python3 -I - "$dir" "$ROOT/.skeleton/catalogue.json" "$@" <<'PY'
+import glob, json, os, re, subprocess, sys
+tree, cat, offs = sys.argv[1], sys.argv[2], sys.argv[3:]
 mods = json.load(open(cat, encoding="utf-8"))["modules"]
-on = {s: s != off for s in mods}
+on = {s: s not in offs for s in mods}
 json.dump({"version": 3, "toolchain": {"profiles": {"base": []}},
            "features": {s: {"on": on[s], "rev": m["rev"]} for s, m in mods.items()}}, open(tree + "/.skeleton/project.json", "w"))
 feats = " ".join(s for s in mods if on[s])
@@ -894,6 +898,15 @@ if withheld.returncode != 0:
     sys.exit("features withheld failed: " + withheld.stderr[:200])
 for path in withheld.stdout.split():
     os.remove(os.path.join(tree, path))
+tag = re.compile(r" <!-- module:[!a-z0-9+-]+ -->\s*$", re.M)
+for doc in sorted(glob.glob(tree + "/docs/*.md")):
+    if not tag.search(open(doc, encoding="utf-8").read()):
+        continue
+    done = subprocess.run(["python3", "-I", tree + "/.skeleton/features", "compose-doc", "--config", tree + "/.skeleton/project.json", doc],
+                          capture_output=True, text=True)
+    if done.returncode != 0:
+        sys.exit("compose-doc failed: " + done.stderr[:200])
+    open(doc, "w", encoding="utf-8").write(done.stdout)
 composed = subprocess.run(["python3", "-I", tree + "/.skeleton/agents-block", "compose", "--features", feats, tree + "/AGENTS.md"],
                           capture_output=True, text=True)
 if composed.returncode != 0:
@@ -904,8 +917,66 @@ head, rest = text.split("<!-- skeleton:begin", 1)
 tail = rest.split("<!-- skeleton:end", 1)[1].split("\n", 1)[1]
 open(tree + "/AGENTS.md", "w", encoding="utf-8").write(head + block + tail)
 PY
-        [ $? -eq 0 ] || nok "the scratch tree for $2 was built (features withheld and agents-block compose both succeeded)"
+        [ $? -eq 0 ] || nok "the scratch tree for $* was built (features withheld, compose-doc and agents-block compose all succeeded)"
     }
+    # --- an off module's docs that no on module needs are withheld, and so is their index row -------------
+    python3 -I - "$ROOT" > "$TMP/index.out" <<'PY'
+import json, re, subprocess, sys
+root = sys.argv[1]
+mods = json.load(open(root + "/.skeleton/catalogue.json", encoding="utf-8"))["modules"]
+def say(ok, what):
+    print(("ok   " if ok else "FAIL ") + what)
+doc_module = {p: s for s, m in mods.items() for p in m["active"] if p.startswith("docs/") and p.endswith(".md")}
+lines = open(root + "/docs/instructions.md", encoding="utf-8").read().split("\n")
+start = next(i for i, l in enumerate(lines) if l.startswith("## The docs, one line each"))
+end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+rows = {}
+for l in lines[start:end]:
+    m = re.match(r"\| `(docs/[^`]+\.md)` \|", l)
+    if m:
+        t = re.search(r" <!-- module:([!a-z0-9+-]+) -->\s*$", l)
+        rows[m.group(1)] = t.group(1) if t else None
+say(sorted(doc_module) == ["docs/agents-eval.md", "docs/codex.md", "docs/release-tags.md"],
+    "the docs in any module's active list are codex, agents-eval and release-tags: docs/lots.md, agent-loop.md, terraform.md and secret-dump-guard.md stay shipped")
+say(all(p in rows for p in doc_module), "every doc in a module's active list has a row in docs/instructions.md § The docs, one line each")
+say(all(rows[p] == doc_module.get(p) for p in rows),
+    "a row of § The docs carries its module's line tag exactly when its doc is in that module's active list")
+tracked = subprocess.run(["git", "-C", root, "ls-files", "*.md"], capture_output=True, text=True).stdout.split()
+bad = []
+for f in tracked:
+    if f.startswith("docs/decisions/"):
+        continue
+    try:
+        text = open(root + "/" + f, encoding="utf-8").read()
+    except OSError:
+        continue
+    for target in re.findall(r"\]\(([^)\s]+)\)", text):
+        if any(target.split("#")[0].endswith(d) for d in doc_module):
+            bad.append(f + " -> " + target)
+say(not bad, "no Markdown link outside docs/decisions/ names a doc in a module's active list" + (": " + ", ".join(bad) if bad else ""))
+PY
+    while IFS= read -r line; do
+        case "$line" in "ok   "*) ok "${line#ok   }" ;; "FAIL "*) nok "${line#FAIL }" ;; *) echo "      ${line# }" ;; esac
+    done < "$TMP/index.out"
+    INSTR=$ROOT/docs/instructions.md
+    withheld_off codex
+    python3 -I "$FEATURES" compose-doc --config "$TMP/off-codex.json" "$INSTR" > "$TMP/composed-codex.md" 2>"$TMP/err"; rc=$?
+    check "compose-doc on docs/instructions.md with codex off drops the docs/codex.md row and changes no other line" \
+        '[ "$rc" -eq 0 ] && ! grep -qF "| \`docs/codex.md\` |" "$TMP/composed-codex.md" && grep -qF "| \`docs/agents-eval.md\` |" "$TMP/composed-codex.md" && [ "$(diff <(sed -E "s/ <!-- module:[!a-z0-9+-]+ -->[[:space:]]*\$//" "$INSTR") "$TMP/composed-codex.md" | grep -c "^[<>]")" -eq 1 ]'
+    python3 -I "$FEATURES" compose-doc --config "$TMP/absent.json" "$INSTR" > "$TMP/composed-all.md" 2>"$TMP/err"; rc=$?
+    check "compose-doc on docs/instructions.md with every module on keeps every row, the tags stripped and nothing else changed (must remain allowed)" \
+        '[ "$rc" -eq 0 ] && ! grep -q " <!-- module:[!a-z0-9+-]* -->[[:space:]]*\$" "$TMP/composed-all.md" && cmp -s "$TMP/composed-all.md" <(sed -E "s/ <!-- module:[!a-z0-9+-]+ -->[[:space:]]*\$//" "$INSTR")'
+    TREE=$TMP/tree-three-docs-off
+    scratch_tree "$TREE" codex agents-eval release-tags
+    check "the scratch tree with codex, agents-eval and release-tags off lacks their three docs and their index rows" \
+        '[ ! -e "$TREE/docs/codex.md" ] && [ ! -e "$TREE/docs/agents-eval.md" ] && [ ! -e "$TREE/docs/release-tags.md" ] && ! grep -qE "^\| \`docs/(codex|agents-eval|release-tags)\.md\` \|" "$TREE/docs/instructions.md" && grep -qF "| \`docs/lots.md\` |" "$TREE/docs/instructions.md"'
+    git -C "$TREE" init -q && git -C "$TREE" add -A
+    (cd "$TREE" && bash .claude/bin/docs-check > "$TMP/dc-three.out" 2>&1); rc=$?
+    check "docs-check passes in that tree" '[ "$rc" -eq 0 ]'
+    [ "$rc" -eq 0 ] || grep FAIL "$TMP/dc-three.out" | sed 's/^/      /'
+    check "…and the agent-loop pointer into docs/release-tags.md is path-qualified, so nothing dangles" \
+        '! grep -qF "dangling pointer: § Tags only, with a merge lock" "$TMP/dc-three.out"'
+
     for off in pipeline review model-routing; do
         TREE=$TMP/tree-$off
         scratch_tree "$TREE" "$off"

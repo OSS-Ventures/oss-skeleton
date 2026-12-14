@@ -656,6 +656,34 @@ ledger fbroken "$GOODA" "$LROW"; stubfeatures fbroken "" "" 1
 check "a .skeleton/features that fails is a failure, naming its reason" \
     fails fbroken "features rules-off failed: stub: selection is broken"
 
+# Check 2: a backticked docs/x.md that is missing and withheld is absent by design, in a composed tree only.
+GONE=$'See `docs/gone.md` for the rest.\n'
+ledger fdocheld "$GOODA" "$LROW"; printf '%s' "$GONE" > "$TMP/fdocheld/docs/p.md"; stubfeatures fdocheld "" "docs/gone.md"
+check "a missing doc an off module withholds is skipped by check 2" passes fdocheld
+ledger fdocnone "$GOODA" "$LROW"; printf '%s' "$GONE" > "$TMP/fdocnone/docs/p.md"; stubfeatures fdocnone "" ""
+check "…while the same missing doc nothing withholds still fails (must remain refused)" \
+    fails fdocnone "referenced file does not exist: docs/gone.md"
+ledger fdocsrc "$SOURCE_BLOCK"$'\n' "$LROW"; printf '%s' "$GONE" > "$TMP/fdocsrc/docs/p.md"; stubfeatures fdocsrc "" "docs/gone.md"
+check "…and in the skeleton's source, with module markers, nothing is skipped" \
+    fails fdocsrc "referenced file does not exist: docs/gone.md"
+ledger fdocbroken "$GOODA" "$LROW"; printf '%s' "$GONE" > "$TMP/fdocbroken/docs/p.md"; stubfeatures fdocbroken "" "docs/gone.md" 1
+check "a features that fails every call skips nothing: the missing doc still fails" \
+    fails fdocbroken "referenced file does not exist: docs/gone.md"
+ledger fdocmix "$GOODA" "$LROW"; printf '%s' $'See `docs/gone.md` and `docs/other.md`.\n' > "$TMP/fdocmix/docs/p.md"; stubfeatures fdocmix "" "docs/gone.md"
+check "a missing doc nothing withholds still fails beside a withheld one (must remain refused)" \
+    fails fdocmix "referenced file does not exist: docs/other.md"
+ledger fdocptr "$GOODA" "$LROW"; printf '%s' $'See `docs/gone.md`, \xc2\xa7 Alpha.\n' > "$TMP/fdocptr/docs/p.md"; stubfeatures fdocptr "" "docs/gone.md"
+check "a pointer into a withheld doc written as the path, a comma, then the section is still dangling (must remain flagged)" \
+    fails fdocptr "dangling pointer: § Alpha"
+ledger fdocptrq "$GOODA" "$LROW"; printf '%s' $'See `docs/gone.md` \xc2\xa7 Alpha.\n' > "$TMP/fdocptrq/docs/p.md"; stubfeatures fdocptrq "" "docs/gone.md"
+check "…while the path-qualified form, no comma, passes" passes fdocptrq
+# No missing doc, no call: the batched calls stay at the ledger's one plus check 1's one.
+ledger fdoccalls "$GOODA" "$LROW"; stubfeatures fdoccalls "" "docs/gone.md"
+sed -i.bak 's|^if cmd == "withheld":|if cmd == "withheld":\n    open(sys.argv[0] + ".calls", "a").write("call\\n")|' "$TMP/fdoccalls/.skeleton/features"
+bash "$TMP/fdoccalls/.claude/bin/docs-check" >/dev/null 2>&1 || true
+check "a tree with no missing backticked doc asks withheld for none (the ledger's call only, at most)" \
+    bash -c "[ \"\$(wc -l < '$TMP/fdoccalls/.skeleton/features.calls')\" -eq 1 ]"
+
 echo "docs-check module markers (check 7, the skeleton's source):"
 # catalogue <name> <json>: the tree's .skeleton/catalogue.json.
 catalogue() { mkdir -p "$TMP/$1/.skeleton"; printf '%s\n' "$2" > "$TMP/$1/.skeleton/catalogue.json"; }
