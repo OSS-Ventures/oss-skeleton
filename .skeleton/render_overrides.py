@@ -8,8 +8,7 @@ VALUES. A key outside KEYS is refused, and so is a value outside its list. Schem
 
 KEYS is the one place the keys live, each mapping to `(default, values, rule)`:
 `values` is a tuple of strings holding `default`, and `rule` is the ledger id
-(.skeleton/rules.tsv) the key is bound to, or None. KEYS starts empty, so `{}` is the
-only valid block; each key lands with the consumer that honours it. Every reader goes
+(.skeleton/rules.tsv) the key is bound to, or None. Each key lands with the consumer that honours it. Every reader goes
 through one of three modes, exactly one per call:
 
     python3 -I .skeleton/render_overrides.py --get <key> <project.json>
@@ -47,7 +46,9 @@ def bind(host):
 
 BLOCK = "overrides"
 # key -> (default, values, rule): the ledger id the key is bound to, or None.
-KEYS = {}
+KEYS = {
+    "terraform_binary": ("terraform", ("terraform", "tofu"), None),
+}
 EXIT_OK, EXIT_ERROR = 0, 2
 
 

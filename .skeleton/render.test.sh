@@ -467,11 +467,11 @@ check "overrides is never rendered: the output equals the same config without it
 check "validate refuses an unknown overrides key, naming it" '[ "$rc" -eq 2 ] && grep -qF "overrides: unknown key \`x\`" "$TMP/err"'
 "$RENDER" validate --config "$TMP/ov-array.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "validate refuses an overrides block that is not an object" '[ "$rc" -eq 2 ] && grep -qF "overrides: must be an object" "$TMP/err"'
-for mode in --keys --bound; do
-    if [ "$mode" = --keys ]; then python3 -I "$OVERRIDES" --keys >"$TMP/out" 2>"$TMP/err"; rc=$?
-    else python3 -I "$OVERRIDES" --bound "$TMP/ov-empty.json" >"$TMP/out" 2>"$TMP/err"; rc=$?; fi
-    check "render_overrides $mode with no key prints nothing, exit 0" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ] && [ ! -s "$TMP/err" ]'
-done
+python3 -I "$OVERRIDES" --keys >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_overrides --keys prints one four-column line per key, exit 0" \
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/err" ] && awk -F"\t" "NF != 4 { bad = 1 } END { exit bad }" "$TMP/out"'
+python3 -I "$OVERRIDES" --bound "$TMP/ov-empty.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_overrides --bound on an empty block prints nothing, exit 0" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ] && [ ! -s "$TMP/err" ]'
 python3 -I "$OVERRIDES" --bound "$TMP/ov-unknown.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
 check "render_overrides --bound: an unknown key exits 2, names it, prints nothing" \
     '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "render_overrides: " "$TMP/err" && grep -qF "\`x\`" "$TMP/err"'

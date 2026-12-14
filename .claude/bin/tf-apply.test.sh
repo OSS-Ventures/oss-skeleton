@@ -10,19 +10,20 @@
 set -uo pipefail
 
 RUNNER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/tf-apply"
-for v in $(compgen -v); do case "$v" in TF_CLI_ARGS*) unset "$v" ;; esac; done
+for v in $(compgen -v); do case "$v" in TF_CLI_ARGS*|TOFU_CLI_ARGS*) unset "$v" ;; esac; done
 PASS=0; FAIL=0
 TMPROOT=$(mktemp -d); trap 'rm -rf "$TMPROOT"' EXIT
 STUBDIR="$TMPROOT/bin"; mkdir -p "$STUBDIR"
 
 cat >"$STUBDIR/terraform" <<'STUB'
 #!/bin/bash
-printf '%s\n' "$*" >>"$STUB_ARGV"
+NAME=${0##*/}
+printf '%s %s\n' "$NAME" "$*" >>"$STUB_ARGV"
 if   command -v shasum    >/dev/null 2>&1; then H=(shasum -a 256)
 elif command -v sha256sum >/dev/null 2>&1; then H=(sha256sum)
 else H=(false); fi
 case "${1:-}" in
-    version) echo "Terraform v1.9.0"
+    version) echo "$([ "$NAME" = tofu ] && echo OpenTofu || echo Terraform) v1.9.0"
              # Real terraform prints the version, then does a network
              # checkpoint, THEN writes the upgrade notice. The pause is what
              # makes the second write land after a `head -1` has already gone.
@@ -51,7 +52,8 @@ case "${1:-}" in
 esac
 exit 0
 STUB
-chmod +x "$STUBDIR/terraform"
+cp "$STUBDIR/terraform" "$STUBDIR/tofu"
+chmod +x "$STUBDIR/terraform" "$STUBDIR/tofu"
 PATH_STUB="$STUBDIR:$PATH"
 
 run() {                                   # run <label> <0|nonzero> -- args...
@@ -388,6 +390,125 @@ for f in -state --state -state-out --state-out -backup --backup; do
     scenario "st${f}"
     run "$f is refused, because run cannot carry it to the apply" nonzero -- plan "$f=x"
     said 'saying why' 'redirects where state is written'
+done
+
+# --- the binary: .skeleton/project.json picks terraform or tofu -------------
+project_json() { mkdir -p "$WORKDIR/.skeleton"; printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "overrides": %s}\n' "$1" >"$WORKDIR/.skeleton/project.json"; }
+tf_calls() { grep -c '^terraform ' "$STUB_ARGV" 2>/dev/null; }
+tofu_calls() { grep -c '^tofu ' "$STUB_ARGV" 2>/dev/null; }
+plan_store() { find "$STATEDIR/plans" -name "$1.tfplan" -print -quit; }
+READER="$(dirname "$RUNNER")/../../.skeleton/render_overrides.py"
+ZERO64=0000000000000000000000000000000000000000000000000000000000000000
+
+scenario tofu
+project_json '{"terraform_binary": "tofu"}'
+run 'plan under tofu succeeds' 0 -- plan
+said 'and shows the diff tofu made' 'STUB PLAN DIFF'
+check 'tofu ran plan -out' grep -q '^tofu plan -out=' "$STUB_ARGV"
+check 'and tofu show' grep -q '^tofu show ' "$STUB_ARGV"
+check 'and terraform was never called' [ "$(tf_calls)" = 0 ]
+D=$(digest_of_last)
+STUB_APPLIED="$TMPROOT/applied-tofu"; : >"$STUB_APPLIED"
+run 'run under tofu applies' 0 -- run "sha256:$D"
+check 'with tofu apply' grep -q '^tofu apply ' "$STUB_ARGV"
+check 'on bytes that hash to the approved digest' grep -q "^digest=$D$" "$STUB_APPLIED"
+check 'and terraform was never called by the apply' [ "$(tf_calls)" = 0 ]
+unset STUB_APPLIED
+run 'check under tofu' 0 -- check
+said 'prints the binary' 'binary: tofu'
+said 'and the tofu version' 'OpenTofu v1.9.0'
+
+scenario switch
+run 'plan under terraform (no project.json)' 0 -- plan
+D=$(digest_of_last)
+P=$(plan_store "$D")
+project_json '{"terraform_binary": "tofu"}'
+run 'run after switching to tofu refuses' nonzero -- run "sha256:$D"
+said 'naming the binary' 'tofu'
+check 'and the plan is still in the terraform store' [ -f "$P" ]
+[ "${P%/*}" != "${P%/terraform/*}/terraform" ] && check 'which is the per-binary store' false || check 'which is the per-binary store' true
+check 'and tofu was never called' [ "$(tofu_calls)" = 0 ]
+project_json '{"terraform_binary": "terraform"}'
+run 'run after switching back applies (must remain allowed)' 0 -- run "sha256:$D"
+
+scenario defaultbin
+run 'check without project.json' 0 -- check
+said 'prints binary: terraform' 'binary: terraform'
+project_json '{}'
+run 'an empty overrides block keeps terraform' 0 -- check
+said 'prints binary: terraform' 'binary: terraform'
+
+for mode in plan run check; do
+    scenario "badbin-$mode"
+    project_json '{"terraform_binary": "opentofu"}'
+    if [ "$mode" = run ]; then run "an invalid terraform_binary refuses run" nonzero -- run "sha256:$ZERO64"
+    else run "an invalid terraform_binary refuses $mode" nonzero -- "$mode"; fi
+    said 'naming the key' 'overrides.terraform_binary'
+    check 'and no stub was called' [ -z "$(cat "$STUB_ARGV")" ]
+done
+
+# The reader beside the script: a copy of tf-apply with none is refused where a
+# project.json exists, and runs terraform where there is none (D41).
+scenario noreader
+COPY="$TMPROOT/copy/.claude/bin"; mkdir -p "$COPY"; cp "$RUNNER" "$COPY/tf-apply"
+RUNNER_SAVED="$RUNNER"; RUNNER="$COPY/tf-apply"
+project_json '{}'
+run 'no reader beside the script, with a project.json, refuses' nonzero -- check
+said 'naming the reader' 'render_overrides.py'
+rm -rf "$WORKDIR/.skeleton"
+run 'no reader and no project.json runs terraform' 0 -- check
+said 'as terraform' 'binary: terraform'
+RUNNER="$RUNNER_SAVED"
+mkdir -p "$WORKDIR/.skeleton"; ln -s "$WORKDIR/.skeleton/nowhere.json" "$WORKDIR/.skeleton/project.json"
+run 'a dangling project.json link is read, not taken for absent: refused' nonzero -- check
+unlink "$WORKDIR/.skeleton/project.json"; mkdir "$WORKDIR/.skeleton/project.json"
+run 'a directory at project.json is refused, not taken for absent' nonzero -- check
+rmdir "$WORKDIR/.skeleton/project.json" "$WORKDIR/.skeleton"
+run 'nothing at project.json still runs terraform (must remain allowed)' 0 -- check
+said 'as terraform' 'binary: terraform'
+RUNNER="$COPY/tf-apply"
+RUNNER="$RUNNER_SAVED"
+
+scenario notofu
+project_json '{"terraform_binary": "tofu"}'
+NOTOFU="$TMPROOT/notofu"; mkdir -p "$NOTOFU"; cp "$STUBDIR/terraform" "$NOTOFU/terraform"
+PATH_SAVED="$PATH_STUB"
+SANE=$(printf '%s' "$PATH" | tr ':' '\n' | while read -r d; do [ -x "$d/tofu" ] || printf '%s:' "$d"; done)
+PATH_STUB="$NOTOFU:${SANE%:}"
+run 'tofu picked but not on PATH refuses' nonzero -- plan
+said 'naming it' 'tofu'
+check 'and nothing ran' [ -z "$(cat "$STUB_ARGV")" ]
+PATH_STUB="$PATH_SAVED"
+
+for v in TOFU_CLI_ARGS TOFU_CLI_ARGS_plan TOFU_CLI_ARGS_apply; do
+    scenario "inj$v"; project_json '{"terraform_binary": "tofu"}'; INJECT="$v=-refresh=false"
+    run "$v is refused under tofu" nonzero -- plan
+    said 'naming it' "$v"
+    run "$v is refused on run too" nonzero -- run "sha256:$ZERO64"
+done
+
+# Plans of both binaries are reaped, and so is a plan in the old layout.
+scenario reapboth
+run 'plan under terraform' 0 -- plan
+D=$(digest_of_last); P=$(plan_store "$D"); RK=$(dirname "$(dirname "$P")")
+mkdir -p "$RK/tofu"; cp "$P" "$RK/tofu/old.tfplan"; cp "$P" "$RK/legacy.tfplan"
+NOW=$(date +%s)
+age_to "$RK/tofu/old.tfplan" 25 "$NOW"; age_to "$RK/legacy.tfplan" 25 "$NOW"
+run 'another plan reaps' 0 -- plan
+check 'an expired tofu-store plan is reaped' [ ! -f "$RK/tofu/old.tfplan" ]
+check 'and an old-layout plan too' [ ! -f "$RK/legacy.tfplan" ]
+check 'and the fresh terraform plan survives' [ -f "$P" ]
+
+# The reader's keys, and the allowlist each binary needs.
+KEYLINE=$(python3 -I "$READER" --keys | grep '^terraform_binary')
+check 'render_overrides --keys lists terraform_binary, tab-separated' \
+    [ "$KEYLINE" = "$(printf 'terraform_binary\tterraform\tterraform,tofu\t-')" ]
+SETTINGS="$(dirname "$RUNNER")/../../.skeleton/required-settings.json"
+for b in $(python3 -I "$READER" --keys | awk -F'\t' '$1=="terraform_binary"{print $3}' | tr ',' ' '); do
+    for suffix in 'plan:*' 'validate:*' 'fmt:*' 'init -backend=false' 'output:*' 'show:*'; do
+        check "the terraform module allows $b $suffix" \
+            python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if sys.argv[2] in d["modules"]["terraform"]["permissions"]["allow"] else 1)' "$SETTINGS" "Bash($b $suffix)"
+    done
 done
 
 # --- usage names every mode it accepts ------------------------------------
