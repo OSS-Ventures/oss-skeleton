@@ -189,7 +189,7 @@ ctree deep3 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir deep3 terraform
 PATH="$NOCODEX" chk deep3 --check
 verdict "a .tf one level down is covered by the skeleton's own forms (must remain allowed)" 0 "OK"
 ctree deep4 "$REQ" "$REQ" "" "$REAL_RULES"
-tfdir deep4 node_modules/x/y/z a.tf; tfdir deep4 worktrees/lot/terraform/envs/a b.tf; tfdir deep4 .terraform/m/n/o c.tf
+tfdir deep4 node_modules/x/y/z a.tf; tfdir deep4 worktrees/lot/terraform/envs/a b.tf; tfdir deep4 .worktrees/lot/terraform/envs/a b.tf; tfdir deep4 .terraform/m/n/o c.tf
 PATH="$NOCODEX" chk deep4 --check
 verdict "a .tf under node_modules, .terraform or a lot worktree is no Terraform directory of this project (must remain allowed)" 0 "OK"
 ctree deep6 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir deep6 infra/terraform/modules/net/sub a.tf
@@ -230,6 +230,18 @@ tfdir tofu5 node_modules/x/y/z a.tofu; tfdir tofu5 worktrees/lot/terraform/envs/
 tfdir tofu5 infra/terraform/modules/net/sub d.tofu
 PATH="$NOCODEX" chk tofu5 --check
 verdict "a .tofu under node_modules, .terraform, a lot worktree or a modules directory is no root (must remain allowed)" 0 "OK"
+ctree wt0 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir wt0 .worktrees/x
+PATH="$NOCODEX" chk wt0 --check
+verdict "a .tf under .worktrees/ is no Terraform root (must remain allowed)" 0 "OK"
+ctree wt1 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir wt1 worktrees.bak/x
+PATH="$NOCODEX" chk wt1 --check
+verdict "a look-alike worktrees.bak/ is a real directory: refused (must remain refused)" 1 "worktrees.bak/x"
+ctree wt2 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir wt2 .worktreesX/x
+PATH="$NOCODEX" chk wt2 --check
+verdict "a look-alike .worktreesX/ is a real directory: refused (must remain refused)" 1 ".worktreesX/x"
+ctree wt3 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir wt3 Xworktrees/x
+PATH="$NOCODEX" chk wt3 --check
+verdict "Xworktrees/ does not match the escaped .worktrees name: refused (must remain refused)" 1 "Xworktrees/x"
 # a git tree: only what git knows counts, and a symlinked config is a config
 GITBIN2="$TMP/git-bin"; mkdir -p "$GITBIN2"
 for t in jq bash sed awk grep sort tr cat dirname printf cp mkdir python3 find git; do
@@ -243,6 +255,9 @@ gtree() {  # <name> : a git tree whose .gitignore names data/ and .terragrunt-ca
 gtree git0; mkdir -p "$TMP/git0/data/pg"; tfdir git0 .terragrunt-cache/a/b/c/envs/x; tfdir git0 data/pg/deep/er/z
 PATH="$GITBIN2" chk git0 --check
 verdict "in a git tree, a .tf under an ignored directory (a cache, a volume) is no project root (must remain allowed)" 0 "OK"
+gtree git0w; mkdir -p "$TMP/git0w/.worktrees/lot"; git -C "$TMP/git0w/.worktrees/lot" init -q; tfdir git0w .worktrees/lot/terraform/envs/a
+PATH="$GITBIN2" chk git0w --check
+verdict "in a git tree, an untracked nested repository at .worktrees/lot is opened by the walk and dropped by the filter (must remain allowed)" 0 "OK"
 gtree git1; tfdir git1 infra/terraform/envs/staging
 PATH="$GITBIN2" chk git1 --check
 verdict "in a git tree, a new not-yet-added .tf at an uncovered depth still counts: the ask entry for its path is required" 0 "OK"

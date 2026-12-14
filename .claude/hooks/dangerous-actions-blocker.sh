@@ -704,10 +704,11 @@ if [[ "$TOOL_NAME" == "Edit" || "$TOOL_NAME" == "Write" ]]; then
     # Called only when the name is protected, which is almost never: it forks git
     # and `find`, and a hook pays that on every matching tool call.
     is_in_lot_worktree() {
-        local project_p exempt admin recorded parent_p
+        local project_p exempt admin recorded parent_p name root_ok
+        local -a exempts=()
         project_p=$(cd "$PROJECT_DIR" 2>/dev/null && pwd -P)
         [[ -z "$project_p" ]] && return 1
-        exempt="$project_p/worktrees"
+        for name in "${WORKTREE_DIRS[@]}"; do exempts+=("$project_p/$name"); done
 
         # Step 1 says to run every command from inside the worktree, so the
         # project root can itself be a lot worktree — and then there is no
@@ -715,7 +716,9 @@ if [[ "$TOOL_NAME" == "Edit" || "$TOOL_NAME" == "Write" ]]; then
         # agree, because each alone was forged:
         #
         #   * the **path**, which the agent cannot choose — step 1 puts every lot
-        #     at `<repo>/worktrees/<name>` and forbids anywhere else;
+        #     at `<repo>/worktrees/<name>`, or under `.worktrees/` for a project
+        #     that keeps them there: a closed list of two names (WORKTREE_DIRS),
+        #     never read from a file the agent can write;
         #   * **git**, via a `.git` that is a *file* (a main checkout's is a
         #     directory, and Edit/Write cannot replace a directory) whose admin
         #     dir carries a `gitdir` back-pointer naming this very root.
@@ -725,11 +728,15 @@ if [[ "$TOOL_NAME" == "Edit" || "$TOOL_NAME" == "Write" ]]; then
         # better — one Write of `.git/gitdir` in an ordinary checkout made git's
         # own back-pointer name that checkout, and the root file went from
         # refused to allowed. Both escapes are cases in the suite.
-        if [[ "$project_p" == */worktrees/* && -f "$project_p/.git" ]]; then
+        root_ok=false
+        for name in "${WORKTREE_DIRS[@]}"; do
+            [[ "$project_p" == */"$name"/* ]] && root_ok=true
+        done
+        if $root_ok && [[ -f "$project_p/.git" ]]; then
             admin=$(git -C "$project_p" rev-parse --absolute-git-dir 2>/dev/null)
             if [[ -n "$admin" && -f "$admin/gitdir" ]]; then
                 recorded=$(cd "$(dirname "$(<"$admin/gitdir")")" 2>/dev/null && pwd -P)
-                [[ -n "$recorded" && "$recorded" == "$project_p" ]] && exempt="$project_p"
+                [[ -n "$recorded" && "$recorded" == "$project_p" ]] && exempts=("$project_p")
             fi
         fi
 
@@ -750,12 +757,19 @@ if [[ "$TOOL_NAME" == "Edit" || "$TOOL_NAME" == "Write" ]]; then
         for candidate in "$RAW_FILE_PATH" "$FILE_PATH"; do
             parent_p=$(cd -P "$(dirname "$candidate")" 2>/dev/null && pwd -P)
             [[ -z "$parent_p" || -L "$candidate" ]] && return 1
-            [[ "$parent_p" != "$exempt" && "$parent_p" != "$exempt"/* ]] && return 1
+            root_ok=false
+            for exempt in "${exempts[@]}"; do
+                [[ "$parent_p" == "$exempt" || "$parent_p" == "$exempt"/* ]] && root_ok=true
+            done
+            $root_ok || return 1
             [[ -n "$(find "$candidate" -maxdepth 0 -links +1 2>/dev/null)" ]] && return 1
         done
         return 0
     }
 
+    # The closed list of lot directory names, mirrored by WORKTREE_DIRS in
+    # .claude/bin/allowlist-reach (a test pins the two equal): change both together.
+    WORKTREE_DIRS=(worktrees .worktrees)
     # Secret-bearing files are read, never written, by an agent.
     PROTECTED_FILES=(
         ".env" ".env.local" ".env.production" ".env.staging" ".env.development"
@@ -789,7 +803,7 @@ if [[ "$TOOL_NAME" == "Edit" || "$TOOL_NAME" == "Write" ]]; then
         if [[ "$FILENAME_LC" == "$protected" ]] && ! is_in_lot_worktree; then
             echo "BLOCKED: editing '$FILENAME' is forbidden — it carries secrets." >&2
             echo "Change the example/template file instead, and ask the human to apply it." >&2
-            echo "A lot's own copy under <repo>/worktrees/<name>/ is writable (AGENTS.md step 1) — but only in a real worktree, with the parent directory already there, and never through a link." >&2
+            echo "A lot's own copy under <repo>/worktrees/<name>/ or <repo>/.worktrees/<name>/ is writable (AGENTS.md step 1) — but only in a real worktree, with the parent directory already there, and never through a link." >&2
             exit 2
         fi
     done
