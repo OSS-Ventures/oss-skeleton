@@ -83,7 +83,8 @@
 # deletes its active files only with `--retire module-<slug>`, and never one
 # edited here. `--preview` runs the whole preflight, prints what the sync
 # would write, withhold, retire and remove from the settings, and stops before
-# the first write. Without .skeleton/features none of this runs.
+# the first write. An owned docs/*.md carrying a module line tag is composed the
+# same way (`features compose-doc`) before it is stamped. Without .skeleton/features none of this runs.
 #
 # AGENTS.md is the one file with two owners. Everything between the
 # `<!-- skeleton:begin` and `<!-- skeleton:end` lines is the skeleton's and is
@@ -934,6 +935,17 @@ then sync again with: --features-from <that file>   (the /skeleton-sync skill as
         || die "$PROJECT_JSON: the selected modules could not be read — nothing was written:
 $(cat "$GEN/fsel")"
     FEATURES_STAMP=$(features_stamp "$FEATURES_CLI" "$CONFIG") || die "could not stamp the module selection"
+    # An owned doc carrying a module line tag is composed here, in the scratch tree, so the stamps, the
+    # preview, the staging and the lock all read the composed bytes (docs/sync.md § Modules).
+    for f in ${OWNED[@]+"${OWNED[@]}"}; do
+        case "$f" in docs/*.md) ;; *) continue ;; esac
+        [ -f "$TREE/$f" ] || continue
+        grep -Eq ' <!-- module:[!a-z0-9+-]+ -->[[:space:]]*$' "$TREE/$f" || continue
+        features "$FEATURES_CLI" compose-doc --config "$CONFIG" "$TREE/$f" >"$GEN/composed-doc" 2>"$GEN/fcompose" \
+            || die "$f: the doc could not be composed for the module selection — nothing was written:
+$(cat "$GEN/fcompose")"
+        cat "$GEN/composed-doc" > "$TREE/$f" || die "$f: the composed doc could not be written to the scratch tree — nothing was written"
+    done
     while IFS= read -r slug; do
         [ -n "$slug" ] || continue
         in_list "$slug" $FEATURES_ON || FEATURES_OFF+=("$slug")

@@ -315,6 +315,58 @@ with_features '"alpha": [false, 1], "beta": [true, 1], "gamma": [true, 1]'
 feat suites --config "$CFG" -- "bash b/beta.sh"
 check "suites on an invalid selection prints nothing and fails" '[ "$rc" -eq 1 ] && [ ! -s "$TMP/out" ]'
 
+# --- compose-doc: an owned doc composed by module, each refusal beside the input that must stay allowed ----------
+DOC=$TMP/doc.md
+compose() { feat compose-doc --config "$CFG" "$DOC"; }
+with_features '"alpha": [true, 1], "beta": [true, 1], "gamma": [false, 1]'
+printf '| a |\n| g | <!-- module:gamma -->\n' > "$DOC"; compose
+check "compose-doc drops a line tagged with an off module" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "| a |" ]'
+with_features '"alpha": [true, 1], "beta": [true, 1], "gamma": [true, 1]'
+compose
+check "compose-doc keeps a line tagged with an on module, the tag stripped (must remain allowed)" \
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$(printf "| a |\n| g |")" ]'
+with_features '"alpha": [true, 1], "beta": [true, 1], "gamma": [false, 1]'
+printf 'k <!-- module:alpha+!gamma -->\nd <!-- module:alpha+gamma -->\n' > "$DOC"; compose
+check "compose-doc reads a full EXPR, not only a slug" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "k" ]'
+config '{"version": 3, "toolchain": {"profiles": {"base": []}}}'
+printf 'g <!-- module:gamma -->\nk <!-- module:core -->\n' > "$DOC"; compose
+check "compose-doc with no features block keeps every tagged line, tags stripped" \
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$(printf "g\nk")" ]'
+with_features '"alpha": [true, 1], "beta": [true, 1], "gamma": [false, 1]'
+printf 'plain\r\ncrlf g <!-- module:gamma -->\r\nkept <!-- module:alpha -->\r\nlast' > "$DOC"; compose
+printf 'plain\r\nkept\r\nlast' > "$TMP/want"
+check "compose-doc keeps an untagged line, a CRLF ending and a last line with no newline byte for byte (must remain allowed)" \
+    '[ "$rc" -eq 0 ] && cmp -s "$TMP/out" "$TMP/want"'
+printf '```\nx <!-- module:gamma -->\n```\ny <!-- module:gamma -->\n' > "$DOC"; compose
+printf '```\nx <!-- module:gamma -->\n```\n' > "$TMP/want"
+check "compose-doc keeps a fenced tagged line byte for byte (must remain allowed)" '[ "$rc" -eq 0 ] && cmp -s "$TMP/out" "$TMP/want"'
+printf '~~~\nx <!-- module:gamma -->\n~~~\n   ```\ni <!-- module:gamma -->\n   ```\n````md\n```\nm <!-- module:gamma -->\n```\n````\ny <!-- module:gamma -->\n' > "$DOC"; compose
+printf '~~~\nx <!-- module:gamma -->\n~~~\n   ```\ni <!-- module:gamma -->\n   ```\n````md\n```\nm <!-- module:gamma -->\n```\n````\n' > "$TMP/want"
+check "compose-doc keeps tilde, indented and four-backtick fenced lines byte for byte, an inner shorter fence included (must remain allowed)" '[ "$rc" -eq 0 ] && cmp -s "$TMP/out" "$TMP/want"'
+printf 'see `<!-- rule:<id> -->` and `<!-- module:gamma -->` here\n' > "$DOC"; compose
+check "compose-doc keeps a backticked marker mid-line (must remain allowed)" '[ "$rc" -eq 0 ] && cmp -s "$TMP/out" "$DOC"'
+refused() {  # refused <name> <doc content> [<line>] — exit 1, nothing on stdout, file:line on stderr
+    printf '%s\n' "$2" > "$DOC"; compose
+    local line=${3:-1}
+    check "compose-doc refuses $1" '[ "$rc" -eq 1 ] && [ ! -s "$TMP/out" ] && grep -qF "$DOC:'"$line"':" "$TMP/err"'
+}
+refused "a rule marker mid-line" 'text <!-- rule:r-alpha --> more'
+refused "a whole-line module region marker" '<!-- module:gamma -->'
+refused "a whole-line region close" '<!-- /module -->'
+refused "a bare module marker mid-line" 'text <!-- module:gamma --> more'
+refused "a tag naming a slug the catalogue does not hold" "$(printf 'ok\nrow <!-- module:zeta -->')" 2
+refused "a tag that holds for no selection (!core)" 'row <!-- module:!core -->'
+refused "a tag that holds for no selection (a slug both on and off)" 'row <!-- module:gamma+!gamma -->'
+printf 'a\n\xff\n' > "$DOC"; compose
+check "compose-doc refuses a non-UTF-8 file" '[ "$rc" -eq 1 ] && [ ! -s "$TMP/out" ]'
+feat compose-doc --config "$CFG" "$TMP/absent.md"
+check "compose-doc refuses an unreadable file" '[ "$rc" -eq 1 ] && [ ! -s "$TMP/out" ]'
+python3 -I "$FEATURES" compose-doc --catalogue "$CAT" >/dev/null 2>&1; rc=$?
+check "compose-doc with no file is a usage error, exit 2" '[ "$rc" -eq 2 ]'
+with_features '"alpha": [false, 1], "beta": [true, 1], "gamma": [true, 1]'
+printf 'g <!-- module:gamma -->\n' > "$DOC"; compose
+check "compose-doc on an invalid selection prints nothing and refuses" '[ "$rc" -eq 1 ] && [ ! -s "$TMP/out" ] && grep -qF "requires" "$TMP/err"'
+
 # --- verify: the catalogue against the manifest's expanded paths -----------------------
 feat verify
 check "verify accepts the fixture catalogue" '[ "$rc" -eq 0 ]'
