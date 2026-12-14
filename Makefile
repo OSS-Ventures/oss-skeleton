@@ -105,6 +105,7 @@ coverage:
 ## A filled one fails when the terraform CLI is absent, never warns: a warning exits 0, so CI's
 ## job and Maestro's gate would report green over a check that never ran.
 iac:
-# command -v terraform >/dev/null || { echo "terraform missing" >&2; exit 1; }; terraform fmt -check -recursive terraform
-#   (name the config directory: from the root, -recursive also walks worktrees/)
+# bin=$$(python3 -I .skeleton/render_overrides.py --get terraform_binary .skeleton/project.json); command -v "$$bin" >/dev/null || { echo "$$bin missing" >&2; exit 1; }; "$$bin" fmt -check -recursive terraform
+#   (the binary is overrides.terraform_binary, terraform when absent; name the config directory: from the root,
+#   -recursive also walks both lot directories, worktrees/ and .worktrees/)
 	$(call todo,<terraform fmt -check -recursive, failing when the CLI is missing — or delete this target>)

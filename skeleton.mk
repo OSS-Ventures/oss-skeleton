@@ -251,7 +251,7 @@ DOCTOR_MAESTRO_CONFIG = python3 .github/scripts/maestro-config-check --doctor ||
 DOCTOR_SPEC_CHECK = python3 .github/scripts/spec-check --doctor || fail=1;
 DOCTOR_CODEX = .claude/bin/codex-run check >/dev/null 2>&1 || { echo "✗ codex: $$(.claude/bin/codex-run check 2>&1 | tail -1) — codex-run and the plan gate cannot run (docs/codex.md § The version floor)"; fail=1; };
 DOCTOR_CODEGRAPH = [ -d .codegraph ] || echo "· codegraph init not run — pipeline step 0 falls back to grep";
-DOCTOR_TERRAFORM = .claude/bin/tf-apply check >/dev/null 2>&1 || echo "· terraform or a sha256 tool missing — § Applying cannot run here";
+DOCTOR_TERRAFORM = .claude/bin/tf-apply check >/dev/null 2>&1 || echo "· terraform: $$(.claude/bin/tf-apply check 2>&1 | tail -1) — § Applying cannot run here";
 DOCTOR_FLAKE = [ -z "$(FLAKE_PROBLEM)" ] || echo "· flake check: $(FLAKE_PROBLEM) — CI's flake check skips until it is";
 DOCTOR_ECC = [ -d "$$HOME/.claude/rules/ecc" ] || echo "· ECC not installed — recommended, AGENTS.md § Install ECC";
 # A project.json the renderer refuses (a v1 or v2 file with its hand edit, any other invalid file), in the renderer's own words.

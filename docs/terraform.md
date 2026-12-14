@@ -143,6 +143,15 @@ file could occupy; `run sha256:<…>` names the plan. So `plan` prints
 `terraform show` and the plan's digest, and the human confirms the command
 carrying that digest.
 
+**The binary is `overrides.terraform_binary`** in `.skeleton/project.json`: `terraform`, the default,
+or `tofu`. The launcher reads it through `.skeleton/render_overrides.py`, beside it, and runs the
+picked binary for `plan`, `show`, `apply` and `version` with the same arguments. With no
+`project.json` it runs `terraform`; a block that cannot be read, a missing reader or a binary not on
+PATH stops it, naming why. `check` prints `binary: <name>`. Plans are kept per binary, under
+`<store>/plans/<root key>/<binary>/`, so a plan made by one is never found by the other: a `run`
+after the key changed refuses, and the plan stays where it was. The reap covers both stores and any
+plan from the earlier, unkeyed layout, after a day; such a plan is planned again, never migrated.
+
 `run` **moves** the plan into a directory made for that run alone, and that one
 move does three jobs: `mv` is atomic, so exactly one concurrent caller wins it;
 the source is gone, so nothing can rewrite the file between the hash and the
@@ -151,12 +160,12 @@ command. It then re-hashes what it moved and refuses if the digest changed.
 
 ## What it refuses
 
-**Both paths refuse `TF_CLI_ARGS*`** — those inject flags the approved command
+**Both paths refuse `TF_CLI_ARGS*` and `TOFU_CLI_ARGS*`** — those inject flags the approved command
 never showed. Terraform does not reject them on a saved-plan apply — each of
 `-refresh=false`, `-target`, `-replace`, `-destroy` and `-lock=false` was
 measured applying a saved plan without complaint on v1.15.5, and `-target` was
 measured being *ignored* (both resources created) — so nothing downstream would
-catch an injected flag. **`run` also refuses any argument after the digest**,
+catch an injected flag. Whether OpenTofu reads `TOFU_CLI_ARGS*` is unverified; refusing them fails closed. **`run` also refuses any argument after the digest**,
 for the same reason in miniature — the dialog shows every token of the
 command, and reading one of them while obeying the rest is the failure this
 launcher exists to prevent.

@@ -47,7 +47,7 @@ own.
 | `init` | The allowlist grants only the exact `terraform init -backend=false` (and `tofu init -backend=false`), and Codex no `init` at all; a bare `init`, which reaches the backend, and every other flag prompt. `-migrate-state`, `-reconfigure` and `-force-copy` re-point or copy state — confirm the exact target with the human first, like `state rm/mv/push`. Terraform's own error text on a changed backend tells you to run two of them |
 | `validate` | Free of consequence, not of cost: needs `terraform init -backend=false` (`tofu` likewise), which downloads providers but needs no backend |
 | `plan` | Needs `init` with the backend, so it reaches the backend and its credentials. Run it before proposing any change |
-| `apply` | **Only through `.claude/bin/tf-apply`** — you plan, the human confirms the digest, you run it. § Applying |
+| `apply` | **Only through `.claude/bin/tf-apply`** — you plan, the human confirms the digest, you run it. § Applying. The binary is `overrides.terraform_binary` of `.skeleton/project.json`, `terraform` or `tofu`, and the launcher runs the picked one with the same arguments; a refused block stops it |
 | `destroy`, `state rm/mv/push` | Confirm the exact target with the human first, then run |
 
 Only `fmt` belongs in the gate (`docs/terraform.md` § Only `fmt` in the gate).
@@ -70,6 +70,10 @@ A config three levels down (`terraform/envs/<env>/`) uses `../../../.claude/bin/
 already asks for it. Any other depth owes its own ask entry and Codex prompt rule:
 `allowlist-reach --check`, in `make harness`, finds each directory that holds a `*.tf`, `*.tf.json`, `*.tofu` or `*.tofu.json` and says what is
 missing (`docs/guards.md`).
+
+Each plan is kept per binary: a plan made by `terraform` is never found by a `run` under `tofu`, so
+switching the key between the two refuses instead of applying across binaries. Both `TF_CLI_ARGS*` and
+`TOFU_CLI_ARGS*` are refused.
 
 Before asking for the confirmation, report every destroy and every replace by name
 (the rule: `AGENTS.md` § Applying) — a count ("2 to destroy") is not what the human is agreeing to.
