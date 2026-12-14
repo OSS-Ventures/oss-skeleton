@@ -528,6 +528,32 @@ run overrides --ledger "$TMP/led.tsv" "$TMP/o-wrap2"
 check "a plain wrapped continuation stays allowed (must remain allowed)" \
     '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
 
+# A fence is read inside the field; an earlier field's fence never bleeds in.
+ov_refuses o-bleed locked locked-one '- **Setup**: run' '    ```sh' '- **Rule overrides**:' '  - `locked-one`: x'
+ov o-bleed2 '- **Setup**: run' '' '        ```' '- **Rule overrides**:' '  - `locked-one`: real' '' '```md' '  - `explicit-staging`: example only' '```'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-bleed2"
+check "a deep-indented fence line of an earlier field neither hides the field nor counts a later example" \
+    '[ $rc -eq 2 ] && grep -qF -- "$TMP/o-bleed2: locked-one: locked" "$TMP/err" && ! grep -q explicit-staging "$TMP/err"'
+ov o-bleed3 '- **Setup**: run' '    ```sh' '- **Rule overrides**:' '  - `explicit-staging`: a'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-bleed3"
+check "an open fence of an earlier field leaves the field's entry read (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+ov o-deepfence '- **Rule overrides**:' '  - `explicit-staging`: a' '        ```' '  - `locked-one`: b'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-deepfence"
+check "a fence indented past the content column is prose, so the entry after it is read" \
+    '[ $rc -eq 2 ] && grep -qF -- "$TMP/o-deepfence: locked-one: locked" "$TMP/err"'
+
+# Every entry-shaped line out of place is malformed, whatever its marker.
+ov o-flat-star '- **Rule overrides**:' '* `locked-one`: x'
+ov o-nest-star '- **Rule overrides**:' '  - `explicit-staging`: a' '    * `locked-one`: b'
+ov o-flat-after '- **Rule overrides**:' '  - `explicit-staging`: a' '- `locked-one`: x'
+ov o-inline-text '- **Rule overrides** (see docs): `locked-one`: x' '  - `explicit-staging`: a'
+for shape in o-flat-star:7 o-nest-star:8 o-flat-after:8 o-inline-text:6; do
+    run overrides --ledger "$TMP/led.tsv" "$TMP/${shape%%:*}"
+    check "${shape%%:*}: an out-of-place entry-shaped line is malformed" \
+        '[ $rc -eq 2 ] && grep -qF -- "$TMP/${shape%%:*}: ${shape##*:}: malformed" "$TMP/err"'
+done
+
 run check --catalogue "$ROOT/.skeleton/catalogue.json" --ledger "$ROOT/.skeleton/rules.tsv" "$ROOT/AGENTS.md"
 check "the skeleton's own AGENTS.md checks clean against the ledger (must remain allowed)" '[ $rc -eq 0 ]'
 run overrides --ledger "$ROOT/.skeleton/rules.tsv" "$ROOT/AGENTS.md"

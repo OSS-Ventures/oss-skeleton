@@ -107,7 +107,12 @@ PROJECT_FIELDS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", 
 OVERRIDES_FIELD = "Rule overrides"
 OVERRIDE_ENTRY = re.compile(r"^\s*-\s+`([^`\s]+)`:\s*(.*)$")
 # An entry written on the head line itself, after the field name, with or without a marker.
-INLINE_ENTRY = re.compile(r"\*\*:?\s*(?:[-*+]\s+)?`[^`\s]+`:(?:\s|$)")
+# The first backtick of the head line, if it opens an id followed by a colon.
+INLINE_ENTRY = re.compile(r"\*\*[^`]*?(?:(?:[-*+]|\d+[.)])\s+)?`[^`\s]+`:(?:\s|$)")
+# Any list marker, a backticked id, a colon: an entry's shape, whatever its marker or indent.
+ENTRY_SHAPE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+`[^`\s]+`:")
+FENCE_SLACK = 3  # a fence sits up to this many columns past its list item's content column
+ITEM_CONTENT = 2  # the content column of a `- ` bullet, past its indent
 OVERRIDABLE = "overridable"
 LEDGER_OVERRIDE_FIELD = 7
 LEDGER_DELIVERY_FIELD = 3
@@ -432,15 +437,41 @@ class SourceLines:
         return self.lines
 
 
+def field_lines(following, base):
+    """(line, kind) for each live line of a field headed at indent `base`: kind
+    "flat" for an entry-shaped line at or below the head's indent, else "body".
+    A fence is judged against the head item's content column (up to FENCE_SLACK
+    columns past it); lines in it are skipped. A line at or below the head's
+    indent ends the field and closes any fence opened inside it."""
+    low, high = base + 1, base + ITEM_CONTENT + FENCE_SLACK
+    delimiter = None
+    for text in following:
+        if not text.strip():
+            continue
+        indent = indent_of(text)
+        if indent <= base:
+            if delimiter is None and ENTRY_SHAPE.match(text):
+                yield text, "flat"
+                continue
+            return
+        match = FENCE.match(text.strip()) if low <= indent <= high else None
+        if delimiter is not None:
+            delimiter = None if match and match.group(1) == delimiter else delimiter
+        elif match:
+            delimiter = match.group(1)
+        else:
+            yield text, "body"
+
+
 def override_entries(lines, path):
     """([(line number, id, text)], [fault]) of § Project's Rule overrides field.
 
     A head is a `- **Rule overrides**` bullet outside a fence (FENCE, ``` or ~~~);
     a second head is a `duplicate field`. The field runs to the first non-blank
     line not indented under it (a fence opening there ends it), so a blank line
-    inside it does not end it. The first list item under the head fixes the
+    inside it does not end it; a fence under it is read from the head on (field_lines). The first list item under the head fixes the
     entries' indent; a list item there (`-`, `*`, `+`, `1.` or `1)`) must read
-    `- `<id>`: <rule>` or it is `malformed`; a deeper line, or a line that is no
+    `- `<id>`: <rule>` or it is `malformed`, as is any entry-shaped line (ENTRY_SHAPE) out of place; a deeper line, or a line that is no
     list item, is the text of the entry above (before the first entry, of the
     field itself, and ignored)."""
     fields = project_fields()
@@ -460,23 +491,14 @@ def override_entries(lines, path):
     base, first = indent_of(project[heads[0]]), None
     if INLINE_ENTRY.search(project[heads[0]]):
         faults.append(f"{path}: {project[heads[0]].number}: malformed")
-    # Under the head a fence sits inside a list item, as deep as the item's content.
-    inner = fence_states([text.lstrip() for text in project])
-    for offset, text in enumerate(project[heads[0] + 1:], heads[0] + 1):
-        state = inner[offset]
-        if state in ("in", "close") or not text.strip():
-            continue
-        if indent_of(text) <= base:
-            if first is None and state is None and OVERRIDE_ENTRY.match(text):
-                faults.append(f"{path}: {text.number}: malformed")  # flat entry, outside the slot
-                continue
-            break
-        if state == "open":
+    for text, kind in field_lines(project[heads[0] + 1:], base):
+        if kind == "flat":
+            faults.append(f"{path}: {text.number}: malformed")  # flat entry, outside the slot
             continue
         item = LIST_ITEM.match(text)
         first = indent_of(text) if item and first is None else first
         if not item or indent_of(text) > first:
-            if item and OVERRIDE_ENTRY.match(text):
+            if ENTRY_SHAPE.match(text):
                 faults.append(f"{path}: {text.number}: malformed")  # nested entry
             elif entries:
                 entries[-1][2].append(text.strip())
