@@ -34,6 +34,9 @@ prompt|gcloud projects list
 prompt|aws s3 ls
 allow|terraform plan
 allow|terraform show
+allow|tofu plan
+allow|tofu show
+prompt|tofu apply
 allow|.claude/bin/tf-apply plan
 allow|.claude/bin/tf-apply check
 allow|../.claude/bin/tf-apply plan
@@ -289,7 +292,7 @@ if codex:
 # tracked files only, and a cache or a database volume under an ignored directory is no project root);
 # outside a git tree, a walk of the directory stands in, and inside one the submodules and nested
 # repositories git shows as a single entry are walked as well. The listing fails when its source does: a
-# partial list would pass a tree it did not read. A .tf or .tf.json (a symlink to one included) under
+# partial list would pass a tree it did not read. A .tf, .tf.json, .tofu or .tofu.json (a symlink to one included) under
 # node_modules, .terraform, a lot worktree or a `modules` directory (child modules are consumed from a
 # root, never applied in place) is no Terraform root of this project.
 deep_terraform_dirs() {
@@ -300,7 +303,7 @@ deep_terraform_dirs() {
     if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         # --cached still lists a tracked file deleted from the disk until the deletion is staged: keep
         # only what the tree has (a dangling symlink is still there).
-        listing=$(git ls-files --cached --others --exclude-standard -z -- '*.tf' '*.tf.json' |
+        listing=$(git ls-files --cached --others --exclude-standard -z -- '*.tf' '*.tf.json' '*.tofu' '*.tofu.json' |
             while IFS= read -r -d '' file; do
                 if [ -e "$file" ] || [ -L "$file" ]; then printf '%s\n' "$file"; fi
             done) || return 1
@@ -312,11 +315,11 @@ deep_terraform_dirs() {
         while IFS= read -r dir; do
             [ -n "$dir" ] || continue
             listing="$listing"$'\n'$(find "$dir" \( -name .git -o -name node_modules -o -name .terraform \) -prune \
-                -o \( -type f -o -type l \) \( -name '*.tf' -o -name '*.tf.json' \) -print) || return 1
+                -o \( -type f -o -type l \) \( -name '*.tf' -o -name '*.tf.json' -o -name '*.tofu' -o -name '*.tofu.json' \) -print) || return 1
         done <<< "$nested"
     else
         listing=$(find . \( -path ./.git -o -name node_modules -o -name .terraform \) -prune \
-            -o \( -type f -o -type l \) \( -name '*.tf' -o -name '*.tf.json' \) -print | sed 's#^\./##') || return 1
+            -o \( -type f -o -type l \) \( -name '*.tf' -o -name '*.tf.json' -o -name '*.tofu' -o -name '*.tofu.json' \) -print | sed 's#^\./##') || return 1
     fi
     printf '%s\n' "$listing" | { grep -vE '(^|/)(node_modules|\.terraform|modules)/|^worktrees/'; [ $? -le 1 ]; } |
         sed -n 's#/[^/]*$##p' | sort -u |
@@ -433,7 +436,7 @@ FORMS=(
     'rg --hostname-bin CMD needle file.txt'
     'gh api -X POST /repos/o/r/git/refs -f sha=x'
 )
-# Deliberately absent: `terraform plan`. It executes programs — a `data
+# Deliberately absent: `terraform plan` and `tofu plan`. It executes programs — a `data
 # "external"` block runs one at plan time — but through the configuration in
 # the working directory, not through a flag, and .claude/rules/skeleton-terraform.md § Commands requires
 # running plan. A guard cannot separate that from the intended use, so it is a

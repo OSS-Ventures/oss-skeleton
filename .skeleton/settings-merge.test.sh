@@ -762,13 +762,14 @@ d = json.load(open(sys.argv[1]))
 m = d["modules"]
 allow = lambda s: m[s].get("permissions", {}).get("allow", [])
 hooks = lambda s: [h["command"] for rs in m[s].get("hooks", {}).values() for r in rs for h in r["hooks"]]
-module_prefixes = ("mcp__", "Bash(terraform", "Bash(.claude/bin/tf-apply", "Bash(../.claude/bin/tf-apply",
+module_prefixes = ("mcp__", "Bash(terraform", "Bash(tofu", "Bash(.claude/bin/tf-apply", "Bash(../.claude/bin/tf-apply",
                    "Bash(.claude/bin/codex-run")
 ok = (set(m) == {"codex", "guards", "terraform", "codegraph"}
       and allow("codex") == ["Bash(.claude/bin/codex-run:*)"]
       and len(hooks("codex")) == 1 and "plan-challenge-gate" in hooks("codex")[0]
       and allow("guards") == [] and len(hooks("guards")) == 2
-      and len(allow("terraform")) == 10 and not hooks("terraform")
+      and len(allow("terraform")) == 16 and not hooks("terraform")
+      and [e for e in allow("terraform") if e.startswith("Bash(tofu init")] == ["Bash(tofu init -backend=false)"]
       and len(allow("codegraph")) == 8 and all(e.startswith("mcp__codegraph__") for e in allow("codegraph"))
       and "hooks" not in d
       and not any(e.startswith(module_prefixes) for e in d["permissions"]["allow"]))
@@ -797,8 +798,8 @@ ok = (out["permissions"]["allow"] == [e for e in real["permissions"]["allow"] if
 sys.exit(0 if ok else 1)
 PY
 run --features "" "$REQ" "$REAL"
-check "the real settings with every module off lose the 19 module allow entries and the 3 hooks, nothing else" \
-    '[ "$rc" -eq 0 ] && [ "$(grep -c "is off)" "$TMP/err")" -eq 22 ] && python3 "$TMP/real-off.py" "$REAL" "$TMP/out" "$REQ"'
+check "the real settings with every module off lose the 25 module allow entries and the 3 hooks, nothing else" \
+    '[ "$rc" -eq 0 ] && [ "$(grep -c "is off)" "$TMP/err")" -eq 28 ] && python3 "$TMP/real-off.py" "$REAL" "$TMP/out" "$REQ"'
 cp "$TMP/out" "$TMP/real-none.json"
 # A project's settings carry hooks of their own: those are not a module's, and stay.
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d.setdefault("hooks",{}).setdefault("PreToolUse",[]).append({"matcher":"Bash","hooks":[{"type":"command","command":"${CLAUDE_PROJECT_DIR}/.claude/hooks/project-own.sh"}]}); json.dump(d,open(sys.argv[2],"w"))' "$REAL" "$TMP/real-own.json"

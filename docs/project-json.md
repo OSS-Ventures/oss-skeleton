@@ -866,8 +866,8 @@ manifest entry but a `skeleton-only` one (never shipped, so in a project only th
 `<dir>/__init__.py` one level down (a planted `json.py` or `json/` shadows a module for
 the harness's non-isolated Python); a `Makefile`,
 `GNUmakefile`, `makefile` or `.gitattributes` at any depth (an eol rule rewrites
-every harness file); and any `*.mk`, `*.tf` or `*.tf.json`, since
-`allowlist-reach --check` reads every `*.tf`, nested repositories included. A path
+every harness file); and any `*.mk`, `*.tf`, `*.tf.json`, `*.tofu` or `*.tofu.json`, since
+`allowlist-reach --check` reads every Terraform and OpenTofu root, nested repositories included. A path
 outside printable ASCII or not normalised is an input. Matching is ASCII
 case-folded. `gate.harness_inputs` adds to it: at most 32 globs in the
 `skip_paths` grammar (a literal first segment, anchored, no repeat), protected

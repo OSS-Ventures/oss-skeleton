@@ -75,6 +75,9 @@ check "a Makefile at any depth, any of its spellings, is an input" \
 check "a *.mk at any depth is an input" "input a/b/c.mk && input rules.mk"
 check "a *.tf and a *.tf.json at any depth are inputs" \
     "input infra/x/main.tf && input x.tf.json && input a/b/c/d.tf && input a/b/c.tf.json"
+check "a *.tofu and a *.tofu.json at any depth are inputs" \
+    "input infra/terraform/envs/prod/main.tofu && input x.tofu.json && input a/b/c/d.tofu"
+check "a lookalike of the OpenTofu suffix is not an input" "allowed src/x.tofux && allowed docs/tofu.md"
 check "the .agents and .codex trees are inputs" "input .agents/skills/x/SKILL.md && input .codex/config.toml"
 check "an entry named like a prefix with no slash (.github as a file) is an input" "input .github"
 check "a lookalike basename is not an input (Makefile.md? no; Makefiles, x.tfx)" \

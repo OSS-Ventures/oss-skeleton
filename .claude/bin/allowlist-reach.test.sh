@@ -149,6 +149,15 @@ ctree real0 "$REQ" "$REQ" "" "$REAL_RULES"
 PATH="$NOCODEX" chk real0 --check
 verdict "without codex, the skeleton's rules file passes" 0 "OK"
 
+# OpenTofu's read commands are allowed by the same rule lines as terraform's: the shipped rules are probed
+# for them, and the plan line rewritten back to terraform alone is refused.
+sed 's/\[\["terraform", "tofu"\], "plan"\]/["terraform", "plan"]/' "$REAL_RULES" > "$TMP/no-tofu.rules"
+ctree notofu "$REQ" "$REQ" "" "$TMP/no-tofu.rules"
+PATH="$NOCODEX" chk notofu --check
+verdict "rules without the tofu alternative on the plan line are refused" 1 "'tofu plan' is none, want allow"
+PATH="$NOCODEX" chk real0 --check
+verdict "  …while the shipped rules, probed for tofu plan, tofu show and tofu apply, pass (must remain allowed)" 0 "OK"
+
 # The skeleton names `../../../` (the documented `terraform/envs/<env>`), `../` and `./`; any other depth is
 # the project's, and the probes follow the tree: the project owes that form an ask entry and a prompt rule.
 echo "allowlist-reach --check: Terraform directories, by depth"
@@ -199,6 +208,28 @@ verdict "a root written as .tf.json counts as Terraform" 1 "infra/terraform/envs
 ctree deep10 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir deep10 "infra/terraform/envs/my env"
 PATH="$NOCODEX" chk deep10 --check
 verdict "a directory name with a space is named whole, and its prefix is the real one" 1 "infra/terraform/envs/my env holds Terraform and reaches tf-apply as ../../../../.claude/bin/tf-apply"
+# OpenTofu roots: *.tofu and *.tofu.json count wherever *.tf and *.tf.json do
+ctree tofu0 "$REQ" "$ASK3" "" "$REAL_RULES"; tfdir tofu0 terraform/envs/prod main.tofu
+PATH="$NOCODEX" chk tofu0 --check
+verdict "a .tofu at the documented terraform/envs/<env> passes on the skeleton's own forms" 0 "OK"
+ctree tofu1 "$REQ" "$ASK3" "" "$REAL_RULES"; tfdir tofu1 infra/terraform/envs/prod main.tofu
+PATH="$NOCODEX" chk tofu1 --check
+verdict "a .tofu four levels down with only the depth-3 entry is refused, naming the tf-apply path" 1 "$D4"
+verdict "  …naming the directory" 1 "infra/terraform/envs/prod"
+ctree tofu2 "$REQ" "$ASK3" "" "$REAL_RULES"; tfdir tofu2 infra/terraform/envs/prod main.tofu.json
+PATH="$NOCODEX" chk tofu2 --check
+verdict "a .tofu.json four levels down is refused, naming the directory" 1 "infra/terraform/envs/prod"
+ctree tofu3 "$REQ" "$ASK4" "" "$TMP/deep4.rules"; tfdir tofu3 infra/terraform/envs/prod main.tofu
+PATH="$NOCODEX" chk tofu3 --check
+verdict "a .tofu with the depth-4 ask entry and prompt rule passes (must remain allowed)" 0 "OK"
+ctree tofu4 "$REQ" "$ASK4" "" "$TMP/deep4.rules"; tfdir tofu4 infra/terraform/envs/prod main.tofu.json
+PATH="$NOCODEX" chk tofu4 --check
+verdict "  …and so does a .tofu.json (must remain allowed)" 0 "OK"
+ctree tofu5 "$REQ" "$REQ" "" "$REAL_RULES"
+tfdir tofu5 node_modules/x/y/z a.tofu; tfdir tofu5 worktrees/lot/terraform/envs/a b.tofu; tfdir tofu5 .terraform/m/n/o c.tofu
+tfdir tofu5 infra/terraform/modules/net/sub d.tofu
+PATH="$NOCODEX" chk tofu5 --check
+verdict "a .tofu under node_modules, .terraform, a lot worktree or a modules directory is no root (must remain allowed)" 0 "OK"
 # a git tree: only what git knows counts, and a symlinked config is a config
 GITBIN2="$TMP/git-bin"; mkdir -p "$GITBIN2"
 for t in jq bash sed awk grep sort tr cat dirname printf cp mkdir python3 find git; do
@@ -226,6 +257,13 @@ verdict "a tracked .tf at an uncovered depth is refused without its ask entry" 1
 gtree git4; tfdir git4 infra/terraform/envs/prod; git -C "$TMP/git4" add -A
 PATH="$GITBIN2" chk git4 --check
 verdict "  …and passes with the entry and the rule (must remain allowed)" 0 "OK"
+gtree git5 ; tfdir git5 infra/terraform/envs/prod main.tofu; git -C "$TMP/git5" add -A
+ctree git6 "$REQ" "$ASK3" "" "$REAL_RULES"; git -C "$TMP/git6" init -q; tfdir git6 infra/terraform/envs/prod main.tofu
+git -C "$TMP/git6" add -A
+PATH="$GITBIN2" chk git6 --check
+verdict "a tracked .tofu at an uncovered depth is refused without its ask entry" 1 "infra/terraform/envs/prod"
+PATH="$GITBIN2" chk git5 --check
+verdict "  …and passes with the entry and the rule (must remain allowed)" 0 "OK"
 # a tracked root deleted from the disk, not yet staged: git still lists it, the tree no longer has it
 ctree gone1 "$REQ" "$ASK3" "" "$REAL_RULES"; git -C "$TMP/gone1" init -q; tfdir gone1 infra/terraform/envs/prod
 git -C "$TMP/gone1" add -A
@@ -250,6 +288,10 @@ ctree nest0 "$REQ" "$ASK3" "" "$REAL_RULES"; git -C "$TMP/nest0" init -q
 mkdir -p "$TMP/nest0/ops/live"; git -C "$TMP/nest0/ops/live" init -q; tfdir nest0 ops/live/envs/prod
 PATH="$GITBIN2" chk nest0 --check
 verdict "a Terraform root inside an untracked nested repository is read too" 1 "ops/live/envs/prod"
+ctree nest1 "$REQ" "$ASK3" "" "$REAL_RULES"; git -C "$TMP/nest1" init -q
+mkdir -p "$TMP/nest1/ops/live"; git -C "$TMP/nest1/ops/live" init -q; tfdir nest1 ops/live/envs/prod main.tofu
+PATH="$GITBIN2" chk nest1 --check
+verdict "an OpenTofu-only root inside an untracked nested repository is read too" 1 "ops/live/envs/prod"
 ctree link0 "$REQ" "$REQ" "" "$REAL_RULES"; mkdir -p "$TMP/link0/infra/terraform/envs/prod" "$TMP/link0/elsewhere"
 : > "$TMP/link0/elsewhere/real.tf"; ln -s ../../../../elsewhere/real.tf "$TMP/link0/infra/terraform/envs/prod/main.tf"
 PATH="$NOCODEX" chk link0 --check
