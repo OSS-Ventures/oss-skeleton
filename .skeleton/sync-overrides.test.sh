@@ -214,6 +214,7 @@ PROSE_ROWS=("review-agent|oss-reviewer" "explicit-staging|git add -A" "gate-befo
 for row in "${PROSE_ROWS[@]}"; do
     id=${row%%|*}; lit=${row#*|}
     ov_fixture "$id" "the project's rule"
+    check "the composed block carries $id's literal before any drop" 'grep -qF "$lit" "$BLOCK_ALL"'
     out=$(python3 -I "$ROOT/.skeleton/agents-block" overrides --ledger "$ROOT/.skeleton/rules.tsv" "$TMP/ov-$id.md" 2>&1); rc=$?
     check "an override of $id is accepted and printed" '[ $rc -eq 0 ] && [ "$out" = "$id" ]'
     dropped=$(python3 -I "$ROOT/.skeleton/agents-block" compose --features "$ALL" --drop-rules "$id" "$ROOT/AGENTS.md" 2>&1); rc=$?
