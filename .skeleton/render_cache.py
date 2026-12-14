@@ -82,8 +82,8 @@ def default_cache_problem(step):
 # .github/scripts/workflows.test.sh (CACHE_SHA, CACHE_TAG).
 RESTORE_ACTION = "actions/cache/restore"
 SAVE_ACTION = "actions/cache/save"
-CACHE_ACTION_SHA = "5a3ec84eff668545956fd18022155c47e93e2684"
-CACHE_ACTION_TAG = "v4.2.3"
+CACHE_ACTION_SHA = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+CACHE_ACTION_TAG = "v6.1.0"
 ENTRY_KEYS = ("name", "paths", "key")
 MAX_CACHE_ENTRIES = 4
 CACHE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,29}")

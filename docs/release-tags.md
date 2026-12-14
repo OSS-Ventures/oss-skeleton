@@ -121,7 +121,7 @@ For the `release-tags` fixture config the render holds exactly `make harness`, `
 
 A warm save must match what the gate restores:
 
-- the action pin: `actions/cache/save` at `5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3` (`CACHE_ACTION_SHA` in `.skeleton/render_cache.py`);
+- the action pin: `actions/cache/save` at `55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0` (`CACHE_ACTION_SHA` in `.skeleton/render_cache.py`; v5 and later run on node24 and need a runner at 2.327.1 or newer);
 - the key `<prefix>-<unique>`, where the gate saves `<prefix>-${{ github.run_id }}` (`RUN_KEY_SUFFIX`) and restores `restore-keys: "<prefix>-"`;
 - the prefix: literals kept, `{os}` as `${{ runner.os }}` (`Linux` on every `runs_on` label), `{shard}` as the leg's shard name (one save per shard), `{hash:<glob>}` as `hashFiles('<glob>')` over the checked-out tree before any install step, because the gate's restore computes it right after readiness (`SAVED_KEY_EXPRESSION`);
 - the same `path:` lines in the same order (`_cache_step`), on the same OS. GitHub restores only an entry of the same cache version, which `actions/cache` derives from the paths and the compression method (unverified here).
@@ -153,7 +153,7 @@ jobs:
           KEY: go-${{ runner.os }}-${{ matrix.shard }}.${{ hashFiles('**/go.sum') }}-${{ github.run_id }}
         run: echo "key=$KEY" >> "$GITHUB_OUTPUT"
       - run: go mod download   # the project's own install, as its gate's toolchain runs it
-      - uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key: ${{ steps.key.outputs.key }}
           path: |

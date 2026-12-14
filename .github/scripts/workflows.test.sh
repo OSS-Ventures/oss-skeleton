@@ -244,8 +244,8 @@ echo "$summary" >>"$GITHUB_STEP_SUMMARY"'''
 # CACHE_ACTION_SHA, CACHE_ACTION_TAG, KEY_TOKENS, HASH_EXPRESSION, RUN_KEY_SUFFIX, RESTORE_STEP_ID,
 # SAVED_KEY_EXPRESSION and SAVE_CONDITION; no other job holds a cache step.
 CACHE = "cache"
-CACHE_SHA = "5a3ec84eff668545956fd18022155c47e93e2684"
-CACHE_TAG = "v4.2.3"
+CACHE_SHA = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+CACHE_TAG = "v6.1.0"
 CACHE_KEY_TOKEN = re.compile(r"\{(os|shard|hash:[^}]*)\}")
 CACHE_KEY_EXPRESSIONS = {"os": "${{ runner.os }}", "shard": "${{ matrix.shard }}"}
 CACHE_SAVE_IF = " && github.event_name == 'push'"
