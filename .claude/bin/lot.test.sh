@@ -488,6 +488,83 @@ check "TERM during a sync leaves the existing index intact" \
     '[ "$LOTRC" -ne 0 ] && [ "$(cat "$REPO/worktrees/t/.codegraph/codegraph.db")" = good ] && [ ! -e "$REPO/.git/codegraph-index.lock" ]'
 check "…and the sync really ran, so that is not a refusal read as a pass" '[ -s "$HANG" ]'
 
+# --- the lot directory: overrides.worktrees_dir -------------------------------
+set_dir_key() {                           # set_dir_key <repo> <json-value>: project.json with that key
+    mkdir -p "$1/.skeleton"
+    printf '{"version": 3, "overrides": {"worktrees_dir": %s}}\n' "$2" >"$1/.skeleton/project.json"
+}
+ignore_dot_worktrees() { printf '.worktrees/\n' >>"$REPO/.gitignore"; }
+branch_exists() { git -C "$REPO" rev-parse -q --verify "refs/heads/$1" >/dev/null; }
+ROOT_FOR_HOOK=$(cd "$(dirname "$LOT")/../.." && pwd)
+
+new_repo dotdir with-env
+set_dir_key "$REPO" '".worktrees"'; ignore_dot_worktrees
+run create w1 1
+check "a project naming .worktrees gets its lot there, on lot/w1, with the env file copied" \
+    '[ "$RC" -eq 0 ] && grep -qx "SECRET=s3cret" "$REPO/.worktrees/w1/.env" && [ "$(git -C "$REPO/.worktrees/w1" rev-parse --abbrev-ref HEAD)" = lot/w1 ] && grep -qF "$REPO/.worktrees/w1" <<<"$OUT" && [ ! -e "$REPO/worktrees" ]'
+HOOKIN() { jq -n --arg p "$1" '{tool_name:"Write", tool_input:{file_path:$p, content:"x"}}' \
+    | CLAUDE_PROJECT_DIR="$REPO" HOME=/nonexistent-home bash "$ROOT_FOR_HOOK/.claude/hooks/dangerous-actions-blocker.sh" >/dev/null 2>&1; }
+HOOKIN "$REPO/.worktrees/w1/.env"; HRC=$?
+check "the real hook allows a Write of the secret file in a lot under .worktrees" '[ "$HRC" -ne 2 ]'
+HOOKIN "$REPO/.env"; HRC=$?
+check "and still blocks a Write of the main checkout's secret file (must remain refused)" '[ "$HRC" -eq 2 ]'
+
+new_repo dotnoignore with-env
+set_dir_key "$REPO" '".worktrees"'
+run create w1 1
+check ".worktrees not ignored is refused before acting, naming the line to add" \
+    '[ "$RC" -ne 0 ] && grep -qF ".worktrees/" <<<"$OUT" && [ ! -e "$REPO/.worktrees" ] && ! branch_exists lot/w1'
+new_repo defnoignore
+printf '.env\n.env.*\n' >"$REPO/.gitignore"; git -C "$REPO" add .gitignore; git -C "$REPO" commit -qm x
+run create w1 1
+check "the default directory is refused too when git does not ignore it" \
+    '[ "$RC" -ne 0 ] && grep -qF "worktrees/" <<<"$OUT" && [ ! -e "$REPO/worktrees" ] && ! branch_exists lot/w1'
+
+new_repo badval with-env
+set_dir_key "$REPO" '"lots"'
+run create w1 1
+check "a worktrees_dir outside the closed list is refused, naming the key, nothing made" \
+    '[ "$RC" -ne 0 ] && grep -qF "worktrees_dir" <<<"$OUT" && [ ! -e "$REPO/lots" ] && [ ! -e "$REPO/worktrees" ] && ! branch_exists lot/w1'
+set_dir_key "$REPO" '"../out"'
+run create w1 1
+check "a traversing value is refused, nothing made" '[ "$RC" -ne 0 ] && [ ! -e "$REPO/../out" ] && ! branch_exists lot/w1'
+printf '{ not json\n' >"$REPO/.skeleton/project.json"
+run create w1 1
+check "a project.json that does not parse is refused, nothing made" '[ "$RC" -ne 0 ] && ! branch_exists lot/w1 && [ ! -e "$REPO/worktrees" ]'
+
+# list and remove read no key: a lot is found where git registers it.
+new_repo switch with-env
+ignore_dot_worktrees
+run create old 1
+set_dir_key "$REPO" '".worktrees"'
+run create new 2
+run list
+check "list shows each lot under its own directory line" \
+    'grep -qxF "lots under $REPO/worktrees:" <<<"$OUT" && grep -qxF "lots under $REPO/.worktrees:" <<<"$OUT" && grep -qE "^  old +n=1" <<<"$OUT" && grep -qE "^  new +n=2" <<<"$OUT"'
+run remove old
+check "a lot made before the switch is removed, worktree and branch" \
+    '[ "$RC" -eq 0 ] && [ ! -e "$REPO/worktrees/old" ] && ! branch_exists lot/old'
+run remove new
+check "a lot made after the switch is removed too" '[ "$RC" -eq 0 ] && [ ! -e "$REPO/.worktrees/new" ] && ! branch_exists lot/new'
+run list
+check "list with no lots keeps its line (must remain allowed)" '[ "$RC" -eq 0 ] && grep -q "no lots" <<<"$OUT"'
+
+new_repo detach with-env
+ignore_dot_worktrees; set_dir_key "$REPO" '".worktrees"'
+run create dt 3
+git -C "$REPO/.worktrees/dt" checkout -q --detach
+run list
+check "a lot detached by hand is still listed" 'grep -qE "^  dt +n=3" <<<"$OUT"'
+run remove dt
+check "and removed through its lot file" '[ "$RC" -eq 0 ] && [ ! -e "$REPO/.worktrees/dt" ]'
+
+# The three copies of the closed list are one list.
+KEYS_VALUES=$(python3 -I "$ROOT_FOR_HOOK/.skeleton/render_overrides.py" --keys | awk -F'\t' '$1 == "worktrees_dir" {print $3}' | tr ',' '\n' | sort)
+names_of() { sed -n 's/^ *\(local \)\{0,1\}WORKTREE_DIRS=(\(.*\))$/\2/p' "$1" | tr ' ' '\n' | sort; }
+check "the reader's worktrees_dir values equal WORKTREE_DIRS in the hook" \
+    '[ -n "$KEYS_VALUES" ] && [ "$KEYS_VALUES" = "$(names_of "$ROOT_FOR_HOOK/.claude/hooks/dangerous-actions-blocker.sh")" ]'
+check "and in allowlist-reach" '[ "$KEYS_VALUES" = "$(names_of "$ROOT_FOR_HOOK/.claude/bin/allowlist-reach")" ]'
+
 # --- docs/lots.md owns the lots rules AGENTS.md points at ---------------------
 ROOT=$(cd "$(dirname "$LOT")/../.." && pwd)
 DOC="$ROOT/docs/lots.md"

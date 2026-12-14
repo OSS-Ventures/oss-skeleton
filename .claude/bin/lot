@@ -7,6 +7,10 @@
 #   .claude/bin/lot create <name> <n> [base]   n = 1..9, base defaults to HEAD
 #   .claude/bin/lot list
 #   .claude/bin/lot remove <name>
+#
+# A lot lives in <repo root>/<dir>/<name>, <dir> being `worktrees` or `.worktrees`: the
+# value of overrides.worktrees_dir in .skeleton/project.json, `worktrees` when that file
+# is absent. `list` and `remove` read no key: they find a lot where git registers it.
 #   .claude/bin/lot index <path>    a CodeGraph index for a worktree make lot did not make
 #   .claude/bin/lot sync <path>     refresh one after a commit, rebase or checkout
 #
@@ -47,6 +51,8 @@ SELF=".claude/bin/lot"
 INDEX_LOCK="codegraph-index.lock"
 DEFAULT_INDEX_WAIT=120                    # seconds a run waits for another to finish
 CODEGRAPH_MODULE="codegraph"
+DEFAULT_DIR="worktrees"
+DIR_KEY="worktrees_dir"
 LOCK_NO_PID_STALE=10                      # seconds a lock may sit without its pid
 
 die() { printf '%s\n' "$@" >&2; exit 1; }
@@ -55,6 +61,7 @@ usage() {
     die "usage: $SELF create <name> <n> [base]" \
         "       $SELF list" \
         "       $SELF remove <name>" \
+        "       (a lot goes under worktrees/ or .worktrees/, as overrides.$DIR_KEY says)" \
         "       $SELF index <path>" \
         "       $SELF sync <path>"
 }
@@ -66,6 +73,23 @@ repo_root() {
     common=$(git rev-parse --path-format=absolute --git-common-dir) \
         || die "not inside a git repository"
     (cd "$common/.." && pwd -P)
+}
+
+# The directory name lots go under, read in the common checkout. Checked against the closed
+# list before it becomes a path: create copies credential-bearing files into it. Any
+# failure to read it dies here, before a side effect.
+lot_dir_name() {                          # lot_dir_name <root>
+    local root="$1" cfg="$1/.skeleton/project.json" reader val rc=0
+    reader="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../.skeleton/render_overrides.py"
+    if [ ! -e "$cfg" ] && [ ! -L "$cfg" ]; then printf '%s' "$DEFAULT_DIR"; return 0; fi
+    command -v python3 >/dev/null 2>&1 || die "python3 is needed to read overrides.$DIR_KEY from $cfg, and is not on PATH"
+    [ -f "$reader" ] || die "the reader $reader is missing, so overrides.$DIR_KEY of $cfg cannot be read"
+    val=$(python3 -I "$reader" --get "$DIR_KEY" "$cfg" 2>&1) || rc=$?
+    [ "$rc" -eq 0 ] || die "overrides.$DIR_KEY of $cfg could not be read: $val"
+    case "$val" in
+        worktrees | .worktrees) printf '%s' "$val" ;;
+        *) die "overrides.$DIR_KEY is '$val', not worktrees or .worktrees" ;;
+    esac
 }
 
 validate_name() {
@@ -362,17 +386,21 @@ cmd_sync() {
 
 cmd_create() {
     [ $# -ge 2 ] && [ $# -le 3 ] || usage
-    local name="$1" n="$2" base="${3:-HEAD}" root dir branch sha alternation copied rc indexed
+    local name="$1" n="$2" base="${3:-HEAD}" root dirname dir branch sha alternation copied rc indexed
     validate_name "$name"
     validate_n "$n"
     alternation=$(strip_keys)
     # Resolved here, in the caller's checkout, so HEAD means the caller's HEAD.
     sha=$(git rev-parse --verify --quiet "$base^{commit}") || die "base '$base' is not a commit"
     root=$(repo_root)
-    dir="$root/worktrees/$name"
+    dirname=$(lot_dir_name "$root") || exit 1
+    dir="$root/$dirname/$name"
     branch="lot/$name"
     # Every precondition before the first side effect: a refusal after
     # `worktree add` leaves a half-made lot the operator has to reason about.
+    # The directory must be ignored: the copied env files hold credentials.
+    git -C "$root" check-ignore -q --no-index -- "$dirname/$name" \
+        || die "$dirname/ is not ignored by this repository's .gitignore — add a line '$dirname/' first"
     [ ! -e "$dir" ] || die "$dir already exists — '$SELF remove $name' first"
     ! git -C "$root" rev-parse --verify --quiet "refs/heads/$branch" >/dev/null \
         || die "branch $branch already exists — '$SELF remove $name' first"
@@ -434,56 +462,83 @@ lot_value() {                             # lot_value <dir> <KEY>
     sed -n "/^$2=/{s///p;q;}" "$1/$LOT_ENV_FILE"
 }
 
+# Every lot git registers, one `<dir>\t<branch>` line each ("(detached)" when none): an entry
+# directly under <root>/worktrees or <root>/.worktrees whose branch is lot/<name>, or a
+# detached one whose lot file ($LOT_ENV_FILE) holds LOT_NAME=<its name>. No key is read: a lot
+# made under either name, before or after a switch, is found. Sorted by directory.
+lot_entries() {                           # lot_entries <root>
+    local root="$1" line dir="" branch="" name d
+    while IFS= read -r line; do
+        case "$line" in
+            "worktree "*) dir="${line#worktree }"; branch="" ;;
+            "branch refs/heads/"*) branch="${line#branch refs/heads/}" ;;
+            "")
+                if [ -n "$dir" ]; then
+                    name=$(basename "$dir")
+                    for d in worktrees .worktrees; do
+                        [ "$dir" = "$root/$d/$name" ] || continue
+                        if [ "$branch" = "lot/$name" ] \
+                            || { [ -z "$branch" ] && [ "$(lot_value "$dir" LOT_NAME)" = "$name" ]; }; then
+                            printf '%s\t%s\n' "$dir" "${branch:-(detached)}"
+                        fi
+                    done
+                fi
+                dir=""; branch="" ;;
+        esac
+    done < <(git -C "$root" worktree list --porcelain; echo) | LC_ALL=C sort
+}
+
 cmd_list() {
     [ $# -eq 0 ] || usage
-    local root line dir n branch info seen=" " dup=""
+    local root dir n branch info seen=" " last="" entries
     root=$(repo_root)
-    if ! grep -qF "worktree $root/worktrees/" <<<"$(git -C "$root" worktree list --porcelain)"; then
-        printf 'no lots checked out under %s/worktrees\n' "$root"
+    entries=$(lot_entries "$root")
+    if [ -z "$entries" ]; then
+        printf 'no lots checked out under %s/worktrees or %s/.worktrees\n' "$root" "$root"
         return 0
     fi
-    git -C "$root" worktree list --porcelain | while IFS= read -r line; do
-        case "$line" in
-            "worktree $root/worktrees/"*) dir="${line#worktree }"; branch="(detached)" ;;
-            "worktree "*) dir="" ;;
-            "branch refs/heads/"*) [ -n "${dir:-}" ] && branch="${line#branch refs/heads/}" ;;
-            "")
-                [ -n "${dir:-}" ] || continue
-                n=$(lot_value "$dir" LOT_N)
-                if [ -z "$n" ]; then
-                    printf '  %-20s (no %s — not made by %s)  %s\n' "$(basename "$dir")" "$LOT_ENV_FILE" "$SELF" "$branch"
-                else
-                    printf '  %-20s n=%s  ports +%s  %s' "$(basename "$dir")" "$n" "$n" "$branch"
-                    info=$(lot_value "$dir" LOT_INFO)
-                    if [ -z "$info" ]; then :
-                    elif (lot_info_allowed "$info"); then printf '  %s' "$info"
-                    else printf '  (LOT_INFO refused)'; fi
-                    printf '\n'
-                    case "$seen" in *" $n "*) printf '  ^ n=%s is used by two live lots: their ports collide\n' "$n" ;; esac
-                    seen="$seen$n "
-                fi
-                dir="" ;;
-        esac
-    done
+    while IFS="$(printf '\t')" read -r dir branch; do
+        if [ "$(dirname "$dir")" != "$last" ]; then
+            last=$(dirname "$dir")
+            printf 'lots under %s:\n' "$last"
+        fi
+        n=$(lot_value "$dir" LOT_N)
+        if [ -z "$n" ]; then
+            printf '  %-20s (no %s — not made by %s)  %s\n' "$(basename "$dir")" "$LOT_ENV_FILE" "$SELF" "$branch"
+            continue
+        fi
+        printf '  %-20s n=%s  ports +%s  %s' "$(basename "$dir")" "$n" "$n" "$branch"
+        info=$(lot_value "$dir" LOT_INFO)
+        if [ -z "$info" ]; then :
+        elif (lot_info_allowed "$info"); then printf '  %s' "$info"
+        else printf '  (LOT_INFO refused)'; fi
+        printf '\n'
+        case "$seen" in *" $n "*) printf '  ^ n=%s is used by two live lots: their ports collide\n' "$n" ;; esac
+        seen="$seen$n "
+    done <<<"$entries"
 }
 
 cmd_remove() {
     [ $# -eq 1 ] || usage
-    local name="$1" root dir branch here n=""
+    local name="$1" root dir branch here n="" d
     validate_name "$name"
     root=$(repo_root)
-    dir="$root/worktrees/$name"
     branch="lot/$name"
     local has_dir=0 has_branch=0
     # A directory deleted by hand leaves a stale worktree entry that holds the
     # branch: prune it before anything reads the registration.
     git -C "$root" worktree prune
-    [ -d "$dir" ] && has_dir=1
-    if [ "$has_dir" -eq 1 ] && ! grep -qxF "worktree $dir" <<<"$(git -C "$root" worktree list --porcelain)"; then
-        die "$dir is not a registered worktree — it was not made by '$SELF create'; look at it and remove it yourself"
+    # The directory comes from git's registration, never from a key.
+    dir=$(lot_entries "$root" | awk -F'\t' -v n="$name" '{ k = split($1, p, "/"); if (p[k] == n) { print $1; exit } }')
+    if [ -n "$dir" ]; then has_dir=1
+    else
+        for d in worktrees .worktrees; do
+            [ ! -d "$root/$d/$name" ] || die "$root/$d/$name is not a registered lot worktree — it was not made by '$SELF create'; look at it and remove it yourself"
+        done
+        dir="$root/$DEFAULT_DIR/$name"
     fi
     git -C "$root" rev-parse --verify --quiet "refs/heads/$branch" >/dev/null && has_branch=1
-    [ "$has_dir" -eq 1 ] || [ "$has_branch" -eq 1 ] || die "no lot named '$name' (no $dir, no $branch)"
+    [ "$has_dir" -eq 1 ] || [ "$has_branch" -eq 1 ] || die "no lot named '$name' (no $root/worktrees/$name, no $root/.worktrees/$name, no $branch)"
 
     # Refused, not forced: removing a lot somebody is standing in, or one with
     # work nobody committed, is worse than the wasted call a refusal costs.

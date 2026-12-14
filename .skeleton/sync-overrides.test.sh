@@ -231,11 +231,45 @@ for id in no-no-verify tf-apply-only; do
 done
 BOUND=$(python3 -I "$ROOT/.skeleton/render_overrides.py" --keys | awk -F'\t' '$4 != "-" {print $4}')
 BAD=$(awk -F'\t' 'NR > 1 && $8 == "overridable" && $7 == "-" {print $1}' "$ROOT/.skeleton/rules.tsv" | wc -l | tr -d ' ')
-check "the ledger has exactly ten overridable rows, each with enforcement -" \
-    '[ "$(awk -F"\t" "NR > 1 && \$8 == \"overridable\"" "$ROOT/.skeleton/rules.tsv" | wc -l | tr -d " ")" = 10 ] && [ "$BAD" = 10 ]'
+check "the ledger has exactly eleven overridable rows: the ten prose rules, unenforced, and worktrees-under-worktrees, bound to worktrees_dir" \
+    '[ "$(awk -F"\t" "NR > 1 && \$8 == \"overridable\"" "$ROOT/.skeleton/rules.tsv" | wc -l | tr -d " ")" = 11 ] && [ "$BAD" = 10 ] && printf "%s\n" "$BOUND" | grep -qxF worktrees-under-worktrees'
 check "every overridable row is unenforced or named by a bound key" \
     '! awk -F"\t" "NR > 1 && \$8 == \"overridable\" && \$7 != \"-\" {print \$1}" "$ROOT/.skeleton/rules.tsv" | grep -vxF "$BOUND" | grep -q .'
 (cd "$ROOT" && out=$(python3 -I .skeleton/features meaning 2>&1); rc=$?; [ $rc -eq 0 ] && [ -z "$out" ]); rc=$?
 check "the catalogue's meaning is current" '[ $rc -eq 0 ]'
+
+# --- the real ledger: worktrees_dir is bound to worktrees-under-worktrees ---------
+RULE_ID=worktrees-under-worktrees
+RD="$ROOT/.skeleton/render_overrides.py"
+echo '{"version": 3, "overrides": {"worktrees_dir": ".worktrees"}}' > "$TMP/wd-dot.json"
+echo '{"version": 3, "overrides": {"worktrees_dir": "worktrees"}}' > "$TMP/wd-def.json"
+check "the reader's --bound prints the rule for .worktrees" '[ "$(python3 -I "$RD" --bound "$TMP/wd-dot.json")" = "$RULE_ID" ]'
+check "and nothing for worktrees (must remain allowed)" '[ -z "$(python3 -I "$RD" --bound "$TMP/wd-def.json")" ]'
+
+# The real ledger, block composer, AGENTS.md and reader, with the files the reader loads.
+make_real_skeleton() {
+    make_skeleton
+    local s=$TMP/skel f
+    cp "$ROOT/.skeleton/agents-block" "$ROOT/.skeleton/rules.tsv" "$ROOT/.skeleton/render" "$ROOT/.skeleton/render_overrides.py" "$s/.skeleton/"
+    for f in "$ROOT"/.skeleton/render_*.py; do cp "$f" "$s/.skeleton/"; done
+    mkdir -p "$s/.github/scripts"
+    cp "$ROOT/.github/scripts/project-fields" "$s/.github/scripts/project-fields"
+    printf 'owned .github/scripts/project-fields\n' >> "$s/.skeleton/manifest"
+    cp "$ROOT/AGENTS.md" "$s/AGENTS.md"
+    commit_all "$s"
+}
+make_real_skeleton; make_ov_project
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+mkdir -p "$TMP/proj/.skeleton"; cp "$TMP/wd-dot.json" "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a project setting .worktrees with no override is refused, naming the rule, and writes nothing" \
+    '[ $rc -ne 0 ] && grep -q "$RULE_ID" "$TMP/out" && grep -q "nothing was written" "$TMP/out" && untouched'
+
+make_real_skeleton; make_ov_project "$RULE_ID"
+mkdir -p "$TMP/proj/.skeleton"; cp "$TMP/wd-dot.json" "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "the same project with the rule overridden is accepted" '[ $rc -eq 0 ]'
+check "the composed block holds no marker of the rule" '! grep -q "rule:$RULE_ID" "$TMP/proj/AGENTS.md"'
+check "and the lock carries an overrides entry for the set (its stamp hashes the id)" 'lock_has_entry'
 
 sync_test_done
