@@ -271,7 +271,7 @@ skeleton ships the documented depth, `../../../` (`terraform/envs/<env>/`), plus
 rules, outside the skeleton block, a `prompt` rule for `<that path> run`. It reads the files
 git knows (tracked, or new and not ignored: a cache or a database volume under an ignored
 directory is no project root), and walks the directory when it is not a git tree. Nothing
-under `node_modules`, `.terraform`, `worktrees/` or a `modules` directory (child modules
+under `node_modules`, `.terraform`, `worktrees/`, `.worktrees/` or a `modules` directory (child modules
 are consumed from a root, never applied in place) counts. A listing that fails (no `git`
 and no `find`, an unreadable directory in the walk) refuses rather than pass on a
 partial list. A tracked file deleted from the disk, deletion not yet staged, is no
@@ -631,27 +631,29 @@ two demonstrated escapes and one demonstrated false refusal:
   such a path anyway.
 - **The project root can be the worktree.** Step 1 says to run every command
   from inside it, so `CLAUDE_PROJECT_DIR` is often the lot's own root and there
-  is no `worktrees/` segment below it to match. Nothing read out of `.git`
+  is no `worktrees/` or `.worktrees/` segment below it to match. Nothing read out of `.git`
   settles this on its own, because every file under it is writable by the very
   tool the check governs: matching a `gitdir:` line for `/worktrees/` exempted
   any root that claimed one, and asking git instead was no better — a single
   `Write` of `.git/gitdir` in an ordinary checkout made git's own back-pointer
   name that checkout, and the root file went from `block` to `allow`. So two
   independent things must agree. The **path**, which no agent can choose: step 1
-  puts every lot at `<repo>/worktrees/<name>` and forbids anywhere else, and a
-  real worktree parked elsewhere is refused rather than trusted. And **git**: a
+  puts every lot at `<repo>/worktrees/<name>`, or under `.worktrees/` for a project
+  that keeps them there: a closed list of two names in the hook, never read from a
+  file the agent can write. A real worktree parked elsewhere, or a directory only
+  git has been told is a worktree, is refused rather than trusted. And **git**: a
   `.git` that is a *file* — a main checkout's is a directory, and `Edit`/`Write`
   cannot replace a directory with a file — whose admin dir carries a `gitdir`
   back-pointer naming this very root, which rejects a `.git` file pointing at
   somebody else's admin dir.
-- **It is anchored to this project.** Someone else's `worktrees/` tree — under
+- **It is anchored to this project.** Someone else's `worktrees/` or `.worktrees/` tree — under
   `/tmp`, say, which the write boundary allows on its own account — is not a lot
   of ours and is refused.
 
 The whole exemption is computed only when the filename is protected, which is
 almost never: it forks `git` and `find`, and a hook pays that on every matching
 tool call. `git` runs rarer still — only when the project root's own path
-carries a `worktrees/` segment.
+carries a `worktrees/` or `.worktrees/` segment.
 
 Copying the files in is `.claude/bin/lot`'s job, behind `make lot`: it copies
 the gitignored `.env` and `.env.*` files of the repo root into the new worktree
@@ -664,7 +666,7 @@ bounded. A `cp` by hand now prompts, and `make lot` is not allowlisted either.
 **Three refusals of legitimate work, all fail-closed and all deliberate**, since
 the block message names the exemption but not which condition failed: a parent
 directory that does not exist yet (create it first — `Write` would have created
-it), a worktree outside `<repo>/worktrees/`, and `git` failing or absent (a
+it), a worktree outside `<repo>/worktrees/` and `<repo>/.worktrees/`, and `git` failing or absent (a
 container, a stripped `PATH`, `safe.directory` on a worktree owned by another
 uid) when the project root *is* the worktree. The exemption is a convenience;
 losing it costs a prompt, not the work.

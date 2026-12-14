@@ -284,6 +284,10 @@ if codex:
             print("codex: %r: execpolicy and this evaluator disagree on an allow rule" % " ".join(argv)); break
 '
 
+# The closed list of lot directory names, mirrored by WORKTREE_DIRS in
+# .claude/hooks/dangerous-actions-blocker.sh (a test pins the two equal): change both together.
+WORKTREE_DIRS=(worktrees .worktrees)
+
 # A Terraform directory more than one level down reaches tf-apply as `../../../.claude/bin/tf-apply`.
 # The skeleton names the documented depth (`terraform/envs/<env>`, docs/terraform.md) and `./`, `../`;
 # any other depth is the project's to cover, so each project owes its own ask entry and prompt rule for
@@ -293,10 +297,12 @@ if codex:
 # outside a git tree, a walk of the directory stands in, and inside one the submodules and nested
 # repositories git shows as a single entry are walked as well. The listing fails when its source does: a
 # partial list would pass a tree it did not read. A .tf, .tf.json, .tofu or .tofu.json (a symlink to one included) under
-# node_modules, .terraform, a lot worktree or a `modules` directory (child modules are consumed from a
+# node_modules, .terraform, a lot worktree (worktrees/ or .worktrees/) or a `modules` directory (child modules are consumed from a
 # root, never applied in place) is no Terraform root of this project.
 deep_terraform_dirs() {
-    local listing nested dir depth prefix i tool
+    local listing nested dir depth prefix i tool name worktree_re=""
+    for name in "${WORKTREE_DIRS[@]}"; do worktree_re="$worktree_re|${name//./\\.}"; done
+    worktree_re="^(${worktree_re#|})/"  # ^(worktrees|\.worktrees)/
     for tool in grep awk sed sort tr find; do  # a missing one would read as an empty tree
         command -v "$tool" >/dev/null 2>&1 || return 1
     done
@@ -321,7 +327,7 @@ deep_terraform_dirs() {
         listing=$(find . \( -path ./.git -o -name node_modules -o -name .terraform \) -prune \
             -o \( -type f -o -type l \) \( -name '*.tf' -o -name '*.tf.json' -o -name '*.tofu' -o -name '*.tofu.json' \) -print | sed 's#^\./##') || return 1
     fi
-    printf '%s\n' "$listing" | { grep -vE '(^|/)(node_modules|\.terraform|modules)/|^worktrees/'; [ $? -le 1 ]; } |
+    printf '%s\n' "$listing" | { grep -vE "(^|/)(node_modules|\\.terraform|modules)/|$worktree_re"; [ $? -le 1 ]; } |
         sed -n 's#/[^/]*$##p' | sort -u |
     while IFS= read -r dir; do
         depth=$(printf '%s' "$dir" | awk -F/ '{print NF}')

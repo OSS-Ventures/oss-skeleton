@@ -812,6 +812,85 @@ write_case block "$WT/nogit/.env"
 rm -rf "$WT"
 WRITE_PROJECT="$REPO"
 
+# The closed list of lot directory names is worktrees/ and .worktrees/ — no key
+# widens it, because a committed file is one the agent can write. Both witnesses
+# stay: the physical path under a listed name, and git's back-pointer.
+DW=$(mktemp -d)
+git init -q "$DW/main" 2>/dev/null
+git -C "$DW/main" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+git -C "$DW/main" worktree add -q "$DW/main/.worktrees/lot-a" -b dot-a 2>/dev/null
+# Forged registration of a directory that is not a listed name, in two Writes.
+mkdir -p "$DW/main/config" "$DW/main/.git/worktrees/config"
+printf 'gitdir: %s/main/.git/worktrees/config\n' "$DW" > "$DW/main/config/.git"
+printf '%s/main/config/.git\n' "$DW" > "$DW/main/.git/worktrees/config/gitdir"
+printf '../..\n' > "$DW/main/.git/worktrees/config/commondir"
+printf 'ref: refs/heads/main\n' > "$DW/main/.git/worktrees/config/HEAD"
+WRITE_PROJECT="$DW/main"
+write_case block "$DW/main/config/secrets.yml"
+WRITE_PROJECT="$DW/main/config"
+write_case block "$DW/main/config/secrets.yml"
+# A real worktree under .worktrees/, opened as the root.
+WRITE_PROJECT="$DW/main/.worktrees/lot-a"
+write_case allow "$DW/main/.worktrees/lot-a/.env"
+WRITE_PROJECT="$DW/main"
+write_case block "$DW/main/.env"
+# Main-checkout case: a lot under .worktrees/ by its physical path.
+DP=$(mktemp -d)
+mkdir -p "$DP/.worktrees/lot-a/apps/api" "$DP/.worktrees/lot-a/sub" "$DP/.worktreesX/lot-a" "$DP/worktrees.bak/lot-a"
+: > "$DP/.env"; : > "$DP/other-secret"
+ln -s "$DP" "$DP/.worktrees/lot-a/out"
+ln -s "$DP/.env" "$DP/.worktrees/lot-a/.env"
+ln "$DP/other-secret" "$DP/.worktrees/lot-a/.env.staging"
+WRITE_PROJECT="$DP"
+write_case allow "$DP/.worktrees/lot-a/.env.local"
+write_case allow "$DP/.worktrees/lot-a/apps/api/.env" Edit
+write_case block "$DP/.env"
+write_case block "$DP/.worktrees/lot-a/out/.env"
+write_case block "$DP/.worktrees/lot-a/.env"
+write_case block "$DP/.worktrees/lot-a/.env.staging"
+write_case block "$DP/.worktreesX/lot-a/.env"
+write_case block "$DP/worktrees.bak/lot-a/.env"
+# .worktrees itself a link back to the root.
+DL=$(mktemp -d)
+ln -s "$DL" "$DL/.worktrees"
+WRITE_PROJECT="$DL"
+write_case block "$DL/.worktrees/.env"
+# Not this project: a real .worktrees/ elsewhere.
+mkdir -p /tmp/.worktrees/lot-a
+WRITE_PROJECT="$DP"
+write_case block "/tmp/.worktrees/lot-a/.env"
+rmdir /tmp/.worktrees/lot-a /tmp/.worktrees 2>/dev/null
+# Real linked worktrees under look-alike names, opened as the root.
+git -C "$DW/main" worktree add -q "$DW/worktrees.bak/lot" -b lk-a 2>/dev/null
+git -C "$DW/main" worktree add -q "$DW/.worktreesX/lot" -b lk-b 2>/dev/null
+WRITE_PROJECT="$DW/worktrees.bak/lot"
+write_case block "$DW/worktrees.bak/lot/.env"
+WRITE_PROJECT="$DW/.worktreesX/lot"
+write_case block "$DW/.worktreesX/lot/.env"
+# A hand-written .git file under .worktrees/ naming a submodule admin dir.
+mkdir -p "$DW/.worktrees/proj/sub"
+printf 'gitdir: %s/.worktrees/proj/.git/modules/sub\n' "$DW" > "$DW/.worktrees/proj/sub/.git"
+WRITE_PROJECT="$DW/.worktrees/proj/sub"
+write_case block "$DW/.worktrees/proj/sub/.env"
+# The block message names both directories.
+msg=$(jq -n --arg p "$DP/.env" '{tool_name:"Write", tool_input:{file_path:$p, content:"x"}}' \
+    | CLAUDE_PROJECT_DIR="$DP" HOME=/nonexistent-home bash "$HOOK" 2>&1 >/dev/null)
+if grep -qF '<repo>/worktrees/<name>/' <<<"$msg" && grep -qF '<repo>/.worktrees/<name>/' <<<"$msg"; then
+    echo "  ok   the block message names both lot directories"; PASS=$((PASS + 1))
+else
+    echo "  FAIL the block message does not name both lot directories: ${msg:0:160}"; FAIL=$((FAIL + 1))
+fi
+rm -rf "$DW" "$DP" "$DL"
+WRITE_PROJECT="$REPO"
+# The hook's list and allowlist-reach's mirror are one list.
+names_of() { sed -n 's/^ *\(local \)\{0,1\}WORKTREE_DIRS=(\(.*\))$/\2/p' "$1" | tr ' ' '\n' | sort; }
+HOOK_DIR="$(dirname "$HOOK")"
+if [ -n "$(names_of "$HOOK")" ] && [ "$(names_of "$HOOK")" = "$(names_of "$HOOK_DIR/../bin/allowlist-reach")" ]; then
+    echo "  ok   WORKTREE_DIRS equals allowlist-reach's mirror"; PASS=$((PASS + 1))
+else
+    echo "  FAIL WORKTREE_DIRS differs from allowlist-reach's mirror"; FAIL=$((FAIL + 1))
+fi
+
 # The list only works while every entry is lowercase — a mixed-case one can
 # never equal a folded filename, which is how serviceAccountKey.json went
 # unprotected for a cycle. Assert the property, not just the entry that broke.
