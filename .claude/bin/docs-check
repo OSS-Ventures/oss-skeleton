@@ -10,8 +10,10 @@
 #      In a synced project (one with a .skeleton/lock), only the skeleton's
 #      files are judged: those the manifest marks owned, and AGENTS.md's block
 #      (POINTER_FILES below)
-#   2. every `docs/x.md` path referenced actually exists, and every backticked
-#      `docs/<dir>/` names a directory that does; in the skeleton's own source,
+#   2. every `docs/x.md` path referenced actually exists (in a composed tree, a
+#      missing one `features withheld` names is skipped, as check 1 skips a
+#      pointer into a withheld file; none outside a composed tree), and every
+#      backticked `docs/<dir>/` names a directory that does; in the skeleton's own source,
 #      none of those references in a shipped file names a path the manifest
 #      marks skeleton-only, which exists here and in no synced project
 #   3. every self-test command named in the docs points at a real file
@@ -324,14 +326,24 @@ while IFS= read -r p; do
         FAIL=$((FAIL + 1))
     fi
 done < <(grep -ohE '`docs/[A-Za-z0-9._/<>-]+/`' "${FILES[@]}" 2>/dev/null | tr -d '`' | sort -u)
+# In a composed tree a missing doc an off module withholds is absent by design:
+# one `withheld` call names them all, and a failed call skips nothing.
+MISSING_DOCS=
+while IFS= read -r p; do
+    case "$p" in *'<'*|*'>'*) continue ;; esac   # a placeholder, not a path
+    [ -f "$p" ] || MISSING_DOCS+="$p"$'\n'
+done < <(grep -ohE '`docs/[A-Za-z0-9._/-]+\.md`' "${FILES[@]}" 2>/dev/null | tr -d '`' | sort -u)
+HELD_DOCS=$'\n'
+if [ -n "$FILTERED" ] && [ -n "$MISSING_DOCS" ]; then
+    held=$(printf '%s\n' "$MISSING_DOCS" | python3 -I .skeleton/features withheld 2>/dev/null) || held=
+    [ -z "$held" ] || HELD_DOCS=$'\n'$held$'\n'
+fi
 while IFS= read -r p; do
     [ -n "$p" ] || continue
-    case "$p" in *'<'*|*'>'*) continue ;; esac   # a placeholder, not a path
-    if [ ! -f "$p" ]; then
-        echo "  FAIL referenced file does not exist: $p"
-        FAIL=$((FAIL + 1))
-    fi
-done < <(grep -ohE '`docs/[A-Za-z0-9._/-]+\.md`' "${FILES[@]}" 2>/dev/null | tr -d '`' | sort -u)
+    case "$HELD_DOCS" in *$'\n'"$p"$'\n'*) continue ;; esac
+    echo "  FAIL referenced file does not exist: $p"
+    FAIL=$((FAIL + 1))
+done <<< "$MISSING_DOCS"
 # A shipped file whose backticked docs/ reference names a skeleton-only path
 # passes the checks above here, where the path exists, and fails them in every
 # synced project, where it never does. In the skeleton's source only, where

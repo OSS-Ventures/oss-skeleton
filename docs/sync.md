@@ -458,7 +458,7 @@ scenarios, `lots`' `.claude/bin/lot`, `terraform`'s `.claude/bin/tf-apply` and `
 that already holds one for an off module is refused once until `--retire module-<slug>`,
 and refused outright when it edited one; the empty `.claude/bin/agents_eval/` and `.skeleton/eval/` directories can remain (git ignores them). The hooks of `codex` and `guards` stay shipped:
 `settings-merge` removes a registration only when it is a clean copy, so an edited one would
-point at a deleted hook. Docs and shared helpers stay too. What stays is copied as before, and the sync
+point at a deleted hook. A doc no on module needs is active too: `docs/codex.md`, `docs/agents-eval.md` and `docs/release-tags.md`, whose citations all sit in files that run only with their module on or in pointers the docs check skips. The four others stay shipped: `docs/lots.md` and `docs/agent-loop.md`, which `/specify` reads, `docs/terraform.md`, which the GitHub path rule cites, and `docs/secret-dump-guard.md`, which the always-on guard rules cite. A project that already holds one of the three for an off module is refused once until `--retire module-<slug>`, like a script. Shared helpers stay too. What stays is copied as before, and the sync
 says how many distinct owned and seeded files are listed for each off module (a merged file is the
 project's, with the skeleton's part merged in) (`Module <slug> is off. <n> files listed for
 this module still ship. Sync withholds only paths listed as active.`), as `--preview` does
@@ -481,6 +481,9 @@ its share of `AGENTS.md`, so the cost of turning one on is read, not guessed.
   the catalogue's `active` list) are withheld: never copied, never locked. Its
   other files ship as before, dormant, and a seeded or merged file is never
   withheld, deleted or required to be deleted.
+- **An owned doc carrying a module line tag** is composed by `features compose-doc` before it is
+  stamped, so a withheld doc's row in the docs index disappears with it, and the docs check
+  skips a backticked doc that is missing and withheld (in a composed tree only).
 
 **Turning a module off retires its active files the project still holds**, by
 the flag `--retire module-<slug>`, asked once per module:

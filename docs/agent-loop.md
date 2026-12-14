@@ -565,7 +565,7 @@ contract. What Maestro's session reported, deployed but not observed from
 here: its publisher posts that status after its own gate, on a head it still
 finds to be the pull request's. Until a project has seen Maestro post the status, a Maestro pull request
 nobody pushed to merges by the administrator bypass; one a human pushed to
-goes to the on-demand run (`docs/release-tags.md`, § Tags only, with a merge
+goes to the on-demand run (`docs/release-tags.md` § Tags only, with a merge
 lock).
 
 ## Closing the issue
