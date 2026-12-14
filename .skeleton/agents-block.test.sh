@@ -575,6 +575,16 @@ ov o-cm-G7 '- **Rule overrides**:' '  - `explicit-staging`: a' '  ```' '- `locke
 run overrides --ledger "$TMP/led.tsv" "$TMP/o-cm-G7"
 check "an entry-shaped line at the head's indent after an unclosed fence is malformed" \
     '[ $rc -eq 2 ] && grep -qF -- "$TMP/o-cm-G7: 9: malformed" "$TMP/err"'
+# **bold** at a line start is a paragraph, not a `*` list item: its indented fence
+# is top-level code, so the example head inside it is no field.
+ov o-cm-R3 '' '**Example** of a filled Rule overrides field:' '  ```md' '- **Rule overrides**:' '  - `explicit-staging`: example' '  ```'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-cm-R3"
+check "a fence under a **bold** paragraph holds its example head, so nothing is overridden" \
+    '[ $rc -eq 0 ] && ! grep -q explicit-staging "$TMP/out"'
+ov o-cm-R4 '- note' '  ```md' '- **Rule overrides**:' '  - `explicit-staging`: real'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-cm-R4"
+check "a real list item's fence ends with the item, so the head after it is read (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
 ov o-cm-B '- **Setup**: example' '' '        ```' '' '- **Rule overrides**:' '  - `explicit-staging`: mine' '' '```' '  - `locked-one`: example' '```'
 run overrides --ledger "$TMP/led.tsv" "$TMP/o-cm-B"
 check "a column-0 fence after the field hides its example (must remain allowed)" \

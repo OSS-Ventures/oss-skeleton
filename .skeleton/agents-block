@@ -114,7 +114,7 @@ ENTRY_SHAPE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+`[^`\s]+`:")
 FENCE_SLACK = 3  # a fence sits up to this many columns past its container's content column
 ITEM_CONTENT_MAX = 4  # more spaces than this after a list marker and the content starts one column past it
 FENCE_RUN = re.compile(r"(`{3,}|~{3,})(.*)$")
-ITEM_MARKER = re.compile(r"(?:[-*+]|\d+[.)])( *)(?=\S|$)")
+ITEM_MARKER = re.compile(r"(?:[-*+]|\d+[.)])( +|$)")  # CommonMark: a marker is followed by a space or the line end
 OVERRIDABLE = "overridable"
 LEDGER_OVERRIDE_FIELD = 7
 LEDGER_DELIVERY_FIELD = 3
