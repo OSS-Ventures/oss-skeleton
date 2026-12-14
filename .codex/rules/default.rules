@@ -1,8 +1,9 @@
 # skeleton:begin
 # Codex command permissions: the Bash entries of the skeleton's own
-# ../.claude/settings.json permissions.allow, as Codex prefix rules, except three
+# ../.claude/settings.json permissions.allow, as Codex prefix rules, except those
 # that Claude Code grants only as exact entries or not at all (`terraform init
-# -backend=false` is exact there, so unmirrored here): `rg` (its --pre
+# -backend=false` and `tofu init -backend=false` are exact there, so unmirrored
+# here): `rg` (its --pre
 # runs a program) and `git fetch` (its --upload-pack does), which a prefix_rule
 # cannot make exact and Codex has no hook behind. Those two prompt.
 #
@@ -41,11 +42,11 @@ prefix_rule(pattern = [".claude/bin/codex-run"], decision = "allow", justificati
 # deliberately absent so they fall through to approval: they change real
 # infrastructure, and AGENTS.md § Infrastructure reserves them for an explicit
 # human request. Do not add them here "for convenience".
-prefix_rule(pattern = ["terraform", "plan"], decision = "allow", justification = "IaC planning is read-only")
-prefix_rule(pattern = ["terraform", "validate"], decision = "allow", justification = "IaC validation is read-only")
-prefix_rule(pattern = ["terraform", "fmt"], decision = "allow", justification = "IaC formatting is safe")
-prefix_rule(pattern = ["terraform", "output"], decision = "allow", justification = "IaC output is read-only")
-prefix_rule(pattern = ["terraform", "show"], decision = "allow", justification = "IaC show is read-only")
+prefix_rule(pattern = [["terraform", "tofu"], "plan"], decision = "allow", justification = "IaC planning is read-only")
+prefix_rule(pattern = [["terraform", "tofu"], "validate"], decision = "allow", justification = "IaC validation is read-only")
+prefix_rule(pattern = [["terraform", "tofu"], "fmt"], decision = "allow", justification = "IaC formatting is safe")
+prefix_rule(pattern = [["terraform", "tofu"], "output"], decision = "allow", justification = "IaC output is read-only")
+prefix_rule(pattern = [["terraform", "tofu"], "show"], decision = "allow", justification = "IaC show is read-only")
 # tf-apply plan is read-only and produces the diff a human confirms; `run` is
 # deliberately absent, so it prompts. Its digest argument is what makes that
 # prompt identify a diff instead of a filename (AGENTS.md § Applying).

@@ -388,7 +388,7 @@
     },
     "terraform": {
       "rev": 1,
-      "meaning": "8e0907391747a190cd35170a77497d0d3ada0398ca64196a40695c850d5c054a",
+      "meaning": "92fd486ec9691a4b803e9c44dcc002bda0a3d59a9b911b8b5af7d543a2138f46",
       "name_fr": "Terraform",
       "accroche": "l'infrastructure décrite en code",
       "c_est_quoi": "Terraform décrit toute l'infrastructure cloud (serveurs, bases, droits) dans des fichiers, pour qu'elle soit relue et reproduite comme du code. Ici, tout changement passe par `tf-apply`, qui montre le plan exact et attend votre accord.",
@@ -424,6 +424,14 @@
               "terraform/examples/"
             ],
             "signal_fr": "des fichiers *.tf suivis par git"
+          },
+          {
+            "kind": "tracked-glob",
+            "glob": "*.tofu",
+            "exclude": [
+              "terraform/examples/"
+            ],
+            "signal_fr": "des fichiers *.tofu suivis par git"
           }
         ],
         "weak": []

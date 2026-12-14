@@ -59,7 +59,7 @@ depth (`Bash(../../../.claude/bin/tf-apply run:*)` in `permissions.ask`, and the
 form in its Codex `run` rule), so `terraform/envs/<env>` owes nothing more. A
 root at any other depth owes the same pair for its own `../` prefix:
 `allowlist-reach --check`, in `make harness`, finds each directory holding a
-`*.tf` or `*.tf.json` and names the entry and the rule that are missing
+`*.tf`, `*.tf.json`, `*.tofu` or `*.tofu.json` and names the entry and the rule that are missing
 (`docs/guards.md`).
 
 An optional wrapper, for a project with several environments:

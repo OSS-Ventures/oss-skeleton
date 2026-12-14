@@ -192,7 +192,7 @@ these forms bound is a claim about `git fetch` and `rg`, which prints 0 of 17
 forms reaching the allowlist.
 
 **Gaps deliberately not guarded, and the reason is the same for all of them:**
-`terraform` is allowlisted at six prefixes and terraform executes programs —
+`terraform` and `tofu` are each allowlisted at six prefixes and each executes programs —
 a `data "external"` block runs one at plan time, and `init` fetches and runs
 provider binaries — but through the configuration and the working directory
 rather than through a flag anyone typed, and `.claude/rules/skeleton-terraform.md` § Commands requires
@@ -207,13 +207,13 @@ the figure above — writing the count by hand gave "one of thirteen" here, beca
 an option and its abbreviation were counted as one form and the script counts
 them as two.
 
-The allowlist grants `terraform init` only as the exact settings rule
-`Bash(terraform init -backend=false)`: Terraform flags are last-wins, so a prefix
+The allowlist grants `terraform init` and `tofu init` only as the exact settings rules
+`Bash(terraform init -backend=false)` and `Bash(tofu init -backend=false)`: Terraform flags are last-wins, so a prefix
 rule would let a later `-backend=true -migrate-state` override it, and any other
-init (a bare `terraform init` reaches the backend) prompts. Codex grants no `init`,
+init (a bare `terraform init` or `tofu init` reaches the backend) prompts. Codex grants no `init`,
 no `git fetch` and no `rg` at all, because a `prefix_rule` cannot be exact and
 Codex has no hook behind it: the shipped block grants none of the last two, pinned
-by the named test in `.skeleton/codex-block.test.sh`; `terraform init` is not probed. The skeleton retires the earlier
+by the named test in `.skeleton/codex-block.test.sh`, which also pins that no `init` of either tool is allowed. The skeleton retires the earlier
 prefix entries in `.skeleton/required-settings.json` (`retired.allow`), which
 `settings-merge` removes from a project when present exactly.
 
@@ -264,7 +264,7 @@ argument of a rule as a literal, so a rule with a computed argument is refused,
 whether or not Codex would accept it: a file Codex cannot load must not pass.
 
 It also follows the tree: a directory more than one level below the root that holds a
-`*.tf` or `*.tf.json` reaches `tf-apply` as `<../ per level>.claude/bin/tf-apply`. The
+`*.tf`, `*.tf.json`, `*.tofu` or `*.tofu.json` reaches `tf-apply` as `<../ per level>.claude/bin/tf-apply`. The
 skeleton ships the documented depth, `../../../` (`terraform/envs/<env>/`), plus `./` and
 `../`; every other depth is the project's. For each such directory the check refuses until
 `.claude/settings.json` `permissions.ask` has `Bash(<that path> run:*)` and the Codex

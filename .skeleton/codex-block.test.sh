@@ -400,6 +400,12 @@ for cmd in ("rg --pre ./x p f", "rg --hostname-bin ./x p f", "git fetch --upload
             "git fetch", "git fetch origin"):
     if decision(cmd.split()) == "allow":
         sys.exit("allowed: " + cmd)
+for cmd in ("tofu init", "tofu init -backend=false", "terraform init", "terraform init -backend=false"):
+    if decision(cmd.split()) == "allow":
+        sys.exit("allowed: " + cmd)
+for verb in ("plan", "validate", "fmt", "output", "show"):
+    if decision(["tofu", verb]) != "allow":
+        sys.exit("tofu %s is no longer allowed" % verb)
 if decision(["git", "status"]) != "allow":
     sys.exit("git status is no longer allowed")
 PY
@@ -407,9 +413,10 @@ pin() {  # pin <rules file> <whole|block>
     python3 -I "$TMP/pin.py" "$1" "$ROOT/.claude/bin/allowlist-reach" "$2" "$TMP/pin-text.rules" >"$TMP/pin.out" 2>&1
 }
 PIN_SCOPE=block; is_skeleton "$ROOT" && PIN_SCOPE=whole
-check "the shipped rules ($PIN_SCOPE) allow none of rg, rg --pre, git fetch, git fetch --upload-pack, and still allow git status (must remain allowed)" \
+check "the shipped rules ($PIN_SCOPE) allow none of rg, rg --pre, git fetch, git fetch --upload-pack, any init, and still allow tofu plan, validate, fmt, output, show and git status (must remain allowed)" \
     'pin "$OWN" "$PIN_SCOPE"'
-GS='prefix_rule(pattern = ["git", "status"], decision = "allow")'
+GS='prefix_rule(pattern = ["git", "status"], decision = "allow")
+prefix_rule(pattern = [["terraform", "tofu"], ["plan", "validate", "fmt", "output", "show"]], decision = "allow")'
 pin_fixture() {  # pin_fixture <label> <rule text...>: the shape must fail the pin
     local label=$1; shift
     printf '%s\n' '# skeleton:begin' "$GS" "$@" '# skeleton:end' >"$TMP/pin-fixture.rules"
