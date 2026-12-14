@@ -56,11 +56,14 @@ def agents_block():
     if not _agents_block:
         loader = importlib.machinery.SourceFileLoader("agents_block", AGENTS_BLOCK)
         module = importlib.util.module_from_spec(importlib.util.spec_from_loader("agents_block", loader))
+        keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # no __pycache__ in the project's tree
         try:
             loader.exec_module(module)
         except (OSError, SyntaxError) as err:
             print(f"project-fields: cannot load {os.path.normpath(AGENTS_BLOCK)}: {err}", file=sys.stderr)
             sys.exit(2)
+        finally:
+            sys.dont_write_bytecode = keep
         _agents_block.append(module)
     return _agents_block[0]
 
