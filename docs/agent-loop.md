@@ -643,8 +643,8 @@ there it rests on whoever launches the run saying so.
 - **A run does not enter plan mode.** What waits on a human is `ExitPlanMode`'s
   plan approval. `.claude/hooks/plan-challenge-gate.sh` (the codex module's
   file) denies it until a Codex challenge receipt exists; it fails open without
-  `jq` or a project directory, and an agent passes it by running
-  `codex-run challenge` itself. Passing the gate does not supply the approval,
+  `jq` or a project directory, and with a reminder when no `codex` is on its PATH,
+  and an agent passes it by running `codex-run challenge` itself. Passing the gate does not supply the approval,
   so the issue body is the plan.
 - **Unverified: where Maestro surfaces a run that stopped on a question.** The
   stop is in the run's last message and the pull request it opened, if any; this

@@ -115,8 +115,10 @@ rule; only `full-review` spawns a Claude reviewer, and it falls back to a
 ## Challenging a plan
 
 On Claude Code the call comes before `ExitPlanMode`; on another agent, before the
-plan is handed over. The gate denies until the marker is written with
-`echo <thread-id> > "$MARKER"` (§ The plan gate), once per plan.
+plan is handed over. With `codex` on the hook's PATH the gate denies until the
+marker is written with `echo <thread-id> > "$MARKER"` (§ The plan gate), once per
+plan; without it the gate opens with a reminder and the plan says it was not
+challenged.
 
 `codex-run challenge "<challenge prompt + full plan text>"` is the call the gate
 accepts (§ The plan gate): `challenge`, not `ask`, because `ask` is also how
@@ -181,7 +183,16 @@ What actually improved is that nothing shells out any more.
 
 It **fails open** if `jq` is missing, if the input is unreadable, or if that
 sessions directory does not exist — the last of those skips leg 2 rather than
-denying, because an `--ephemeral` run legitimately leaves no session to find. A broken hook must never strand you in plan mode. Read the
+denying, because an `--ephemeral` run legitimately leaves no session to find. It
+also opens, **with a reminder**, when no `codex` is on the hook's PATH: the
+challenge cannot run there, `AGENTS.md` § Codex says to skip it and say the plan
+was not challenged, so the hook prints a `hookSpecificOutput.additionalContext`
+reminder (no `permissionDecision`, exit 0) and `ExitPlanMode`'s own approval still
+shows. With `codex` on the PATH every leg above holds unchanged. A Codex
+installed where the hook's PATH does not reach reads as absent, and one on the
+PATH but below `codex-run`'s version floor, or not logged in, still holds the gate
+closed (`make doctor` reports it). The reasoning and the rejected options are in the oss-skeleton decision
+history (OSS-Ventures/oss-skeleton, docs/decisions/). A broken hook must never strand you in plan mode. Read the
 gate for what it is: **a stop for a rushed agent, never for a determined one.**
 Remove the hook entry from `.claude/settings.json` to turn it off.
 
@@ -253,7 +264,8 @@ where the reviews launched before the override recorded `workspace-write`.
 `codex login` is needed when `codex doctor` reports auth is not configured. The
 CLI is a hard dependency for the plan challenge and for `full-review`, and for
 nothing else: an agent that is neither Claude Code nor Codex can skip it and lose
-those two things.
+those two things. On Claude Code a machine with no `codex` on the hook's PATH is
+not stranded in plan mode: the plan gate opens with a reminder (§ The plan gate).
 
 `codex-run` refuses rather than guesses below its version floor, 0.146.0: the flags and event
 names it pins are a 0.146.0 contract, and this doc lists what silently

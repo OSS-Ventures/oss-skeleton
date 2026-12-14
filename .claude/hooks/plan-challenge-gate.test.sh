@@ -26,6 +26,15 @@ RECEIPTS="$TMPROOT/receipts"
 SESSIONS="$TMPROOT/sessions/2026/09/02"
 mkdir -p "$RECEIPTS" "$SESSIONS"
 
+# A stub `codex` (exits 0) put first on every PATH the gate-leg cases use: the
+# gate opens with a reminder when no `codex` is on the hook's PATH, and the make
+# harness host often has none. The stub is what makes the legs testable there.
+STUB_BIN="$TMPROOT/stub-bin"
+mkdir -p "$STUB_BIN"
+printf '#!/bin/sh\nexit 0\n' >"$STUB_BIN/codex"
+chmod +x "$STUB_BIN/codex"
+WITH_CODEX_PATH="$STUB_BIN:$PATH"
+
 marker_for() { echo "$TMPROOT/claude-plan-challenged-$1"; }
 
 # Thread ids shaped like Codex's own: lowercase 8-4-4-4-12 hex. The gate refuses
@@ -52,18 +61,31 @@ receipt() {
 
 rollout() { : >"$SESSIONS/rollout-2026-09-02T10-00-00-$1.jsonl"; }
 
+# decision_of <hook output>: "allow" for empty output, "deny" when
+# .hookSpecificOutput.permissionDecision is deny, "other" for anything else (a
+# reminder with no decision is not an allow the legs can claim, so it fails).
+decision_of() {
+    local out="$1"
+    [ -z "$out" ] && { echo allow; return; }
+    if [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // empty' 2>/dev/null)" = "deny" ]; then
+        echo deny
+    else
+        echo other
+    fi
+}
+
 # run_case <label> <session> <want: allow|deny> [want-output substring]
 # SESSIONS_FOR_CASE, when set, replaces the sessions dir for that one call.
 run_case() {
     local label="$1" session="$2" want="$3" want_out="${4:-}"
     local out
     out=$(printf '{"session_id":"%s"}' "$session" \
-        | env TMPDIR="$TMPROOT" CLAUDE_PROJECT_DIR="$PROJECT_DIR" \
+        | env PATH="$WITH_CODEX_PATH" TMPDIR="$TMPROOT" CLAUDE_PROJECT_DIR="$PROJECT_DIR" \
               CODEX_RECEIPTS_DIR="$RECEIPTS" CODEX_SESSIONS_DIR="${SESSIONS_FOR_CASE:-$TMPROOT/sessions}" \
               bash "$HOOK" 2>&1)
 
-    local got="allow"
-    [ -n "$out" ] && got="deny"
+    local got
+    got=$(decision_of "$out")
 
     if [ "$got" != "$want" ]; then
         echo "  FAIL $label (want $want, got $got)"
@@ -217,7 +239,7 @@ receipt "$T_HOME"
 echo "$T_HOME" >"$(marker_for s27)"
 home_case() {
     printf '{"session_id":"%s"}' "$1" \
-        | env -u CODEX_SESSIONS_DIR HOME="$TMPROOT/empty-home" CODEX_HOME="$CHOME" \
+        | env -u CODEX_SESSIONS_DIR PATH="$WITH_CODEX_PATH" HOME="$TMPROOT/empty-home" CODEX_HOME="$CHOME" \
               TMPDIR="$TMPROOT" CLAUDE_PROJECT_DIR="$PROJECT_DIR" CODEX_RECEIPTS_DIR="$RECEIPTS" \
               bash "$HOOK" 2>&1
 }
@@ -245,7 +267,7 @@ fi
 receipt "$T_NOSESSIONS"
 echo "$T_NOSESSIONS" >"$(marker_for s10)"
 out=$(printf '{"session_id":"s10"}' \
-    | env TMPDIR="$TMPROOT" CLAUDE_PROJECT_DIR="$PROJECT_DIR" \
+    | env PATH="$WITH_CODEX_PATH" TMPDIR="$TMPROOT" CLAUDE_PROJECT_DIR="$PROJECT_DIR" \
           CODEX_RECEIPTS_DIR="$RECEIPTS" CODEX_SESSIONS_DIR="$TMPROOT/no-such-sessions" \
           bash "$HOOK" 2>&1)
 if [ -z "$out" ]; then
@@ -255,6 +277,49 @@ else
     echo "  FAIL missing sessions dir should skip leg 2, got: ${out:0:120}"
     FAIL=$((FAIL + 1))
 fi
+
+# --- no Codex CLI on the hook's PATH ---------------------------------------
+# The gate asks for a `codex-run challenge`, which cannot run without the CLI, so
+# a machine without it was stranded in plan mode. AGENTS.md § Codex already says
+# to skip the challenge and say so: the gate now opens with a reminder. A PATH of
+# jq and cat only has no `codex`; a stub on the same PATH brings the gate back.
+NOCODEX="$TMPROOT/nocodex"
+mkdir -p "$NOCODEX"
+ln -sf "$(command -v jq)" "$NOCODEX/jq"
+ln -sf "$(command -v cat)" "$NOCODEX/cat"
+WITHSTUB="$TMPROOT/withstub"
+mkdir -p "$WITHSTUB"
+ln -sf "$(command -v jq)" "$WITHSTUB/jq"
+ln -sf "$(command -v cat)" "$WITHSTUB/cat"
+ln -sf "$STUB_BIN/codex" "$WITHSTUB/codex"
+
+nocodex_run() {
+    printf '{"session_id":"%s"}' "$1" \
+        | env PATH="$2" TMPDIR="$TMPROOT" CLAUDE_PROJECT_DIR="$PROJECT_DIR" \
+              CODEX_RECEIPTS_DIR="$RECEIPTS" CODEX_SESSIONS_DIR="$TMPROOT/sessions" \
+              /bin/bash "$HOOK" 2>&1
+    echo "$?" >"$TMPROOT/rc"
+}
+check() { # check <label> <condition-status>
+    if [ "$2" -eq 0 ]; then echo "  ok   $1"; PASS=$((PASS + 1))
+    else echo "  FAIL $1"; FAIL=$((FAIL + 1)); fi
+}
+
+out=$(nocodex_run s40 "$NOCODEX"); rc=$(cat "$TMPROOT/rc")
+printf '%s' "$out" | jq -e '.hookSpecificOutput.hookEventName == "PreToolUse" and (.hookSpecificOutput.additionalContext | contains("was not challenged"))' >/dev/null 2>&1
+REMINDER_OK=$?
+[ "$rc" = 0 ] && [ "$REMINDER_OK" -eq 0 ]
+check 'no codex on the PATH: exit 0 with a was-not-challenged reminder' $?
+printf '%s' "$out" | jq -e '.hookSpecificOutput | has("permissionDecision") | not' >/dev/null 2>&1
+check 'no codex on the PATH: the reminder carries no permissionDecision' $?
+
+out=$(nocodex_run s41 "$WITHSTUB")
+[ "$(decision_of "$out")" = deny ] && [[ "$out" == *"codex-run challenge"* ]]
+check 'a stub codex on a jq+cat PATH still denies (a PATH lookup, not the host)' $?
+
+out=$(nocodex_run s42 "$STUB_BIN:$PATH")
+[ "$(decision_of "$out")" = deny ] && [[ "$out" == *"codex-run challenge"* ]]
+check 'a stub codex first on the host PATH still denies' $?
 
 # A PATH holding only what the hook needs before its jq check, and no jq. Shadowing
 # jq with a failing stub would not do: `command -v jq` would still find it.

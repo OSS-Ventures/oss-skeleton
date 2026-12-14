@@ -41,7 +41,11 @@
 # JSON file under ~/.claude/plugins/data, writable by hand like anything else.
 #
 # Fails OPEN: no jq, unreadable input, or no sessions dir (`--ephemeral` persists
-# no session at all) -> the run is allowed, leg 2 simply not enforced. A broken
+# no session at all) -> the run is allowed, leg 2 simply not enforced. No `codex`
+# on the hook's PATH opens it too, with a reminder: the challenge cannot run on
+# that machine, and AGENTS.md § Codex says to skip it and say so, so denying would
+# ask for a command that cannot run and strand the session. A Codex installed
+# where the hook's PATH does not reach reads as absent. A broken
 # hook must never strand the user in plan mode. That is deliberate, and it is why
 # this gate stops a rushed agent and never a determined one.
 #
@@ -61,6 +65,18 @@ command -v jq >/dev/null 2>&1 || exit 0
 
 PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}"
 [ -n "$PROJECT_DIR" ] || exit 0
+
+# No Codex CLI to run the challenge with: remind instead of deny. No
+# permissionDecision, so ExitPlanMode's own approval still shows.
+if ! command -v codex >/dev/null 2>&1; then
+    jq -n '{
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        additionalContext: "The Codex CLI is not on this hook'"'"'s PATH, so the plan gate cannot check a challenge. If this plan was not challenged with `codex-run challenge`, the plan must say it was not challenged (AGENTS.md § Codex)."
+      }
+    }'
+    exit 0
+fi
 
 # Overridable so the suite can point them at fixtures, and so a non-default
 # CODEX_HOME still works.
