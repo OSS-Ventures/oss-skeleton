@@ -27,7 +27,7 @@ not hold. Without --off every module counts as on. A listed line never carries
 its tag, and a field is matched with its tag stripped.
 
 § Project runs from a `## Project` line to the next `## ` heading or the
-skeleton's begin marker, a line inside a ``` fence never ending it; every
+skeleton's begin marker, a line inside a ``` or ~~~ fence (agents-block's predicate) never ending it; every
 such section outside the block counts, since a project whose AGENTS.md had
 no markers gets the skeleton's appended after its own. Exit 0 with or without output, 2 on a file that cannot be read or is
 not UTF-8.
@@ -68,13 +68,27 @@ def agents_block():
     return _agents_block[0]
 
 
+FENCE_HINT = re.compile(r"```|~~~")
+
+
+def fence_states(lines):
+    """agents-block's fence_states, the one fence predicate; loaded only when a
+    line could hold a fence, so a fence-free tree needs this file alone."""
+    if not any(FENCE_HINT.search(line) for line in lines):
+        return [None] * len(lines)
+    return agents_block().fence_states(lines)
+
+
 def project_lines(text):
-    """The lines of every § Project outside the skeleton block."""
-    out, in_project, in_block, fenced = [], False, False, False
-    for line in text.splitlines():
-        if line.lstrip().startswith("```"):
-            fenced = not fenced
-        elif fenced:
+    """The lines of every § Project outside the skeleton block.
+
+    A fence is agents-block's (``` or ~~~, closed by its own delimiter), so a
+    heading in a ~~~ example does not end § Project."""
+    out, in_project, in_block = [], False, False
+    lines = text.splitlines()
+    states = fence_states(lines)
+    for line, state in zip(lines, states):
+        if state is not None:
             pass
         elif line.startswith(BEGIN):
             in_block, in_project = True, False
@@ -97,12 +111,11 @@ def fields(text):
 
     The line and the key carry no module tag; a field's literals are its own
     tag's and its subsection's."""
-    found, parent, inherited, fenced, prev_table = [], None, [], False, False
-    for raw in project_lines(text):
-        if raw.lstrip().startswith("```"):
-            fenced = not fenced
-            continue
-        if fenced:
+    found, parent, inherited, prev_table = [], None, [], False
+    project = project_lines(text)
+    states = fence_states(project)
+    for raw, state in zip(project, states):
+        if state is not None:
             continue
         line, literals = raw, []
         if MODULE_TAG in raw:

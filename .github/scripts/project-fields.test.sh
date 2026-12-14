@@ -174,12 +174,42 @@ check "--off with a malformed slug is a usage error" '[ $rc -eq 2 ] && grep -q B
 # The grammar is .skeleton/agents-block's, loaded only when a tag or --off
 # needs it: a tree carrying this script alone still compares untagged fields.
 mkdir -p "$TMP/alone/.github/scripts" && cp "$HERE/project-fields" "$TMP/alone/.github/scripts/"
-python3 "$TMP/alone/.github/scripts/project-fields" "$TMP/new" "$TMP/proj" "$TMP/old" > "$TMP/out" 2> "$TMP/err"; rc=$?
-check "without agents-block beside it, untagged fields still compare (must remain allowed)" \
+# A fence is read by agents-block's predicate too, so only a fence-free tree is that lean.
+for f in new proj old; do sed '/^ *```/d' "$TMP/$f" > "$TMP/$f-nofence"; done
+python3 "$TMP/alone/.github/scripts/project-fields" "$TMP/new-nofence" "$TMP/proj-nofence" "$TMP/old-nofence" > "$TMP/out" 2> "$TMP/err"; rc=$?
+check "without agents-block beside it, untagged fenceless fields still compare (must remain allowed)" \
     '[ $rc -eq 0 ] && listed "### Project libraries"'
+python3 "$TMP/alone/.github/scripts/project-fields" "$TMP/new" "$TMP/proj" "$TMP/old" > "$TMP/out" 2> "$TMP/err"; rc=$?
+check "without agents-block, a fence is an error naming it, never a guessed boundary" \
+    '[ $rc -eq 2 ] && grep -q "agents-block" "$TMP/err" && ! grep -q Traceback "$TMP/err"'
 python3 "$TMP/alone/.github/scripts/project-fields" "$TMP/tagged" "$TMP/proj3" > "$TMP/out" 2> "$TMP/err"; rc=$?
 check "without agents-block, a tagged field is an error naming it, never an untagged guess" \
     '[ $rc -eq 2 ] && [ ! -s "$TMP/out" ] && grep -q "agents-block" "$TMP/err" && ! grep -q Traceback "$TMP/err"'
+
+# § Project does not end inside a ~~~ fence holding a heading.
+printf '## Project\n\n~~~md\n## Example\n~~~\n\n- **Kept**: x\n\n## Other\n\n- **Dropped**: y\n' > "$TMP/tilde"
+python3 "$HERE/project-fields" "$TMP/tilde" "$TMP/tilde" > "$TMP/out" 2> "$TMP/err"; rc=$?
+check "a ~~~ fence holding a heading does not end § Project (the field after it is read)" \
+    '[ $rc -eq 0 ] && ! grep -q Traceback "$TMP/err"'
+python3 - "$HERE" "$TMP/tilde" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("pf", sys.argv[1] + "/project-fields")
+mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("pf", loader)); loader.exec_module(mod)
+keys = [k for k, *_ in mod.fields(open(sys.argv[2]).read())]
+sys.exit(0 if ("b", "Kept") in keys and ("b", "Dropped") not in keys else 1)
+PY
+check "fields() reads the field after a ~~~ fence and none of the next section" '[ $? -eq 0 ]'
+
+# A 4-backtick fence holding a 3-backtick block with a heading does not end § Project.
+printf '## Project\n\n````md\n```\n## Example heading\n```\n````\n\n- **Kept**: x\n\n## Other\n\n- **Dropped**: y\n' > "$TMP/long"
+python3 - "$HERE" "$TMP/long" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("pf", sys.argv[1] + "/project-fields")
+mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("pf", loader)); loader.exec_module(mod)
+keys = [k for k, *_ in mod.fields(open(sys.argv[2]).read())]
+sys.exit(0 if ("b", "Kept") in keys and ("b", "Dropped") not in keys else 1)
+PY
+check "a 3-backtick block inside a 4-backtick fence does not end it, so its heading does not end § Project" '[ $? -eq 0 ]'
 
 echo "project-fields: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]
