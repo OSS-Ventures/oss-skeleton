@@ -558,12 +558,28 @@ check "a lot detached by hand is still listed" 'grep -qE "^  dt +n=3" <<<"$OUT"'
 run remove dt
 check "and removed through its lot file" '[ "$RC" -eq 0 ] && [ ! -e "$REPO/.worktrees/dt" ]'
 
-# The three copies of the closed list are one list.
+new_repo switched with-env
+run create sw 1
+git -C "$REPO/worktrees/sw" switch -q -c feat/x
+run list
+check "a lot whose branch was switched is still listed, with its branch" 'grep -qE "^  sw +n=1 .*feat/x" <<<"$OUT"'
+git -C "$REPO" worktree add -q --detach "$REPO/worktrees/stray"
+run list
+check "a stray registered entry with no lot file is listed as not made by lot" 'grep -qE "^  stray .*not made by" <<<"$OUT"'
+run remove stray
+check "removing the stray stays refused (must remain refused)" '[ "$RC" -ne 0 ] && [ -d "$REPO/worktrees/stray" ] && grep -q "not a registered lot worktree" <<<"$OUT"'
+run remove sw
+check "a lot whose branch was switched is removed, worktree included" '[ "$RC" -eq 0 ] && [ ! -e "$REPO/worktrees/sw" ]'
+run list
+check "the stray is still listed after, and never removed" 'grep -qE "^  stray " <<<"$OUT" && ! grep -qE "^  sw " <<<"$OUT"'
+
+# The four copies of the closed list are one list.
 KEYS_VALUES=$(python3 -I "$ROOT_FOR_HOOK/.skeleton/render_overrides.py" --keys | awk -F'\t' '$1 == "worktrees_dir" {print $3}' | tr ',' '\n' | sort)
 names_of() { sed -n 's/^ *\(local \)\{0,1\}WORKTREE_DIRS=(\(.*\))$/\2/p' "$1" | tr ' ' '\n' | sort; }
 check "the reader's worktrees_dir values equal WORKTREE_DIRS in the hook" \
     '[ -n "$KEYS_VALUES" ] && [ "$KEYS_VALUES" = "$(names_of "$ROOT_FOR_HOOK/.claude/hooks/dangerous-actions-blocker.sh")" ]'
 check "and in allowlist-reach" '[ "$KEYS_VALUES" = "$(names_of "$ROOT_FOR_HOOK/.claude/bin/allowlist-reach")" ]'
+check "and in lot itself" '[ "$KEYS_VALUES" = "$(names_of "$ROOT_FOR_HOOK/.claude/bin/lot")" ]'
 
 # --- docs/lots.md owns the lots rules AGENTS.md points at ---------------------
 ROOT=$(cd "$(dirname "$LOT")/../.." && pwd)

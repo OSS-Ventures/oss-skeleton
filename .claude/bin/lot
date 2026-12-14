@@ -52,6 +52,9 @@ INDEX_LOCK="codegraph-index.lock"
 DEFAULT_INDEX_WAIT=120                    # seconds a run waits for another to finish
 CODEGRAPH_MODULE="codegraph"
 DEFAULT_DIR="worktrees"
+# The closed list of lot directory names, the same as the hook's and allowlist-reach's
+# (lot.test.sh pins all four equal to the reader's values): change them together.
+WORKTREE_DIRS=(worktrees .worktrees)
 DIR_KEY="worktrees_dir"
 LOCK_NO_PID_STALE=10                      # seconds a lock may sit without its pid
 
@@ -86,10 +89,11 @@ lot_dir_name() {                          # lot_dir_name <root>
     [ -f "$reader" ] || die "the reader $reader is missing, so overrides.$DIR_KEY of $cfg cannot be read"
     val=$(python3 -I "$reader" --get "$DIR_KEY" "$cfg" 2>&1) || rc=$?
     [ "$rc" -eq 0 ] || die "overrides.$DIR_KEY of $cfg could not be read: $val"
-    case "$val" in
-        worktrees | .worktrees) printf '%s' "$val" ;;
-        *) die "overrides.$DIR_KEY is '$val', not worktrees or .worktrees" ;;
-    esac
+    local d
+    for d in "${WORKTREE_DIRS[@]}"; do
+        [ "$val" != "$d" ] || { printf '%s' "$val"; return 0; }
+    done
+    die "overrides.$DIR_KEY is '$val', not ${WORKTREE_DIRS[0]} or ${WORKTREE_DIRS[1]}"
 }
 
 validate_name() {
@@ -463,11 +467,13 @@ lot_value() {                             # lot_value <dir> <KEY>
 }
 
 # Every lot git registers, one `<dir>\t<branch>` line each ("(detached)" when none): an entry
-# directly under <root>/worktrees or <root>/.worktrees whose branch is lot/<name>, or a
-# detached one whose lot file ($LOT_ENV_FILE) holds LOT_NAME=<its name>. No key is read: a lot
-# made under either name, before or after a switch, is found. Sorted by directory.
-lot_entries() {                           # lot_entries <root>
-    local root="$1" line dir="" branch="" name d
+# directly under <root>/worktrees or <root>/.worktrees whose branch is lot/<name>, or whose lot
+# file ($LOT_ENV_FILE) holds LOT_NAME=<its name>, whatever its branch (a lot switched to
+# another branch is still a lot). No key is read: a lot made under either name is found.
+# With `strays`, the other registered entries there are printed too (for list only, never
+# removable). Sorted by directory.
+lot_entries() {                           # lot_entries <root> [strays]
+    local root="$1" want_strays="${2:-}" line dir="" branch="" name d
     while IFS= read -r line; do
         case "$line" in
             "worktree "*) dir="${line#worktree }"; branch="" ;;
@@ -475,10 +481,10 @@ lot_entries() {                           # lot_entries <root>
             "")
                 if [ -n "$dir" ]; then
                     name=$(basename "$dir")
-                    for d in worktrees .worktrees; do
+                    for d in "${WORKTREE_DIRS[@]}"; do
                         [ "$dir" = "$root/$d/$name" ] || continue
-                        if [ "$branch" = "lot/$name" ] \
-                            || { [ -z "$branch" ] && [ "$(lot_value "$dir" LOT_NAME)" = "$name" ]; }; then
+                        if [ "$branch" = "lot/$name" ] || [ "$(lot_value "$dir" LOT_NAME)" = "$name" ] \
+                            || [ "$want_strays" = strays ]; then
                             printf '%s\t%s\n' "$dir" "${branch:-(detached)}"
                         fi
                     done
@@ -492,7 +498,7 @@ cmd_list() {
     [ $# -eq 0 ] || usage
     local root dir n branch info seen=" " last="" entries
     root=$(repo_root)
-    entries=$(lot_entries "$root")
+    entries=$(lot_entries "$root" strays)
     if [ -z "$entries" ]; then
         printf 'no lots checked out under %s/worktrees or %s/.worktrees\n' "$root" "$root"
         return 0
@@ -532,7 +538,7 @@ cmd_remove() {
     dir=$(lot_entries "$root" | awk -F'\t' -v n="$name" '{ k = split($1, p, "/"); if (p[k] == n) { print $1; exit } }')
     if [ -n "$dir" ]; then has_dir=1
     else
-        for d in worktrees .worktrees; do
+        for d in "${WORKTREE_DIRS[@]}"; do
             [ ! -d "$root/$d/$name" ] || die "$root/$d/$name is not a registered lot worktree — it was not made by '$SELF create'; look at it and remove it yourself"
         done
         dir="$root/$DEFAULT_DIR/$name"

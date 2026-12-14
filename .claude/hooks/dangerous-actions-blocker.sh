@@ -768,7 +768,8 @@ if [[ "$TOOL_NAME" == "Edit" || "$TOOL_NAME" == "Write" ]]; then
     }
 
     # The closed list of lot directory names, mirrored by WORKTREE_DIRS in
-    # .claude/bin/allowlist-reach (a test pins the two equal): change both together.
+    # .claude/bin/allowlist-reach and .claude/bin/lot (lot.test.sh pins all equal to the
+    # reader's worktrees_dir values): change them together.
     WORKTREE_DIRS=(worktrees .worktrees)
     # Secret-bearing files are read, never written, by an agent.
     PROTECTED_FILES=(
