@@ -535,7 +535,8 @@ cmd_remove() {
     # branch: prune it before anything reads the registration.
     git -C "$root" worktree prune
     # The directory comes from git's registration, never from a key.
-    dir=$(lot_entries "$root" | awk -F'\t' -v n="$name" '{ k = split($1, p, "/"); if (p[k] == n) { print $1; exit } }')
+    entries=$(lot_entries "$root")
+    dir=$(awk -F'\t' -v n="$name" '{ k = split($1, p, "/"); if (p[k] == n) { print $1; exit } }' <<< "$entries")
     if [ -n "$dir" ]; then has_dir=1
     else
         for d in "${WORKTREE_DIRS[@]}"; do
