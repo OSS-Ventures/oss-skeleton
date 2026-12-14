@@ -1312,6 +1312,17 @@ A file that does not parse, a block that does not validate, a block in a file wh
 `render_overrides: ` and nothing on stdout. Each consumer documents what it does when
 the reader refuses.
 
+#### `recap`
+
+`fr` (the default) or `off`, bound to the rule `pr-body-recap-three-sections`. `off`
+turns the French recap check off: `recap.py` prints `recap: off in
+.skeleton/project.json, nothing checked` and exits 0, reading the `project.json` of the
+checkout that holds it, and `spec-check` skips the recap checks, reading the file at the
+commit it audits, never the working tree. The sync refuses `off` unless § Project's Rule
+overrides names `pr-body-recap-three-sections` (`docs/instructions.md` § Overriding a
+rule). When the block does not validate, both keep checking and warn
+`recap-policy-invalid`, naming the file, never a temporary path.
+
 ### What `make skeleton-render` writes
 
 It rewrites `.github/workflows/gate.yml` and `.github/workflows/gate-on-demand.yml`

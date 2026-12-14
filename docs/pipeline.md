@@ -167,7 +167,8 @@ filter or without `synchronize` in its `types`, and a `pull_request_target` work
 the pull request itself adds, edits or deletes (GitHub runs the base branch's copy).
 
 **The recap is for a human who reads no code**: it is what they decide on, so it never needs the
-English to be understood. What happens to a body in the old bilingual format is in
+English to be understood. A project that sets `overrides.recap` to `off` writes none
+(`docs/project-json.md` § The overrides block). What happens to a body in the old bilingual format is in
 `.claude/skills/land/SKILL.md` § The recap.
 
 **"None" is a valid answer in the three required sections, and it is written out**: an absent
