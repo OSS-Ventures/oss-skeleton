@@ -867,12 +867,15 @@ message that spells `--upload-pack=...` is refused like the SQL patterns are, an
   `npx npm publish`, `npx npm@10 publish`, `bunx npm publish`, `npx -c "npm publish"`,
   `npx sh -c "npm publish"`): the program word (found by the start rule below, or the one after a `--`) is checked as a command of its own, with an `@version`
   suffix removed (`@scope/npm@1` is `@scope/npm`), and its later words are arguments, so
-  `npx tsx s.ts pkill node` passes. Option values count as words, so the start rule is: the
-  first non-option word, then each non-option word that follows an option without `=` (it may be
-  that option's value), stopping at the first whose predecessor is no such option
-  (`npx --registry r --cache c rm -rf /` and `npx -p a -p b npm publish` are refused). The
-  residual: after a boolean flag it keeps reading, so a later argument that is itself a
-  dangerous command name is checked (`npx --quiet tsx rm -rf /` is refused). A `-c` or
+  `npx tsx s.ts pkill node` passes. Option values count as words, and a launcher runs the
+  next word, so the start rule is: every non-option word that follows an option without `=` (it
+  may be that option's value) and the first two that do not, a flag npx takes no value for
+  (`-y`, `--yes`, `--no`, `-q`, `--quiet`, `--no-install`, `--ignore-existing`,
+  `--prefer-offline`, `--bun`) counting as no option (`npx --registry r --cache c rm -rf /`,
+  `npx -p a -p b npm publish`, `npx shx rm -rf /` and `npx cross-env A=1 npm publish` are
+  refused). The residual: the second word is read too, and after any other boolean flag the
+  scan keeps reading, so an argument that is itself a dangerous command name is checked
+  (`npx tsx rm -rf /` is refused; `npx tsx s.ts rm -rf /` is not). A `-c` or
   `--call` command line is read too; `npm exec -- eslint .` passes. For `pnpm` and
   `yarn`, which take a bare script name, a flag that takes no value (`-r`, `-s`,
   `--silent`, `--recursive`, `--parallel`, `-w`) leaves the script as the next word,

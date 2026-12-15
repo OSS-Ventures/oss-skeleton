@@ -430,6 +430,9 @@ def command_at(seg, nested):
 
 # Subcommands that run another program: what they run is a command in its own right.
 RUNNERS = {"exec", "x", "dlx"}
+# Flags npx takes no value for: the word after one is not its value.
+NPX_NO_VALUE_FLAGS = {"-y", "--yes", "--no", "-q", "--quiet", "--no-install",
+                      "--ignore-existing", "--prefer-offline", "--bun"}
 RUNNER_WORDS = {"npx", "bunx"}
 RUNNER_HOSTS = {"npm", "pnpm", "yarn", "bun"}
 CALL_OPTIONS = {"-c", "--call"}
@@ -455,10 +458,11 @@ def unversioned(word):
 def runner_commands(word, rest):
     """The commands `npx`, `bunx`, `npm exec`, `pnpm exec|dlx` and `bun x` run, as
     segments to check in their own right: the one starting at the program word, which
-    is the first non-option word after the runner, every non-option word that follows an
-    option without `=` (it may be that option value, so the program can be later), the
-    first whose predecessor is no such option being the last, the one after a `--`, and
-    every `-c` or `--call` command line. Later words are arguments of that program."""
+    is every non-option word that follows an option without `=` (it may be that option
+    value, so the program can be later) and the first two that do not (a launcher such as
+    `shx` or `cross-env A=1` runs the next word), a no-value npx flag counting as no
+    option, the one after a `--`, and every `-c` or `--call` command line. Later words
+    are arguments of that program."""
     if word in RUNNER_WORDS:
         tail = rest
     elif word in RUNNER_HOSTS:
@@ -468,7 +472,7 @@ def runner_commands(word, rest):
         tail = rest[at + 1:]
     else:
         return []
-    found, starts, done = [], [], False
+    found, starts, done, free = [], [], False, 0
     for k, t in enumerate(tail):
         if t in CALL_OPTIONS and k + 1 < len(tail):
             found.extend(relex(tail[k + 1], strict=False))
@@ -479,7 +483,9 @@ def runner_commands(word, rest):
         elif t and not t.startswith("-") and not done:
             starts.append(k)
             prev = tail[k - 1] if k else ""
-            done = not (prev.startswith("-") and "=" not in prev)
+            free += not (prev.startswith("-") and "=" not in prev
+                         and prev not in NPX_NO_VALUE_FLAGS)
+            done = free >= 2
     for k in sorted(set(starts)):
         found.append([unversioned(tail[k])] + tail[k + 1:])
     return found
