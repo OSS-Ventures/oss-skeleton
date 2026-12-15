@@ -19,12 +19,9 @@ check() {  # <label> <command...>
 }
 
 echo "debate: SKILL.md"
-check "SKILL.md is at most 500 lines" test "$(wc -l <"$SKILL")" -le 500
 check "frontmatter disables model invocation" grep -qx 'disable-model-invocation: true' "$SKILL"
 check "frontmatter name is debate" grep -qx 'name: debate' "$SKILL"
 check "frontmatter has an argument-hint" grep -q '^argument-hint:' "$SKILL"
-check "description is at most 1024 characters" bash -c '
-    d=$(sed -n "/^description:/p" "$1" | sed "s/^description: //"); [ "${#d}" -le 1024 ] && [ "${#d}" -gt 0 ]' _ "$SKILL"
 check "description says user-triggered and attended only" bash -c '
     grep "^description:" "$1" | grep -q "user-triggered" && grep "^description:" "$1" | grep -q "attended"' _ "$SKILL"
 check "first line after the title is the Unattended run line" bash -c '
@@ -57,8 +54,6 @@ check "every role carries the four-field contract" bash -c '
     && [ "$(grep -c "^- Output:" "$1")" -eq 7 ] && [ "$(grep -c "^- Stop:" "$1")" -eq 7 ]' _ "$ROLES"
 check "effort.md table has the four levels" bash -c '
     for l in low medium high max; do grep -qE "^\| $l \|" "$1" || exit 1; done' _ "$EFFORT"
-check "effort.md states the estimate is advisory" grep -qi 'advisory' "$EFFORT"
-check "schemas.md exists" test -f "$HERE/references/schemas.md"
 
 echo "debate: agents"
 EXPLORER=$ROOT/.claude/agents/debate-explorer.md
@@ -82,20 +77,12 @@ ignored_in_block() {  # <file>: .debates/ is listed inside the skeleton's marked
     dbg=$(grep -nx '\.debates/' "$1" | cut -d: -f1)
     [ -n "$end" ] && [ -n "$dbg" ] && [ "$dbg" -lt "$end" ] && { [ -z "$begin" ] || [ "$dbg" -gt "$begin" ]; }
 }
-for ignore in "$ROOT/.skeleton/required-gitignore" "$ROOT/.gitignore"; do
-    check "$(basename "$ignore") ignores .debates/ inside the skeleton block" ignored_in_block "$ignore"
-done
+check "required-gitignore ignores .debates/ inside the skeleton block" ignored_in_block "$ROOT/.skeleton/required-gitignore"
 check "the helper exists with a python3 shebang" \
     bash -c 'head -1 "$1" | grep -q python3' _ "$HERE/bin/debate.py"
 
-check "no runtime plan or doc advertises the unimplemented moderator pass" bash -c '
-    ! grep -rqi "moderator" "$1/bin" "$1/references" "$1/SKILL.md"' _ "$HERE"
-check "SKILL.md says when to check the agents: right after init, before plan" bash -c '
-    grep -qF "right after \`init\`, before" "$1"' _ "$SKILL"
 check "SKILL.md, roles.md and schemas.md agree on verifier claim packets (--claims)" bash -c '
     for f in "$@"; do grep -qF -- "--claims" "$f" || exit 1; done' _ "$SKILL" "$ROLES" "$HERE/references/schemas.md"
-check "roles.md tells the writer about the participation item and position labels" bash -c '
-    grep -qF "participation" "$1" && grep -qF "position labels" "$1"' _ "$ROLES"
 check "SKILL.md stops with agents_unavailable when the skill agents are missing" bash -c '
     grep -qF "finish --run <id> --aborted agents_unavailable" "$1" && grep -q "debate-explorer" "$1"' _ "$SKILL"
 

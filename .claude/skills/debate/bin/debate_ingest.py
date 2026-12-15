@@ -17,8 +17,6 @@ RESERVED_PROPOSAL_IDS = ("ledger",)  # packets read any file named ledger.json a
 PROPOSAL_KEYS = ("position", "claims", "assumptions", "risks", "confidence")
 CLAIM_KEYS = ("text", "fact_ids", "reasoning")
 FLIP_FIELDS = ("kind", "detail")
-MALFORMED_CLIP = 40  # characters of a malformed id kept in an error
-MALFORMED_KEPT = 100  # malformed ids kept in ingest.json
 UNKNOWN_SHOWN = 3  # ids named in the one-line error of an unknown citation
 
 FENCE_RE = re.compile(r"```json[ \t]*\r?\n(.*?)\r?\n[ \t]*```", re.DOTALL)
@@ -47,22 +45,11 @@ def validate_claim(claim, index):
         errors.append(f"claims[{index}].text must be a non-empty string")
     if not is_str_list(claim.get("fact_ids")):
         errors.append(f"claims[{index}].fact_ids must be a list of strings")
+    elif not all(NAME_RE.match(fid) for fid in claim["fact_ids"]):  # bounded: a citation is a short name, never prose
+        errors.append(f"claims[{index}].fact_ids must hold short fact ids ({NAME_RE.pattern})")
     if not isinstance(claim.get("reasoning"), str):
         errors.append(f"claims[{index}].reasoning must be a string")
     return errors
-
-
-def malformed_fact_ids(obj):
-    """Cited ids that are not short names (a citation is a name, never prose), across every claim."""
-    claims = obj.get("claims") if isinstance(obj, dict) else None
-    if not isinstance(claims, list):
-        return []
-    return [fid for c in claims if isinstance(c, dict) and is_str_list(c.get("fact_ids"))
-            for fid in c["fact_ids"] if not NAME_RE.match(fid)]
-
-
-def clip(text, limit=MALFORMED_CLIP):
-    return text if len(text) <= limit else text[:limit] + "..."
 
 
 def validate_proposal(obj):
@@ -80,10 +67,6 @@ def validate_proposal(obj):
     for key in ("assumptions", "risks"):
         if not is_str_list(obj.get(key)):
             errors.append(f"{key} must be a list of strings")
-    malformed = malformed_fact_ids(obj)
-    if malformed:  # one bounded line however many claims cite one; ingest.json keeps a bounded detail list
-        shown = ", ".join(repr(clip(m)) for m in malformed[:UNKNOWN_SHOWN])
-        errors.append(f"{len(malformed)} cited fact id(s) are not short names ({NAME_RE.pattern}) (first: {shown})")
     conf = obj.get("confidence")
     if isinstance(conf, bool) or not isinstance(conf, (int, float)) or not 0 <= conf <= 1:
         errors.append("confidence must be a number between 0 and 1")
@@ -518,9 +501,6 @@ def record_proposal(run_dir, text, args, parse):
     entry = {"valid": not errors, "errors": errors}
     if unknown:
         entry["unknown_fact_ids"] = unknown
-    malformed = malformed_fact_ids(parsed)
-    if malformed:
-        entry["malformed_fact_ids"] = [clip(m, 80) for m in malformed[:MALFORMED_KEPT]]
     write_json(run_dir / "ingest.json", {**status, pid: entry})
     if revision and not errors:  # a valid revision answers the participant's oldest outstanding round
         key = participant_key({"author": args.author, "vendor": args.vendor})
