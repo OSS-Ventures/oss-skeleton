@@ -143,22 +143,17 @@ def check(index, base, main):
     return result.returncode == 0
 
 
-def migration_name(spec, mc):
-    return re.compile(r"^(\d{%d})_%s%s$" % (spec["width"], mc.SLUG, re.escape(spec["suffix"])))
+def highest(ref, spec, mc):
+    try:
+        return mc.highest(ref, spec)
+    except mc.Refusal:
+        raise Refusal("git could not read or build the trees")
 
 
-def highest(ref, spec):
-    numbered = re.compile(r"^(\d{%d})_" % spec["width"])
-    names = git(["ls-tree", "-z", "--name-only", ref, "--", spec["dir"]]).split(b"\0")
-    numbers = [int(m.group(1)) for n in names if n
-               for m in [numbered.match(n.decode("utf-8", "surrogateescape")[len(spec["dir"]):])] if m]
-    return max(numbers, default=0)
-
-
-def landed_migrations(ref, spec):
+def landed_migrations(ref, spec, mc):
     """{file name: blob sha} for every numbered file directly in the
     directory on `ref`."""
-    numbered = re.compile(r"^\d{%d}_" % spec["width"])
+    numbered = mc.numbered_name(spec)
     found = {}
     for entry in git(["ls-tree", "-z", ref, "--", spec["dir"]]).split(b"\0"):
         if not entry:
@@ -170,11 +165,11 @@ def landed_migrations(ref, spec):
     return found
 
 
-def refuse_landed(on_gated, main, moves):
+def refuse_landed(on_gated, main, moves, mc):
     """Refuses an added migration the default branch already holds in that
     directory, by file name or by blob."""
     for spec, added, _ in moves:
-        landed = landed_migrations(main, spec)
+        landed = landed_migrations(main, spec, mc)
         by_blob = {sha: name for name, sha in landed.items()}
         for name in added:
             sha = git(["rev-parse", ":" + spec["dir"] + name], on_gated).decode().strip()
@@ -190,7 +185,7 @@ def added_migrations(index, gated, spec, mc):
                  index).split(b"\0")
     fields = [f.decode("utf-8", "surrogateescape") for f in fields if f]
     pairs = list(zip(fields[0::2], fields[1::2]))
-    name = migration_name(spec, mc)
+    name = mc.migration_name(spec)
     return sorted(p[len(spec["dir"]):] for s, p in pairs
                   if s == "A" and "/" not in p[len(spec["dir"]):] and name.match(p[len(spec["dir"]):]))
 
@@ -243,7 +238,7 @@ def plan(gated, main, on_gated, specs, mc):
         if not added:
             continue
         any_added = True
-        top = highest(main, spec)
+        top = highest(main, spec, mc)
         if int(added[0][:spec["width"]]) <= top:
             moves.append((spec, added, top))
     if not any_added:
@@ -311,7 +306,7 @@ def rebuild(mc, specs, gated, main, on_gated, workdir):
     second index with its migrations renumbered: (the `OLD:NEW` pairs, that
     index's path). Raises Nothing or Refusal."""
     moves = plan(gated, main, on_gated, specs, mc)
-    refuse_landed(on_gated, main, moves)
+    refuse_landed(on_gated, main, moves, mc)
     if not check(on_gated, gated, gated):
         raise Refusal("the patch's migrations do not pass the migration check on the commit it was built on")
     refuse_cited(on_gated, gated, moves, specs)
