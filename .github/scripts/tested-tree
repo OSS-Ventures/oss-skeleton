@@ -33,6 +33,7 @@ DEFAULT=${SKELETON_DEFAULT_BRANCH:-}
 BEFORE=${BEFORE:-}
 
 HEX40='^[0-9a-f]{40}$'
+# The repository-name rule (owner/name, no `.` or `..` name part, no leading `.` owner) is spelled again in ci-tag, gate-verdict and gate-on-demand; move all four together, repo-name-rule.test.sh pins them equal.
 REPO_RE='^[A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$'
 # The record's name: tree, whether make all ran green (a1/a0), and the proof source, a closed set: `ci` (the harness
 # ran in full; the original name carries no suffix), or `app` (the App's check gated the pull request, and gate.yml's
