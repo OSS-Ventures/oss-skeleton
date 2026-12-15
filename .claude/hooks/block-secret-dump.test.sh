@@ -12,7 +12,9 @@ FAIL=0
 
 # run_hook <command> — the hook's stdout for a Bash call carrying <command>.
 run_hook() {
-    jq -n --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}}' | python3 -I "$HOOK" 2>&1
+    # HOOK_CWD and HOOK_HOME, when set, are the hook's working directory and HOME.
+    jq -n --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}}' \
+        | (cd "${HOOK_CWD:-.}" && HOME="${HOOK_HOME:-$HOME}" python3 -I "$HOOK" 2>&1)
 }
 
 # chk <want: allow|block> <command>
@@ -283,11 +285,21 @@ chk allow "git commit -Fnotes.txt"
 chk allow "node -e\"console.log(process.env.HOME)\""
 chk allow "node -pprocess.env.NODE_ENV"
 chk block "git commit -aF.env.local"
+# A cluster of five letters or more before an attached git value is still a git value.
+chk block "git commit -abcdeFid_rsa"
+chk block "git commit -abcdeF.env.local"
+chk allow "git commit -abcdeFmsg.txt"
 
 echo "--- a file option fed from stdin reads the redirected file"
 for c in "git commit -F - < $E" "git commit --file=- < $E" "git commit -F /dev/stdin < $E" \
          "git add --pathspec-from-file=- < $E" "git commit -F /proc/self/fd/0 < $E"; do chk block "$c"; done
 chk allow "git commit -F - < msg.txt"
+# Standard input spelled another way is still standard input.
+for c in "git commit -F //dev/stdin < $E" "git commit -F /proc/thread-self/fd/0 < $E" \
+         "git commit -F /proc/\$\$/fd/0 < $E" "git commit -F /dev/./stdin < $E" \
+         "git commit -F /proc/4242/fd/0 < $E"; do chk block "$c"; done
+chk allow "git commit -F //dev/stdin < msg.txt"
+chk allow "git commit -F /proc/thread-self/fd/0 < msg.txt"
 chk allow "git commit -F - <<'EOF'
 fix: a message
 EOF"
@@ -410,8 +422,21 @@ for c in "cp .env /proc/self/fd/1" "cp .env /proc/thread-self/fd/2" "cp .env /pr
          "cp -t /proc/self/fd/1 .env"; do chk block "$c"; done
 for c in "cp .env /proc/\$\$/fd/1" "cp .env /proc//self/fd/1" "cp .env /proc/self/root/dev/stdout" \
          "cp .env //dev/stdout" "cp .env /dev/./stdout" "cp .env /tmp/../dev/stdout"; do chk block "$c"; done
-for c in "cp .env ../../../../../../../../dev/stdout" "cp .env ~/../../dev/stdout" \
-         "cp .env \$HOME/../../../proc/self/fd/1" "cp .env sub/../../../../dev/stdout"; do chk block "$c"; done
+# Relative paths resolve against the hook's real directory and ~ and $HOME against the
+# real HOME, so set both: the cases must not depend on where the suite runs.
+DEEP_ROOT="$(mktemp -d)"; HOOK_CWD="$DEEP_ROOT/a/b/c"; HOOK_HOME=/home/tester
+mkdir -p "$HOOK_CWD"
+UPS="../../../../../../../../../../../../../../../../../../../../"
+for c in "cp .env ${UPS}dev/stdout" "cp .env ~/../../dev/stdout" \
+         "cp .env \$HOME/../../../proc/self/fd/1" "cp .env \${HOME}/../../dev/stdout" \
+         "cp .env sub/../${UPS}dev/stdout" "cp .env ${UPS}proc/self/fd/1"; do chk block "$c"; done
+# A single `..` from a directory whose parent is not / is no climb to the root.
+for c in "cp .env ../dev/.env" "cp .env.local ../proc/x" "cp .env ../../dev/stdout.bak" \
+         "cp .env ~/dev/stdout" "cp .env ../backup/.env"; do chk allow "$c"; done
+# A destination that really resolves under /dev or /proc is refused, from here too.
+HOOK_CWD=/dev; chk block "cp .env stdout"
+[ -d /proc/self ] && { HOOK_CWD=/proc/self; chk block "cp .env fd/1"; }
+rm -rf "$DEEP_ROOT"; unset HOOK_CWD HOOK_HOME DEEP_ROOT UPS
 chk allow "cp .env ../backup/.env"
 chk allow "cp .env sub/dev/stdout"
 chk allow "cp .env /dev/null"

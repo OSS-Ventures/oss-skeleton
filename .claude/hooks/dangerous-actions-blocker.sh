@@ -428,21 +428,45 @@ def command_at(seg, nested):
             break                    # a bare `sh script.sh` is not ours to read
     return i, privileged
 
+RUNNERS = {"exec", "x", "dlx"}
+# Subcommands that take a script name or a command line after them, so a `--` after
+# one passes the rest on instead of naming a verb.
+PASS_ON_SUBS = {"run", "run-script", "test", "start", "install", "exec", "dlx"}
+
+def runs_publish(tail):
+    """True when a publisher word in `tail` is followed anywhere by its publish verb:
+    `npm exec -- npm publish` runs it as a nested command, and the options and `--`
+    before it are not worth parsing."""
+    for k, t in enumerate(tail):
+        verbs = {v for w, v in PUBLISH if w == t.rsplit("/", 1)[-1]}
+        if verbs & set(tail[k + 1:]):
+            return True
+    return False
+
 def publishes(word, rest):
     """True when a word of `rest` that is not an option, before `--`, is the verb
     PUBLISH pairs with `word`: finding the subcommand by skipping option values
     misses every option this list does not know (`npm --registry <url> publish`)."""
     verbs = {v for w, v in PUBLISH if w == word}
-    seen = False
+    if word == "npx" and runs_publish(rest):
+        return True
+    if word in ("npm", "pnpm", "yarn"):
+        runner = next((k for k, t in enumerate(rest) if t in RUNNERS), None)
+        if runner is not None and runs_publish(rest[runner + 1:]):
+            return True
+    seen, after_option = False, False
     for t in rest:
         # `npm -- publish` still runs publish, so `--` ends the scan only once a
-        # subcommand word has gone by (`npm run build -- publish` passes it on).
+        # subcommand word has gone by (`npm run build -- publish` passes it on). A
+        # word right after an option may be the value of that option, not a subcommand.
         if t == "--" and seen:
             return False
         if not t.startswith("-"):
             if t in verbs:
                 return True
-            seen = True
+            if not after_option or t in PASS_ON_SUBS:
+                seen = True
+        after_option = t.startswith("-") and t != "--" and "=" not in t
     return False
 
 def bundles_n(sub, t):

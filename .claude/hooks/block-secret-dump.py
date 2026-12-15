@@ -303,6 +303,8 @@ def file_option_values(args, sub):
                 if ch not in GIT_CLUSTER_VALUE_LETTERS:
                     continue
                 rest = letters[k + 1:]
+                if ch in "cC" and rest:
+                    continue    # a commit name, never a file: read on for `F` or `t`
                 val = rest or (args[n] if n < len(args) else None)
                 n += 0 if rest else 1
                 if ch in "Ft" and sub == "commit" and val is not None:
@@ -311,7 +313,7 @@ def file_option_values(args, sub):
 
 
 # Values of a file option that mean "read standard input".
-STDIN_FILES = {"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"}
+STDIN_FILES = {"/dev/stdin", "/dev/fd/0"}
 
 
 def stdin_sources(segment):
@@ -327,7 +329,7 @@ def reads_secret_file(segment, start, is_secret):
     values = list(file_option_values(segment[sub_i + 1:], segment[sub_i].lower()))
     if any(is_secret(v) for v in values):
         return True
-    return any(v in STDIN_FILES for v in values) and any(is_secret(t) for t in stdin_sources(segment))
+    return any(reads_standard_input(v) for v in values) and any(is_secret(t) for t in stdin_sources(segment))
 
 
 def git_prints(segment, start):
@@ -732,19 +734,35 @@ def step(state, segment, verb_i):
 
 # --- the decision ---------------------------------------------------------------
 
+HOME_PREFIX = re.compile(r"^(~|\$HOME|\$\{HOME\})(?=/|$)")
+
+
+def resolve_path(value):
+    """`value` as an absolute, normalised path: `~`, `$HOME` and `${HOME}` against the
+    real HOME and a relative path against the hook's own working directory, so
+    `//dev/stdout`, `/dev/./stdout` and `/tmp/../dev/stdout` are one file, and a `..`
+    climbs only as far as the directory really is deep."""
+    path = HOME_PREFIX.sub(lambda _: os.environ.get("HOME") or os.path.expanduser("~"), value)
+    if not path.startswith("/"):
+        path = os.path.join(os.getcwd(), path)
+    return posixpath.normpath(re.sub(r"/+", "/", path))
+
+
+def reads_standard_input(value):
+    """True when a file option's value names standard input: `-`, `/dev/stdin`,
+    `/dev/fd/0`, or `/proc/<anything>/fd/0` (`self`, `thread-self`, a pid, `$$`)."""
+    if value == "-":
+        return True
+    path = resolve_path(value)
+    return path in STDIN_FILES or (path.startswith("/proc/") and path.endswith("/fd/0"))
+
+
 def writes_to_device(segment, start):
     """True when a copy names a /dev/ or /proc fd path, other than a redirection's operand."""
     prev = ""
     for tok in segment[start + 1:]:
         value = tok.split("=", 1)[1] if tok.startswith("--") and "=" in tok else tok
-        # `//dev/stdout`, `/dev/./stdout` and `/tmp/../dev/stdout` are the same file.
-        # A relative or home path is resolved against a stand-in directory, so enough
-        # `..` climbs to the root and into /dev (`../../../../dev/stdout`).
-        path = value
-        if not value.startswith("-"):
-            home = re.sub(r"^(~|\$HOME|\$\{HOME\})(?=/|$)", "/home", value)
-            path = home if home.startswith("/") else "/cwd/" + home
-            path = posixpath.normpath(re.sub(r"/+", "/", path))
+        path = value if value.startswith("-") else resolve_path(value)
         if not REDIRECT.fullmatch(prev) and path != HARMLESS_DEVICE \
                 and path.startswith(DEVICE_TREES):
             return True
@@ -788,6 +806,17 @@ def refused_verb(segment, verb, i, tainted=frozenset(), environ=frozenset()):
     return None
 
 
+def git_value_names_secret(segment, i, verb, tainted, environ):
+    """True when a git file option's value names a credential. The cluster cap in
+    names_secret guards a word like `-pprocess.env.X` for other commands; git's
+    file options are known, so a long cluster (`-abcdeFid_rsa`) is read here."""
+    if verb != "git" or git_subcommand_at(segment, i) >= len(segment):
+        return False
+    sub_i = git_subcommand_at(segment, i)
+    values = file_option_values(segment[sub_i + 1:], segment[sub_i].lower())
+    return names_secret(list(values), tainted, environ)
+
+
 def check_segments(command, state):
     for segment in segments(tokenize(normalise(command))):
         i = verb_index(segment)
@@ -799,7 +828,9 @@ def check_segments(command, state):
         prefixed = tainting(segment[:i], state.tainted)
         state = step(state, segment, i)
         environ = prefixed | state.exported
-        if i >= len(segment) or not names_secret(exposed, state.tainted | environ, environ):
+        if i >= len(segment) or not (
+                names_secret(exposed, state.tainted | environ, environ)
+                or git_value_names_secret(segment, i, verb, state.tainted | environ, environ)):
             continue
         if state.xtrace and verb in (".", "source"):
             return "set -x then source", " ".join(segment)[:SNIPPET]
