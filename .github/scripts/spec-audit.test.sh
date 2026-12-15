@@ -1162,5 +1162,29 @@ check "a block naming only maestro on: the same refusals" eq "$(tier_codes)" "$S
 repo; put src/old.py x; nomaestroyml; select_maestro off; commit; rm -rf "$SES"
 check "maestro off: the same refusals" eq "$(tier_codes)" "$SEL_OUT"
 
+echo "spec-audit: the config checker is absent (maestro off ships neither it nor its schema)"
+NOCHK=$TMP/nochk; rm -rf "$NOCHK"; mkdir -p "$NOCHK"; cp -R "$HERE/.." "$NOCHK/.github"
+rm -f "$NOCHK/.github/scripts/maestro-config-check"
+FULL_AUDIT=$AUDIT; AUDIT=$NOCHK/.github/scripts/spec-audit
+body a '- src/a.py' '' '' ''
+repo; put src/a.py x; commit
+run --standalone "$BODIES/a.md"
+check "integrator_paths: [] with the checker absent passes" eq "$RC" 0
+repo; put src/a.py x; put .maestro.yml $'epic:\n  integrator_paths: [src/routes.py]'; commit
+run --standalone "$BODIES/a.md"
+check "a non-empty integrator_paths with the checker absent exits 2" eq "$RC" 2
+check "...naming maestro-config-check, never passing silently" has "maestro-config-check"
+check "...as config-invalid, the guard's own refusal, not the generic usage error" has "config-invalid"
+check "...saying the checker is read from this checkout" has "is read from this checkout"
+for cfg in $'epic:\n  enabled: true' $'epic:\n  integrator_paths:' $'epic:\n  integrator_paths: [1]'; do
+    repo; put src/a.py x; put .maestro.yml "$cfg"; commit
+    run --standalone "$BODIES/a.md"
+    check "a missing key, null or malformed list still exits 2 with the checker absent ($(printf '%s' "$cfg" | tr '\n' ' '))" eq "$RC" 2
+done
+AUDIT=$FULL_AUDIT
+repo; put src/a.py x; put .maestro.yml $'epic:\n  integrator_paths: [src/routes.py]'; commit
+run --standalone "$BODIES/a.md"
+check "with the checker present a non-empty list still loads and passes (must remain allowed)" eq "$RC" 0
+
 echo "spec-audit: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

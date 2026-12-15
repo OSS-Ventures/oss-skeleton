@@ -629,14 +629,15 @@ say(sp["active"] == [".claude/skills/specify/", ".agents/skills/specify/", ".cla
     and all(p in sp["files"] for p in (".github/agent-issue-brief*", ".github/scripts/issue-edit*", ".github/scripts/spec-audit*",
                                         ".github/scripts/spec-check*", ".skeleton/project-spec-check")),
     "specify's active paths are the two skill directories and the four agents only: the scripts stay for Maestro's re-audit")
-say(ma["default"] is False and ma["recommande"] is False and ma["recommande_pourquoi"].strip() and ma["active"] == [".github/agent-migration-renumber"]
+say(ma["default"] is False and ma["recommande"] is False and ma["recommande_pourquoi"].strip()
+    and ma["active"] == [".github/agent-migration-renumber", ".github/scripts/maestro-config-check", ".skeleton/maestro/schema.json"]
     and ma["name_fr"] == "Maestro" and "OSS" in ma["c_est_quoi"]
     and not any(k in ma[f] for f in ("c_est_quoi", "installe", "exemple", "quotidien") for k in ("/specify", "make spec-check"))
     and set(ma["files"]) == {".github/agent-write-boundary*", ".github/agent-migration-check*", ".github/agent-migration-renumber*",
                              ".github/scripts/maestro-config-check*", ".skeleton/maestro/", "docs/agent-loop.md",
                              ".github/agent-migrations"}
     and ma["prefill"] == {"strong": [], "weak": []},
-    "maestro is off by default, not recommended, active only the renumberer, names no /specify or make spec-check, and owns only what only Maestro needs")
+    "maestro is off by default, not recommended, active only what only Maestro runs (the renumberer, the config checker and its schema), names no /specify or make spec-check, and owns only what only Maestro needs")
 say(not (set(sp["files"]) & set(ma["files"])), "specify and maestro claim no pattern in common")
 say(all(p in m["active"] for m in c.values() for p in m["files"] if p.startswith(".github/workflows/")),
     "every GitHub workflow a module owns is active: off, it is withheld like a skill")
@@ -675,9 +676,9 @@ sys.exit(not (".claude/skills/specify/SKILL.md" in a and ".claude/agents/oss-spe
     and any("need_any_module,specify maestro" in l for l in m) and any("DOCTOR_SPEC_CHECK" in l for l in m)
     and not any("DOCTOR_MAESTRO_CONFIG" in l for l in m)))'"'"' "$TMP/out"'
     real describe maestro
-    check "describe maestro: only the renumberer active, the same gate and doctor lines plus the maestro-config-check doctor line" \
+    check "describe maestro: the renumberer, the config checker and its schema active, the same gate and doctor lines plus the maestro-config-check doctor line" \
         '[ "$rc" -eq 0 ] && python3 -I -c '"'"'import json,sys; d=json.load(open(sys.argv[1]))["projection"]; m=d["make"]
-sys.exit(not (d["active"]==[".github/agent-migration-renumber"] and any("need_any_module,specify maestro" in l for l in m) and any("DOCTOR_SPEC_CHECK" in l for l in m)
+sys.exit(not (d["active"]==[".github/agent-migration-renumber", ".github/scripts/maestro-config-check", ".skeleton/maestro/schema.json"] and any("need_any_module,specify maestro" in l for l in m) and any("DOCTOR_SPEC_CHECK" in l for l in m)
     and any("DOCTOR_MAESTRO_CONFIG" in l for l in m)))'"'"' "$TMP/out"'
     python3 -I - "$TMP" "$ROOT/.skeleton/catalogue.json" <<'PY'
 import json, sys
@@ -694,6 +695,13 @@ PY
     real suites --config "$TMP/no-maestro-project.json" -- "$SPEC_SUITE" "$AUDIT_SUITE"
     check "suites with only maestro off drops neither (must remain allowed)" \
         '[ "$rc" -eq 0 ] && grep -qF "skills/specify/specify.test.sh" "$TMP/out" && grep -qF "spec-audit.test.sh" "$TMP/out"'
+    CHECKER_ENTRY="python3 .github/scripts/maestro-config-check"
+    real suites --config "$TMP/no-maestro-project.json" -- "$CHECKER_ENTRY" "$AUDIT_SUITE"
+    check "suites with maestro off drops the config checker's PROJECT_CHECK entry and keeps spec-audit's suite" \
+        '[ "$rc" -eq 0 ] && ! grep -qF "maestro-config-check" "$TMP/out" && grep -qF "spec-audit.test.sh" "$TMP/out"'
+    real suites --config "$TMP/no-specify-project.json" -- "$CHECKER_ENTRY" "$AUDIT_SUITE"
+    check "suites with maestro on keeps the config checker's entry, so a checkout missing it still fails (must remain)" \
+        '[ "$rc" -eq 0 ] && grep -qF "python3 .github/scripts/maestro-config-check" "$TMP/out"'
     # oss-audit's judgement is prose; its one helper, the progress script, has its own suite. An evaluation tree coming back would need its own owner.
     SUITES_BLOCK=$(awk '/^(HARNESS_SUITES \+=|PROJECT_CHECK =)/ { on = 1 } on { print } on && !/\\$/ { on = 0 }' "$ROOT/.skeleton/harness-suites.mk" "$ROOT/skeleton.mk")
     check "HARNESS_SUITES names exactly one oss-audit suite, the progress helper's" \
@@ -882,8 +890,8 @@ PY
     check "codex off withholds docs/codex.md, and still ships codex-run and the plan hook (a modified registration would dangle)" \
         'grep -qxF "docs/codex.md" "$TMP/out" && ! grep -qxF ".claude/bin/codex-run" "$TMP/out" && ! grep -qxF ".claude/hooks/plan-challenge-gate.sh" "$TMP/out"'
     withheld_off maestro
-    check "maestro off withholds the renumberer, not agent-write-boundary (specify needs it) nor agent-migration-check" \
-        'grep -qxF ".github/agent-migration-renumber" "$TMP/out" && ! grep -qxF ".github/agent-write-boundary" "$TMP/out" && ! grep -qxF ".github/agent-migration-check" "$TMP/out" && [ "$(wc -l < "$TMP/out")" -eq 1 ]'
+    check "maestro off withholds the renumberer, the config checker and its schema, not agent-write-boundary (specify needs it) nor agent-migration-check" \
+        'grep -qxF ".github/agent-migration-renumber" "$TMP/out" && grep -qxF ".github/scripts/maestro-config-check" "$TMP/out" && grep -qxF ".skeleton/maestro/schema.json" "$TMP/out" && ! grep -qxF ".github/agent-write-boundary" "$TMP/out" && ! grep -qxF ".github/agent-migration-check" "$TMP/out" && [ "$(wc -l < "$TMP/out")" -eq 3 ]'
     withheld_off release-tags
     check "release-tags off withholds docs/release-tags.md" 'grep -qxF "docs/release-tags.md" "$TMP/out"'
     withheld_off guards
