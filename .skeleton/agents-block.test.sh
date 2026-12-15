@@ -436,7 +436,7 @@ check "a close line inside a fenced block does not close the extent" \
     '[ $rc -eq 0 ] && lacks "Still the extent." && lacks "$FENCE3" && has "After."'
 printf '# T\n<!-- skeleton:begin -->\nA <!-- rule:a -->\n```\n<!-- /rule -->\n```\n<!-- skeleton:end -->\n' > "$TMP/fonly"
 run compose --features "" --drop-rules a "$TMP/fonly"
-check "a marker whose only later close line is fenced opens no extent" '[ $rc -eq 2 ] && grep -q "a" "$TMP/err"'
+check "a marker whose only later close line is fenced opens no extent" '[ $rc -eq 2 ] && grep -q "no rule extent opens at the marker of: a$" "$TMP/err"'
 
 # overrides on a composed project: module-marker text outside the block is not a grammar error.
 { printf '# T\n\n## Project\n\n- **Stack**: `<!-- module:x -->` is how a tag reads\n- **Rule overrides**:\n  - `explicit-staging`: mine\n\n<!-- skeleton:begin -->\n## Rules\n<!-- skeleton:end -->\n\nAfter: `<!-- module:y -->`\n'; } > "$TMP/o-comp"
