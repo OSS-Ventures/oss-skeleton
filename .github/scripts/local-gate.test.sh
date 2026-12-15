@@ -835,11 +835,15 @@ check "mode, a noisy Makefile under MAKEFLAGS=-i: still not recorded (must remai
 modefix mfk || exit 1; flakefix "$TMP/mfk"; rm -f "$LG_FLAKE_LOG"
 LG_FIXTURE=pass lg "$TMP/mfk" run
 MFKD=$(common_dir "$TMP/mfk")/skeleton-flake-check; rm -f "$(common_dir "$TMP/mfk")/skeleton-gate-attest/$(tree_of "$TMP/mfk")"
-chmod 555 "$MFKD"; : > "$LG_LOG"
-LG_FIXTURE=pass lg "$TMP/mfk" run
-chmod 755 "$MFKD"
-check "mode, an earlier flake record that cannot be removed: 2, git, nothing run" \
-    '[ "$rc" = 2 ] && grep -q "^cannot tell: $TOKEN git: .*cannot remove" <<<"$out" && [ "$(log_lines)" = 0 ]'
+if [ "$(id -u)" = 0 ]; then
+    echo "  skip an earlier flake record that cannot be removed: running as root, chmod 555 does not stop it"; skipped=$((skipped + 1))
+else
+    chmod 555 "$MFKD"; : > "$LG_LOG"
+    LG_FIXTURE=pass lg "$TMP/mfk" run
+    chmod 755 "$MFKD"
+    check "mode, an earlier flake record that cannot be removed: 2, git, nothing run" \
+        '[ "$rc" = 2 ] && grep -q "^cannot tell: $TOKEN git: .*cannot remove" <<<"$out" && [ "$(log_lines)" = 0 ]'
+fi
 
 # Locks in the mode.
 set_slots 1
