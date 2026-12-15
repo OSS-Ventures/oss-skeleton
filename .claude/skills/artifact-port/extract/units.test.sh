@@ -79,7 +79,7 @@ expect_rc "Q1/Q2 exit 0" 0 units "$TMP/q.raw" --out "$TMP/q.json"
 jqe "Q1 and Q2 stay distinct" "$TMP/q.json" '[.units[].id] == ["main","main/control:q1","main/control:q2"]'
 jqe "no tie noted for Q1/Q2" "$TMP/q.json" '.coverage.renumbered_ties == []'
 
-# (5) ties: ordered by fingerprint then position, never by node order
+# (5) ties: numbered in document order (the node index), never by position
 mini "$TMP/save.raw" "[$(btn 1 Save 10),$(btn 2 Save 200)]"
 mini "$TMP/save-rev.raw" "[$(btn 2 Save 200),$(btn 1 Save 10)]"
 expect_rc "ties exit 0" 0 units "$TMP/save.raw" --out "$TMP/save.json"
@@ -116,7 +116,7 @@ tie_top_is_plain() { # two text units whose numbers change: the top one keeps th
 }
 for pair in "2025 2025" "2026 2031" "1999 2040" "7 8" "2030 2022" "2024 2020"; do
   # shellcheck disable=SC2086
-  check "text ties keep their position order ($pair)" tie_top_is_plain $pair
+  check "the first of two equal-slug text nodes keeps the plain id, whatever their text ($pair)" tie_top_is_plain $pair
 done
 wrap='{"i":1,"parent":0,"tag":"p","role":"paragraph","name":"","own_text":"","visible":true,"interactive":false,"bbox":[0,0,10,10],"state_path":[]}'
 inner='{"i":2,"parent":1,"tag":"a","role":"link","name":"Docs","own_text":"Docs","visible":true,"interactive":true,"bbox":[0,0,10,10],"state_path":[]}'
