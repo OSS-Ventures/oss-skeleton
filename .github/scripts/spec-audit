@@ -151,6 +151,10 @@ def covered(entry, creates, owned_dir=False):
 def load_config_check():
     """maestro-config-check, loaded by path: integrator_entry_problem is Maestro's loader rule for an entry."""
     path = str(HERE / "maestro-config-check")
+    if not os.path.isfile(path):
+        raise brief.EnvError("config-invalid", "%s lists integrator paths but .github/scripts/maestro-config-check is not here to "
+                             "validate them: a project with the maestro module off does not receive it (audit a commit where the module is on, "
+                             "or turn it on)" % MAESTRO_CONFIG)
     loader = importlib.machinery.SourceFileLoader("maestro_config_check", path)
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(module)
@@ -182,6 +186,8 @@ def integrator_paths(text):
     if not isinstance(paths, list) or not all(isinstance(p, str) and p.strip() for p in paths):
         raise brief.EnvError("config-invalid", "epic.integrator_paths must be a list of non-empty strings in %s (found %s)"
                          % (MAESTRO_CONFIG, "null" if paths is None else type(paths).__name__))
+    if not paths:
+        return set()  # nothing to validate: the checker is loaded only for entries, and maestro off does not ship it
     problem = load_config_check().integrator_entry_problem
     for entry in paths:
         if why := problem(entry):

@@ -629,4 +629,60 @@ STUB_COMPOSE_FAIL=1 "$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TM
 check "a composition that fails stops the sync before any write" \
     '[ $rc -ne 0 ] && grep -q "docs/guide.md: .*nothing was written" "$TMP/out" && grep -q "stub composition failure" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ] && cmp -s "$TMP/lock-before" "$TMP/proj/.skeleton/lock"'
 
+# --- the real skeleton: an off maestro module ships neither its config checker nor its schema, and codes.json
+# and SOURCE (read only by skeleton suites) never ship. The real manifest and catalogue, a real project.
+# The sync ships only a committed checkout, so the working tree under test is committed into a scratch copy first.
+RSKEL=$TMP/rskel; mkdir -p "$RSKEL"
+(cd "$ROOT" && git ls-files -co --exclude-standard -z | tar -cf - --null -T -) | tar -C "$RSKEL" -xf -
+git_q "$RSKEL" init -q && git_q "$RSKEL" add -A && git_q "$RSKEL" commit -qm skeleton
+REALSYNC() { "$RSKEL/.skeleton/sync" "$@" >"$TMP/out" 2>&1; }
+real_project() { rm -rf "$TMP/rp"; mkdir -p "$TMP/rp"; git_q "$TMP/rp" init -q; }
+python3 -I - "$ROOT/.skeleton/catalogue.json" "$TMP" <<'PY'
+import json, sys
+mods = json.load(open(sys.argv[1], encoding="utf-8"))["modules"]
+for name, on in (("real-maestro-on", True), ("real-maestro-off", False)):
+    json.dump({s: (on if s == "maestro" else True) for s in mods}, open("%s/%s.json" % (sys.argv[2], name), "w"))
+PY
+RP_ON=$TMP/real-maestro-on.json RP_OFF=$TMP/real-maestro-off.json
+CHK=.github/scripts/maestro-config-check; SCH=.skeleton/maestro/schema.json; COD=.skeleton/maestro/codes.json; SRC=.skeleton/maestro/SOURCE
+real_project
+REALSYNC --features-from "$RP_OFF" "$TMP/rp"; rc=$?
+check "real sync, maestro off: neither the config checker nor its schema is written" \
+    '[ $rc -eq 0 ] && [ ! -e "$TMP/rp/$CHK" ] && [ ! -e "$TMP/rp/$SCH" ]'
+check "…nor codes.json nor SOURCE, and the migration seam still ships (must remain allowed)" \
+    '[ ! -e "$TMP/rp/$COD" ] && [ ! -e "$TMP/rp/$SRC" ] && [ -f "$TMP/rp/.github/agent-write-boundary" ] && [ -f "$TMP/rp/.github/agent-migration-check" ] && [ -f "$TMP/rp/docs/agent-loop.md" ]'
+real_project
+REALSYNC --features-from "$RP_ON" "$TMP/rp"; rc=$?
+check "real sync, maestro on: the config checker and its schema are written" \
+    '[ $rc -eq 0 ] && [ -f "$TMP/rp/$CHK" ] && [ -f "$TMP/rp/$SCH" ]'
+check "…codes.json and SOURCE are not, whichever the selection" '[ ! -e "$TMP/rp/$COD" ] && [ ! -e "$TMP/rp/$SRC" ]'
+(cd "$TMP/rp" && .skeleton/sync --check >"$TMP/out" 2>&1); rc=$?
+check "…and --check is green" '[ $rc -eq 0 ]'
+# Upgrade: a project that holds clean copies of all four, as one synced before this change does.
+git_q "$TMP/rp" add -A && git_q "$TMP/rp" -c user.name=t -c user.email=t@t commit -qm base
+mkdir -p "$TMP/rp/.skeleton/maestro"; cp "$RSKEL/$COD" "$TMP/rp/$COD"; cp "$RSKEL/$SRC" "$TMP/rp/$SRC"
+git_q "$TMP/rp" add -A && git_q "$TMP/rp" -c user.name=t -c user.email=t@t commit -qm with-codes
+git_q "$TMP/rp" branch -q holds-all
+REALSYNC --features-from "$RP_OFF" "$TMP/rp"; rc=$?
+check "upgrade, maestro off without --retire: refused, nothing written, naming the flag" \
+    '[ $rc -ne 0 ] && grep -q -- "--retire module-maestro" "$TMP/out" && [ -z "$(git -C "$TMP/rp" status --porcelain)" ] && [ -f "$TMP/rp/$CHK" ] && [ -f "$TMP/rp/$SCH" ]'
+REALSYNC --features-from "$RP_OFF" --retire module-maestro "$TMP/rp"; rc=$?
+check "upgrade, with --retire module-maestro: the checker, the schema, codes.json and SOURCE go" \
+    '[ $rc -eq 0 ] && [ ! -e "$TMP/rp/$CHK" ] && [ ! -e "$TMP/rp/$SCH" ] && [ ! -e "$TMP/rp/$COD" ] && [ ! -e "$TMP/rp/$SRC" ]'
+(cd "$TMP/rp" && .skeleton/sync --check >"$TMP/out" 2>&1); rc=$?
+check "…then --check is green" '[ $rc -eq 0 ]'
+git_q "$TMP/rp" add -A && git_q "$TMP/rp" -c user.name=t -c user.email=t@t commit -qm retired
+REALSYNC --features-from "$RP_OFF" "$TMP/rp"; rc=$?
+check "…and a repeat sync writes nothing" '[ $rc -eq 0 ] && [ -z "$(git -C "$TMP/rp" status --porcelain)" ]'
+git_q "$TMP/rp" checkout -q -b edit-checker holds-all
+printf '# ours\n' >> "$TMP/rp/$CHK" && git_q "$TMP/rp" -c user.name=t -c user.email=t@t commit -qam edited-checker
+REALSYNC --features-from "$RP_OFF" --retire module-maestro "$TMP/rp"; rc=$?
+check "an edited config checker is refused even with --retire, its bytes kept" \
+    '[ $rc -ne 0 ] && grep -q "edited here" "$TMP/out" && grep -q "ours" "$TMP/rp/$CHK" && [ -f "$TMP/rp/$SCH" ]'
+git_q "$TMP/rp" checkout -q -f -b edit-codes holds-all
+printf '{"ours": 1}\n' > "$TMP/rp/$COD" && git_q "$TMP/rp" -c user.name=t -c user.email=t@t commit -qam edited-codes
+REALSYNC --features-from "$RP_OFF" --retire module-maestro "$TMP/rp"; rc=$?
+check "an edited codes.json survives the retirement (must remain), the checker and schema still go" \
+    '[ $rc -eq 0 ] && grep -q ours "$TMP/rp/$COD" && [ ! -e "$TMP/rp/$CHK" ] && [ ! -e "$TMP/rp/$SCH" ]'
+
 sync_test_done

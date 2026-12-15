@@ -103,6 +103,9 @@ skeleton-only .skeleton/self.mk
 skeleton-only *.test.sh
 skeleton-only .skeleton/render-fixtures/
 skeleton-only .skeleton/maestro/fixtures/
+# Read only by the skeleton's own suites (fixtures, the codes snapshot), never by a project.
+skeleton-only .skeleton/maestro/codes.json
+skeleton-only .skeleton/maestro/SOURCE
 skeleton-only .claude/skills/artifact-port/extract/fixtures/
 skeleton-only .skeleton/sync.test.lib.sh
 skeleton-only .github/scripts/catalogue-profiles
