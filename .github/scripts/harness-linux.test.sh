@@ -354,12 +354,7 @@ check $r "the image installs what the harness needs: python3, PyYAML, jq, git, m
 # Only in oss-skeleton itself: the Makefile is seeded, so a synced project's
 # PARALLEL is its own, and an owned suite pinning a seeded file would fail
 # there on a choice that is the project's to make.
-is_skeleton() {
-    case "$(git -C "$1" remote get-url origin 2>/dev/null)" in
-        *[/:]OSS-Ventures/oss-skeleton|*[/:]OSS-Ventures/oss-skeleton.git) return 0 ;;
-    esac
-    return 1
-}
+is_skeleton() { bash "$ROOT/.github/scripts/is-skeleton" "$1"; }
 if is_skeleton "$ROOT"; then
     parallel=$(sed -nE 's/^PARALLEL[[:space:]]*[:?]?=[[:space:]]*//p' "$ROOT/Makefile")
     case " $parallel " in *" harness-linux "*) r=0 ;; *) r=1 ;; esac
