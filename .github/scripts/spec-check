@@ -453,7 +453,7 @@ def checker_present(sha):
     """Whether the commit holds the project's checker: False when absent (no check), True when a regular
     100755 blob; anything else present there (a symlink, a plain file) is project-check-config. The one
     resolver, shared by the run and --doctor."""
-    done = subprocess.run(["git", "ls-tree", "-z", sha, "--", CHECKER], capture_output=True, text=True)
+    done = subprocess.run(["git", "ls-tree", "-z", "--full-tree", sha, "--", CHECKER], capture_output=True, text=True)
     if done.returncode != 0:
         raise brief.EnvError("git-failed", "git ls-tree %s failed: %s" % (sha[:12], done.stderr.strip()[:200]))
     entry = done.stdout.rstrip("\0")
