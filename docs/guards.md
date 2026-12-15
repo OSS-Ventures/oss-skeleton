@@ -195,7 +195,7 @@ forms reaching the allowlist.
 `terraform` and `tofu` are each allowlisted at six prefixes and each executes programs —
 a `data "external"` block runs one at plan time, and `init` fetches and runs
 provider binaries — but through the configuration and the working directory
-rather than through a flag anyone typed, and the `terraform` module's path rule, § Commands, where installed, requires
+rather than through a flag anyone typed, and `.claude/rules/skeleton-terraform.md` § Commands requires
 running `plan` (and `validate`, after `init -backend=false`). A guard reading a command line cannot separate
 that from the intended use. Naming it is the alternative to a guard that claims
 a surface it does not cover.
@@ -656,7 +656,7 @@ almost never: it forks `git` and `find`, and a hook pays that on every matching
 tool call. `git` runs rarer still — only when the project root's own path
 carries a `worktrees/` or `.worktrees/` segment.
 
-Copying the files in is the `lot` script's (`lots` module) job, behind `make lot`: it copies
+Copying the files in is `.claude/bin/lot`'s job, behind `make lot`: it copies
 the gitignored `.env` and `.env.*` files of the repo root into the new worktree
 and nothing else, with the keys in `LOT_ENV_STRIP` removed (AGENTS.md pipeline
 step 1). So no `cp` rule is allowlisted, in `.claude/settings.json` or in

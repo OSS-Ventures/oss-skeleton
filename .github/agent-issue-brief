@@ -410,7 +410,7 @@ def expected_size(body):
     return (int(match.group(1)), int(match.group(2))), None
 
 
-# Where a delivery unit is a risk unit: the paths of the RUN row of the `full-review` skill's
+# Where a delivery unit is a risk unit: the paths of the RUN row of `.claude/skills/full-review/SKILL.md`
 # § The threshold that a change under makes a full review mandatory, with the migration directories
 # `.github/agent-migrations` lists added by the caller. Prose there, so this is the one machine-readable copy.
 RISK_DIRS = (".github/", "terraform/", ".githooks/", ".claude/hooks/")

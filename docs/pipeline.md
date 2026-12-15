@@ -5,7 +5,7 @@ The rules are in `AGENTS.md` § Setup (the code index), § LLM Docs, § Pipeline
 has its shape, the measured figures, and the full gate target table. The
 headings below mirror those sections, so a rule and its reason are found under
 the same name. The procedure of steps 7 to 10 is the `land` skill
-(shipped with the `pipeline` module; where it is absent these steps are to be followed by hand), and what `AGENTS.md` keeps of steps 0 to 6 is one line
+(`.claude/skills/land/SKILL.md`), and what `AGENTS.md` keeps of steps 0 to 6 is one line
 each, with the detail under the same step's heading here.
 
 ## The code index
@@ -18,7 +18,7 @@ MCP server serving that path. Anything else queried from the command line — a
 worktree above all — is as fresh as
 its last `codegraph sync <path>`, and `codegraph status` does not say when it is
 stale: `docs/lots.md` § The code index has the measurement, and the
-`lot` verbs (the `lots` module) that build and refresh a worktree's index.
+`.claude/bin/lot` verbs that build and refresh a worktree's index.
 
 ## LLM Docs
 
@@ -51,7 +51,7 @@ decisions or rejected objections worth reading later, or when it changes a conve
 interface or infrastructure, decided at plan time, before a diff exists. Otherwise skip it and say
 so in the PR. Create it with `gh issue create --title "<what is being built>" --body-file <file>`:
 `--body-file`, never inline `--body`, and the body opens with the issue's French recap, then its
-detail in English (the `land` skill, where the project has it, § The recap).
+detail in English (`.claude/skills/land/SKILL.md` § The recap).
 
 **The issue body carries an ordered task checklist.**
 
@@ -142,13 +142,13 @@ is checked against X before it is written.
 
 ## 7 to 9. Commit, push, PR
 
-The procedure is the `land` skill's, when installed; these are the reasons.
+The procedure is `.claude/skills/land/SKILL.md`; these are the reasons.
 
 **The issue link goes in the PR body, never the commit message.** Commits describe a change, the PR
 the work, the issue the plan, so a commit can be cherry-picked or reverted without a stale issue
 number.
 
-**`Closes` or `Refs`, and the task line**: the rules are in the `land` skill, where the project has it, § Linking the issue;
+**`Closes` or `Refs`, and the task line**: the rules are in `.claude/skills/land/SKILL.md` § Linking the issue;
 the reason is that a closed issue is the record later PRs hang off, and step 10 ticks from that line.
 
 **The PR opens as a draft, and `land` marks it ready once.** Every
@@ -156,7 +156,7 @@ push of the review cycle and any fix goes to the draft, where a project
 with `skip_draft_gate` runs none of the gate's jobs; marking it ready runs the gate once.
 Just before, for a project that reads it, `gate-attest post` publishes the local verdict,
 and only when a `local-gate run` on that very head recorded one
-(the `land` skill, where the project has it, § Ready for review). Mark it ready
+(`.claude/skills/land/SKILL.md` § Ready for review). Mark it ready
 only after the draft-era run of the last push has appeared: a ready run that
 starts first can be masked by a later draft-era one. The wait covers `gate.yml`
 and every project workflow that triggers on `pull_request` or `pull_request_target`
@@ -169,7 +169,7 @@ the pull request itself adds, edits or deletes (GitHub runs the base branch's co
 **The recap is for a human who reads no code**: it is what they decide on, so it never needs the
 English to be understood. A project that sets `overrides.recap` to `off` writes none
 (`docs/project-json.md` § The overrides block). What happens to a body in the old bilingual format is in
-the `land` skill, where the project has it, § The recap.
+`.claude/skills/land/SKILL.md` § The recap.
 
 **"None" is a valid answer in the three required sections, and it is written out**: an absent
 heading is ambiguous between "nothing to say" and "forgot". The optional `## How to test` is the
@@ -183,7 +183,7 @@ whether it should merge now — and so is "finish up": only an explicit instruct
 is one (the rule: `AGENTS.md` § 10. Land).
 
 **A delivered plan leaves no open issue**, and a state change alone says only that the issue ended.
-Hence the three things the `land` skill (where installed) does to each issue a merge touched: its state, read against
+Hence the three things the `land` skill does to each issue a merge touched: its state, read against
 what actually shipped (a `Closes` that should have been a `Refs` shuts a live plan with no warning),
 its checklist, and a comment saying what landed, what the plan promised that was dropped or deferred
 and why, and what is left. A merged PR then leaves the feature branch, and any `lot/*` branch and
@@ -202,7 +202,7 @@ twice is safe and how to roll it back does not run; a failed check stops the run
 and is reported. A step is a data operation against the deployed app. `none`, a
 missing field or a placeholder means nothing runs, and a Terraform-managed
 resource is never a step. The cleanup above does not wait for a deploy
-(the `land` skill, where the project has it, § After a deploy).
+(`.claude/skills/land/SKILL.md` § After a deploy).
 
 ## Gate
 
@@ -222,7 +222,7 @@ Every gate target, in full:
 | Setup    | `make doctor` — not part of the gate; see § Setup |
 | Help     | `make help` — not part of the gate: lists every target with a `## target: description` comment, in `skeleton.mk` and the `Makefile` (and, in the skeleton, `.skeleton/self.mk`); the gate plumbing is left out on purpose |
 | Flake check | `make flake-check SKELETON_FLAKE_BASE=<commit>` — not part of the gate: re-runs the tests added or changed since `SKELETON_FLAKE_BASE` `SKELETON_FLAKE_RUNS` times (1 to 10, default 3) through the project's `test-changed`; `make flake-ready` says whether `test-changed` is there and filled in. CI's `flake check` job runs it on pull requests (below) |
-| Agents eval | `make agents-eval` — not part of the gate: behavioural eval of Claude Code and Codex on the critical rules; real model calls, so run by hand (`docs/agents-eval.md`, with the `agents-eval` module on) |
+| Agents eval | `make agents-eval` — not part of the gate: behavioural eval of Claude Code and Codex on the critical rules; real model calls, so run by hand (`docs/agents-eval.md`) |
 | Workflows | `make skeleton-render` — not part of the gate: regenerates `gate.yml` from `.skeleton/project.json` (`docs/sync.md` § Importing into an existing project); `make harness` fails while it differs from what it renders |
 | **All**  | **`make all`** — the targets `PARALLEL` lists, in parallel: Lint, Types, Coverage, IaC and Harness under Linux as shipped |
 
@@ -424,7 +424,7 @@ vitest and Go, whose test files map to their package directories). The job:
 - is outside `make all`, and neither target is ever in `PARALLEL`: the gate
   already runs the suite once through `coverage`.
 
-In the tags-only mode (`release_tags.skip_pull_requests`) the job is not rendered and the check is a **blocking** part of the gate that earns `skeleton/local-gate`: `local-gate run` and the on-demand run execute `make flake-check` first, and a red one records or posts nothing (`docs/release-tags.md` (with the `release-tags` module on) § Tags only, with a merge lock).
+In the tags-only mode (`release_tags.skip_pull_requests`) the job is not rendered and the check is a **blocking** part of the gate that earns `skeleton/local-gate`: `local-gate run` and the on-demand run execute `make flake-check` first, and a red one records or posts nothing (`docs/release-tags.md` § Tags only, with a merge lock).
 
 **`make all` does not live in a Git hook.** The hooks stay fast and mechanical;
 the gate is a discipline the pipeline states. The oss-skeleton decision history (OSS-Ventures/oss-skeleton,

@@ -35,4 +35,4 @@ This skeleton ships no deploy workflow, so the rule is the project's to apply.
 
 CI owns the artifact only — build the image, push it, point the existing
 resource at the new tag; everything else is Terraform's
-(the `terraform` module's path rule, § Ownership split, where installed).
+(`.claude/rules/skeleton-terraform.md` § Ownership split).

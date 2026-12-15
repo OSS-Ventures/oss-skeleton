@@ -573,14 +573,6 @@ again synced into a template copy of the checkout, answering `--retire` for
 each module they turn off, and `tags-only`: the defaults plus `release-tags`, the
 project then setting `release_tags.skip_pull_requests` and rendering before its harness runs.
 
-Each profile but the template copy then checks, right after its sync, that no file it ships
-names a tracked path of this checkout that the profile does not ship: a failure names
-`file:line` and the path. A line naming `OSS-Ventures/oss-skeleton` passes whole, and `oss-skeleton:<path>` passes that
-path alone; a file a module lists may name another file that module lists; the check reads paths, so a
-reference by role ("the land skill") must carry its own qualifier ("where installed"); and `DANGLING_ALLOW` in `.github/scripts/catalogue-profiles` holds the intentional
-mentions, each with its reason. `catalogue-profiles --dangling <dir>` runs the check on one
-synced project.
-
 ## The `.gitignore` block
 
 The block is what every clone must ignore: `worktrees/`, where `make lot` copies
