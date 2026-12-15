@@ -339,6 +339,15 @@ bash_case block 'echo x > /dev/sda'
 bash_case block 'echo x >/dev/nvme0n1'
 bash_case block 'npm publish'
 bash_case block 'cargo publish --dry-run'
+bash_case block 'cargo +nightly publish'
+bash_case block 'pnpm --filter pkg publish'
+bash_case block 'npm --workspace pkg publish'
+bash_case block 'npm -w pkg publish'
+bash_case block 'pnpm -F pkg publish'
+bash_case block 'npm --prefix sub publish'
+bash_case allow 'npm --workspace pkg run build'
+bash_case allow 'cargo +nightly build'
+bash_case allow 'pnpm --filter pkg run publish-docs'
 # A kill by name or at every process reaches other sessions' runs: the two
 # commands that killed this repo's profile runs, then the forms around them.
 bash_case block 'pkill -f "run.test"'
@@ -412,6 +421,13 @@ bash_case block 'echo trashed &>> /dev/sda'
 bash_case block "sh -c 'rm -rf /'"
 bash_case block "bash -c 'sudo mkfs.ext4 /dev/sda1'"
 bash_case block "env -S 'cd /tmp && rm -rf /'"
+bash_case block "bash -lc 'rm -rf /'"
+bash_case block "sh -ec 'rm -rf /'"
+bash_case block "bash -xc 'rm -rf /'"
+bash_case block "env --split-string='rm -rf /'"
+bash_case block "env -S'rm -rf /'"
+bash_case allow "bash -lc 'ls'"
+bash_case allow "env --split-string='ls -la'"
 # Third cycle, Codex: a home prefix returned early instead of normalising, so
 # `..` escaped it; `<>` opens read-write; `time -o` takes a value; and a
 # dispatcher runs the applet named after it.

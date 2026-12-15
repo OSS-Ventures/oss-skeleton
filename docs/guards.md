@@ -839,7 +839,8 @@ message that spells `--upload-pack=...` is refused like the SQL patterns are, an
   the suite pins a prose mention of it, the way it pins one for the SQL
   patterns. An invocation would block under a prefix match as well and pin
   nothing.
-- **`eval`** is not inspected. `sh -c` and `env -S` are, by name, so a shell this
+- **`eval`** is not inspected. `sh -c` (also a cluster such as `bash -lc`) and `env -S`
+  (also `--split-string=<cmd>` and `-S<cmd>`) are, by name, so a shell this
   repo has not listed carries a command string past the checks. The suite pins
   `eval npm publish` as allowed, beside the same payload under `sh -c` and
   `timeout`, which the guard does resolve.
