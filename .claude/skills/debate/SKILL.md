@@ -1,6 +1,6 @@
 ---
 name: debate
-description: A multi-family agent swarm that explores a topic, verifies the evidence, collects independent blind proposals from Claude and Codex, lets them contest each other at most once, verifies the decisive claims, has fresh judges rule in both orders, and returns the best-supported answer, or says plainly that it is unresolved. Works on any topic, a repo or technical decision or an open strategy question. Expensive, so user-triggered only (/debate [--effort low|medium|high|max] [--file PATH] [--] topic) and for attended sessions only; it never starts itself and never runs unattended.
+description: A multi-family agent swarm that explores a topic, verifies the evidence, collects independent blind proposals from Claude and Codex, lets them contest each other at most once, verifies the decisive claims, has fresh judges rule in both orders, and returns the best-supported answer, or says plainly that it is unresolved. Works on any topic, a repo or technical decision or an open strategy question. Expensive, so user-triggered only (/debate [--effort low|medium|high|max] [--file PATH] [--] topic) and for attended sessions only; it never starts itself and is never part of an unattended run.
 argument-hint: "[--effort low|medium|high|max] [--file PATH] [--] <topic>"
 disable-model-invocation: true
 ---
@@ -81,7 +81,7 @@ scope. Show the plan and estimate (labelled advisory).
 
 Spawn the planned number of `debate-explorer` agents on **non-overlapping angles**,
 vendors spread across angles, each with the 4-field contract
-([roles.md](references/roles.md) § explorer). Output: atomic facts with provenance.
+([the explorer role](references/roles.md)). Output: atomic facts with provenance.
 Give each explorer a fact-id prefix (`<explorer-name>-f1`, `-f2`, ...). Ingest each reply as that
 explorer's: `ingest --kind fact --reader <explorer> --file <raw>`. The helper sets `found_by` from the
 reader (a contradicting one is refused) and refuses an id that does not start with `<reader>-`; an id that
@@ -92,7 +92,7 @@ so give explorers **opaque names** (`exa`, `exb`, ...) that say nothing about th
 ### 2. Verify evidence before distribution
 
 Every fact that will reach a proposer is checked by an agent **other than its
-finder** ([roles.md](references/roles.md) § verifier; Codex re-runs read-only
+finder** ([the verifier role](references/roles.md); Codex re-runs read-only
 commands). Build the verifier's packet with `packet --role verifier --reader <name>
 --include ledger.json`: that view alone shows `unchecked` facts and their `found_by`, and it
 records the reader, the facts it carried and a packet id (`packet_id`, printed by `packet`). A reader's next
@@ -128,7 +128,7 @@ once by the same role on another model; outputs already ingested stay eligible.
 ### 4. Compare
 
 Cluster the valid positions yourself, writing a **rationale for every assignment**
-([schemas.md](references/schemas.md) § cluster file), then `tally --run <id>
+([the cluster file shape](references/schemas.md)), then `tally --run <id>
 --clusters <file>`. This freezes the **initial** vote: sample-level and
 **vendor-level** agreement are reported separately, and a later tally never
 overwrites it.
@@ -145,8 +145,7 @@ own latest proposal as a separate item "YOUR CURRENT POSITION", then the **anony
 proposals (`--include proposals/<x>.json`, never the own one). Debaters attack with ledger evidence or explicit reasoning, offer the
 best counter-plan and name their strongest remaining objection. A position change
 needs new evidence or a stated reasoning correction. A debater answers with one block
-`{"proposal": {...}, "flip": {...}|null}` ([schemas.md](references/schemas.md) § debater
-reply); ingest it with `--kind debater --id <new id> --revises <original id> --author
+`{"proposal": {...}, "flip": {...}|null}` ([the debater reply shape](references/schemas.md)); ingest it with `--kind debater --id <new id> --revises <original id> --author
 <name> --model <model> --vendor claude|codex`, which persists the revised proposal and the
 flip together (same author and vendor as the original; `--revises` is required after the
 first tally, refused before, and naming a valid proposal that descends from the frozen tally): only a
@@ -202,8 +201,8 @@ packet of any role.
 ### 8. Pre-mortem and report
 
 A reasoner of the other vendor assumes the winner failed and lists causes under the
-user's control ([roles.md](references/roles.md) § pre-mortem). One writer produces
-`report.md` ([roles.md](references/roles.md) § writer). Include `decision.json`, the tallies,
+user's control ([the pre-mortem role](references/roles.md)). One writer produces
+`report.md` ([the writer role](references/roles.md)). Include `decision.json`, the tallies,
 `decisive.json` and `flips.jsonl` as `--include` items of both packets, with the winner's and the strongest
 alternative's text (`proposals/<winner>.json proposals/<strongest alternative>.json`): the helper rewrites the
 proposal ids in the summaries to the packet's position labels, so the winner can be identified without an id.

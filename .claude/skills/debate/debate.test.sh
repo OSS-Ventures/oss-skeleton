@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# Tests for the debate skill's own files: SKILL.md, references, agents, gitignore, and the helper's unittest suite.
-# Hermetic: reads files and runs the stdlib unittest suite. Run: bash .claude/skills/debate/debate.test.sh
+# Tests for the debate skill's own files: SKILL.md, references, agents, the ignore entry, and the helper's unittest
+# suite, run once under coverage with a floor on lines AND branches. Hermetic: reads files and runs the stdlib
+# unittest suite; no network, no model, no Codex. Skeleton-only: a project that takes the skill ships none of it.
+# Needs the `coverage` module (CI and the harness-linux image install a pinned one; HARNESS_COVERAGE_DIR names where)
+# and FAILS without it: a gate that cannot measure never reads as green.
+# Run: bash .claude/skills/debate/debate.test.sh
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
@@ -34,7 +38,7 @@ check "mentions codex exec only in a never context" bash -c '
 check "retention names rm -rf .debates/<id>" grep -qF 'rm -rf .debates/<id>' "$SKILL"
 
 echo "debate: markdown links"
-LINKFAIL=$(mktemp); trap 'rm -f "$LINKFAIL"' EXIT
+COVDIR=$(mktemp -d); LINKFAIL=$COVDIR/linkfail; trap 'rm -rf "$COVDIR"' EXIT
 for f in "$SKILL" "$HERE"/references/*.md; do
     dir=$(dirname "$f")
     grep -oE '\]\([^)#]+(#[^)]*)?\)' "$f" | sed -E 's/^\]\(([^)#]+).*/\1/' | grep -vE '^(https?:|mailto:)' | while read -r target; do
@@ -70,18 +74,22 @@ for f in "$EXPLORER" "$REASONER"; do
 done
 
 echo "debate: repo wiring"
-check ".gitignore ignores .debates/ after the skeleton end marker" bash -c '
-    end=$(grep -n "oss-skeleton:gitignore:end" "$1" | cut -d: -f1); dbg=$(grep -nx "\.debates/" "$1" | cut -d: -f1)
-    [ -n "$end" ] && [ -n "$dbg" ] && [ "$dbg" -gt "$end" ]' _ "$ROOT/.gitignore"
+# The ignore entry travels with the skeleton's own block, inside its markers, for every project (docs/sync.md).
+ignored_in_block() {  # <file>: .debates/ is listed inside the skeleton's marked block
+    local begin end dbg
+    begin=$(grep -n "oss-skeleton:gitignore:begin" "$1" | cut -d: -f1)
+    end=$(grep -n "oss-skeleton:gitignore:end" "$1" | cut -d: -f1)
+    dbg=$(grep -nx '\.debates/' "$1" | cut -d: -f1)
+    [ -n "$end" ] && [ -n "$dbg" ] && [ "$dbg" -lt "$end" ] && { [ -z "$begin" ] || [ "$dbg" -gt "$begin" ]; }
+}
+for ignore in "$ROOT/.skeleton/required-gitignore" "$ROOT/.gitignore"; do
+    check "$(basename "$ignore") ignores .debates/ inside the skeleton block" ignored_in_block "$ignore"
+done
 check "the helper exists with a python3 shebang" \
     bash -c 'head -1 "$1" | grep -q python3' _ "$HERE/bin/debate.py"
 
 check "no runtime plan or doc advertises the unimplemented moderator pass" bash -c '
     ! grep -rqi "moderator" "$1/bin" "$1/references" "$1/SKILL.md"' _ "$HERE"
-check "make skills keeps coverage data out of the repo root (temp COVERAGE_FILE)" bash -c '
-    grep -q "COVERAGE_FILE=" "$1" && grep -q "mktemp" "$1"' _ "$ROOT/Makefile"
-check "make skills removes its temp coverage dir on exit (trap in the same shell)" bash -c '
-    grep -q "trap .rm -rf" "$1"' _ "$ROOT/Makefile"
 check "SKILL.md says when to check the agents: right after init, before plan" bash -c '
     grep -qF "right after \`init\`, before" "$1"' _ "$SKILL"
 check "SKILL.md, roles.md and schemas.md agree on verifier claim packets (--claims)" bash -c '
@@ -91,12 +99,17 @@ check "roles.md tells the writer about the participation item and position label
 check "SKILL.md stops with agents_unavailable when the skill agents are missing" bash -c '
     grep -qF "finish --run <id> --aborted agents_unavailable" "$1" && grep -q "debate-explorer" "$1"' _ "$SKILL"
 
-echo "debate: the helper's unittest suite"
-if [ -n "${DEBATE_SKIP_UNITTEST:-}" ]; then
-    echo "  skip unittest suite (DEBATE_SKIP_UNITTEST set: make skills runs it under coverage)"
-else
-    check "python unittest suite passes" python3 -m unittest discover -s "$HERE/tests"
-fi
+echo "debate: the helper's unittest suite under coverage (line and branch floors)"
+# Coverage data goes to a temp dir removed on exit (the trap above), never into the repo root.
+export COVERAGE_FILE=$COVDIR/.coverage
+cov() { PYTHONPATH="${HARNESS_COVERAGE_DIR:+$HARNESS_COVERAGE_DIR:}${PYTHONPATH:-}" python3 -m coverage "$@"; }
+check "the coverage module is installed (no skip: a gate that cannot measure fails)" cov --version
+check "python unittest suite passes under coverage" cov run --branch --include='*/skills/debate/bin/*.py' \
+    -m unittest discover -s "$HERE/tests"
+check "coverage data was written for the suite" test -s "$COVERAGE_FILE"
+floor() { cov json -o "$COVDIR/cov.json" && python3 "$HERE/coverage_floor.py" "$COVDIR/cov.json"; }
+check "line and branch coverage each reach the floor (fails closed on missing data)" floor
+check "the floor check fails when the coverage data is missing" bash -c '! python3 "$1" "$2/missing.json"' _ "$HERE/coverage_floor.py" "$COVDIR"
 
 echo
 echo "debate: $PASS passed, $FAIL failed"

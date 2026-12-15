@@ -355,7 +355,9 @@ class TestReviewFixes(Base):
     # F16
     def test_duplicate_assignments_and_cluster_ids_refused(self):
         self.two()
-        a = lambda p, c: {"proposal": p, "cluster": c, "rationale": "r"}
+        def a(p, c):
+            return {"proposal": p, "cluster": c, "rationale": "r"}
+
         dup_assign = {"clusters": [{"id": "c1", "representative": "p1"}, {"id": "c2", "representative": "p2"}],
                       "assignments": [a("p1", "c1"), a("p1", "c2"), a("p2", "c2")]}
         dup_cluster = {"clusters": [{"id": "c1", "representative": "p1"}, {"id": "c1", "representative": "p2"}],

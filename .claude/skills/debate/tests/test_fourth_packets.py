@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from unittest import mock
 
-from support import Base, fact, fenced, proposal
+from support import Base, fact
 
 import debate_plan  # noqa: E402  (support puts bin/ on sys.path)
 
@@ -210,8 +210,14 @@ class TestPlanAndAbort(Base):  # J13, J14
         self.assertIn("plan", err)
 
 
-class TestMakefileCleanup(Base):  # J15
-    def test_the_skills_target_removes_its_coverage_dir_on_exit(self):
-        recipe = (ROOT / "Makefile").read_text().split("\nskills:\n", 1)[1]
+class TestCoverageRunnerCleanup(Base):  # J15, ported from the Makefile it was written for to the skeleton-only runner
+    def test_the_runner_removes_its_coverage_dir_on_exit(self):
+        recipe = (ROOT / ".claude/skills/debate/debate.test.sh").read_text()
         self.assertRegex(recipe, r"trap '[^']*rm -rf[^']*' EXIT")
         self.assertLess(recipe.index("trap"), recipe.index("COVERAGE_FILE="))
+        self.assertRegex(recipe, r"COVDIR=\$\(mktemp -d\)")
+
+    def test_the_runner_does_not_skip_the_unittest_suite_by_environment(self):
+        recipe = (ROOT / ".claude/skills/debate/debate.test.sh").read_text()
+        self.assertNotIn("DEBATE_SKIP_UNITTEST", recipe)
+        self.assertIn("unittest discover", recipe)
