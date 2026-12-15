@@ -79,9 +79,12 @@ ALLOWED = {
 GIT_OK = {"add", "rm", "mv", "check-ignore", "status", "ls-files",
           "update-index", "commit", "stash", "restore", "clean", "checkout"}
 
-# git's global options that take the next token as their value.
+# git's global options that take the next token as their value. Mirrors the
+# blocker's probed table (GIT_OPTS_WITH_VALUE in dangerous-actions-blocker.sh);
+# block-secret-dump.test.sh pins this set to be a superset of it.
 GIT_GLOBAL_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace",
-                     "--config-env", "--super-prefix"}
+                     "--config-env", "--super-prefix", "--attr-source",
+                     "--shallow-file"}
 
 # Subcommand options whose value is the next token, so `-m -v` is a message.
 GIT_SUB_VALUES = {"-m", "-F", "-C", "-c", "-t", "--message", "--file", "--author",
@@ -100,6 +103,8 @@ DECLARERS = {"export", "declare", "local", "readonly", "typeset"}
 # Verbs that copy a file somewhere; a destination under /dev/ is the terminal.
 COPIERS = {"cp", "mv"}
 HARMLESS_DEVICE = "/dev/null"
+# /proc/self/fd/1 is the terminal as much as /dev/stdout is.
+PROC_FD = re.compile(r"/proc/(self|thread-self|[0-9]+)/fd/")
 
 # Words standing in front of the real verb.
 PREFIXES = {"sudo", "env", "command", "exec", "nohup", "time", "nice", "stdbuf",
@@ -263,6 +268,19 @@ def is_print_flag(tok):
     return False
 
 
+def reads_file_value(args, n):
+    """True when args[n] is `-F`/`--file` (or its attached / `=` form) whose value
+    names a credential file: git prints that file's first line as the subject."""
+    tok = args[n]
+    if tok in ("-F", "--file"):
+        return n + 1 < len(args) and bool(SECRET.search(args[n + 1]))
+    if tok.startswith("--file="):
+        return bool(SECRET.search(tok[len("--file="):]))
+    if tok.startswith("-F") and not tok.startswith("--"):
+        return bool(SECRET.search(tok[2:]))
+    return False
+
+
 def git_prints(segment, start):
     """True when an allowlisted git subcommand is asked for an output mode."""
     sub_i = git_subcommand_at(segment, start)
@@ -270,9 +288,11 @@ def git_prints(segment, start):
     if segment[sub_i].lower() == "stash" and args and args[0].lower() in GIT_STASH_PRINTS:
         return True
     skip = False
-    for tok in args:
+    for n, tok in enumerate(args):
         if skip:
             skip = False
+        elif reads_file_value(args, n):
+            return True
         elif tok == "--":
             return False
         elif tok in GIT_SUB_VALUES:
@@ -596,6 +616,9 @@ def names_secret(exposed, tainted, environ=frozenset()):
     interpreter reads it from its environment by bare name."""
     if any(SECRET.search(tok) for tok in exposed):
         return True
+    # An attached short-option value (`-F.env`) has a letter, not a boundary, before the name.
+    if any(re.match(r"-[A-Za-z]", tok) and SECRET.search(tok[2:]) for tok in exposed):
+        return True
     if tainted and any(referenced(tok) & tainted for tok in exposed):
         return True
     return any(mentions(name, tok) for name in environ for tok in exposed)
@@ -656,12 +679,12 @@ def step(state, segment, verb_i):
 # --- the decision ---------------------------------------------------------------
 
 def writes_to_device(segment, start):
-    """True when a copy names a /dev/ path, other than a redirection's operand."""
+    """True when a copy names a /dev/ or /proc fd path, other than a redirection's operand."""
     prev = ""
     for tok in segment[start + 1:]:
         value = tok.split("=", 1)[1] if tok.startswith("--") and "=" in tok else tok
-        if not REDIRECT.fullmatch(prev) and value.startswith("/dev/") \
-                and value != HARMLESS_DEVICE:
+        if not REDIRECT.fullmatch(prev) and value != HARMLESS_DEVICE \
+                and (value.startswith("/dev/") or PROC_FD.match(value)):
             return True
         prev = tok
     return False

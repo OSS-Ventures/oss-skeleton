@@ -43,11 +43,16 @@ get a second look, because each can still print contents:
   mode: `-p`/`--patch`, `-v`/`--verbose`, an abbreviation of either, or a short
   cluster carrying `p` or `v` (`git add -p .env`, `git status -v .env`,
   `git commit --dry-run -v .env`). `git stash show` and `git stash list` are
-  refused outright. Global options and their values (`-C`, `-c`, `--git-dir`,
-  `--work-tree`, `--namespace`) are skipped before the subcommand is read, so
-  `git -C /abs/wt check-ignore -q .env` passes.
+  refused outright. `git commit -F <file>` (also `--file <file>`, `--file=<file>`,
+  `-F<file>`) is refused when the file is a credential file, since git prints its
+  first line as the subject; `-F -` and a message file stay allowed. Global
+  options and their values (`-C`, `-c`, `--git-dir`, `--work-tree`, `--namespace`,
+  `--attr-source`, `--shallow-file`) are skipped before the subcommand is read, so
+  `git -C /abs/wt check-ignore -q .env` passes. That set mirrors the blocker's
+  probed table, and the suite pins it as a superset of it.
 - **`cp` and `mv`** are refused when a destination is under `/dev/` other than
-  `/dev/null`: `cp .env /dev/stdout` is a dump. A redirection's operand
+  `/dev/null`, or under `/proc/self/fd/`, `/proc/thread-self/fd/` or
+  `/proc/<pid>/fd/` (the same terminal): a copy to `/dev/stdout` is a dump. A redirection's operand
   (`2>/dev/null`) is not a destination.
 - **`.` and `source`** are refused while tracing is on — `set -x`, `set -v`,
   `set -o xtrace` or `set -o verbose` — because bash traces every assignment the

@@ -330,6 +330,7 @@ CMD_STRING_OPTS = {
     "env": {"-S", "--split-string"},
     "sh": {"-c"}, "bash": {"-c"}, "zsh": {"-c"}, "dash": {"-c"}, "ksh": {"-c"},
 }
+SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
 WRAPPERS = {
     "env": {"-u", "--unset", "-C", "--chdir"},
     "command": set(), "exec": {"-a"}, "nohup": set(),
@@ -374,7 +375,19 @@ def command_at(seg, nested):
         privileged = privileged or name in ("sudo", "doas")
         i += 1
         while i < len(seg) and seg[i].startswith("-"):
-            if seg[i] in strings and i + 1 < len(seg):
+            opt = seg[i]
+            inline = None
+            if name == "env" and opt.startswith("--split-string="):
+                inline = opt.split("=", 1)[1]
+            elif name == "env" and opt.startswith("-S") and len(opt) > 2 and not opt.startswith("--"):
+                inline = opt[2:]
+            if inline is not None:
+                nested.extend(relex(inline)); i += 1
+            elif opt in strings and i + 1 < len(seg):
+                nested.extend(relex(seg[i + 1])); i += 2
+            elif (name in SHELLS and not opt.startswith("--") and len(opt) > 2
+                    and "c" in opt[1:] and i + 1 < len(seg)):
+                # a cluster such as -lc, -ec, -xc: `c` takes the next token
                 nested.extend(relex(seg[i + 1])); i += 2
             elif seg[i] in WRAPPERS.get(name, set()):
                 i += 2
@@ -385,6 +398,24 @@ def command_at(seg, nested):
         if name in strings or (strings and name not in WRAPPERS):
             break                    # a bare `sh script.sh` is not ours to read
     return i, privileged
+
+# Options of npm and pnpm whose value is the next token, so it is not the subcommand.
+PKG_OPTS_WITH_VALUE = {"--filter", "-F", "--workspace", "-w", "--prefix", "-C", "--dir"}
+
+def publish_subcommand(word, rest):
+    """The first word of `rest` that is the subcommand: past options, the values of
+    the npm/pnpm options that take one, and the `+toolchain` word of cargo."""
+    skip = False
+    for t in rest:
+        if skip:
+            skip = False
+        elif t.startswith("-"):
+            skip = word in ("npm", "pnpm") and t in PKG_OPTS_WITH_VALUE
+        elif word == "cargo" and t.startswith("+"):
+            continue
+        else:
+            return t
+    return None
 
 def bundles_n(sub, t):
     for c in t[1:]:
@@ -471,7 +502,7 @@ while queue:
               "those of other sessions included: kill an explicit PID or process group")
 
     # Publishing is outward-facing and hard to reverse — human-only.
-    sub = next((t for t in rest if not t.startswith("-")), None)
+    sub = publish_subcommand(word, rest)
     if (word, sub) in PUBLISH:
         block("%s %s publishes a package. Ask the human; do not run it." % (word, sub))
 
