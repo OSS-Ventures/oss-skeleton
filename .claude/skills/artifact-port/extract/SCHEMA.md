@@ -62,8 +62,9 @@ same rules (it never sees code 4).
   element by identity and never by position, never a hand-written algorithm. `own_text`
   is the node's direct text (whitespace-collapsed, at most 200 characters).
   `bbox` is `[x, y, width, height]` in CSS pixels at the render viewport; it is
-  optional (the recorded goldens omit it because it differs between platforms): when it
-  is absent a tie is ordered by document order (`i`) and `evidence.bbox` is null.
+  optional (the recorded goldens omit it because it differs between platforms): a tie
+  is always ordered by document order (`i`), never by position; when `bbox` is absent,
+  `evidence.bbox` is null.
 - `state_path` is the list of control `i` values clicked, in order, to reach the
   state in which this node first appeared; `[]` is the initial render.
 - `visible` is the node's computed visibility (display, visibility, size, opacity

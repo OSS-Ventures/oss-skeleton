@@ -107,7 +107,7 @@ mini "$TMP/ext.raw" "[$(btn 1 Docs 10)]" '.unexplored = [{"control":1,"why":"ext
 expect_rc "external-link alone exits 0" 0 units "$TMP/ext.raw" --out "$TMP/ext.json"
 jqe "external-link is still inventoried" "$TMP/ext.json" '.coverage.unexplored_controls == [{"control":"main/control:docs","why":"external-link"}] and .coverage.complete'
 
-# (6b) round 2: ties by position first, wrappers roll up, more blocking reasons, extra render keys
+# (6b) round 2: ties in node-index order, wrappers roll up, more blocking reasons, extra render keys
 tie_top_is_plain() { # two text units whose numbers change: the top one keeps the plain id
   local a=$1 b=$2
   mini "$TMP/tt.raw" "[$(txt 1 "Q1 $a" '[]' | jq -c '.bbox=[0,100,200,20]'),$(txt 2 "Q2 $b" '[]' | jq -c '.bbox=[0,300,200,20]')]"
@@ -118,6 +118,10 @@ for pair in "2025 2025" "2026 2031" "1999 2040" "7 8" "2030 2022" "2024 2020"; d
   # shellcheck disable=SC2086
   check "the first of two equal-slug text nodes keeps the plain id, whatever their text ($pair)" tie_top_is_plain $pair
 done
+# node 2 sits above node 1: a tie still follows the node index, never the position
+mini "$TMP/tt-rev.raw" "[$(txt 1 "Q1 2025" '[]' | jq -c '.bbox=[0,300,200,20]'),$(txt 2 "Q2 2025" '[]' | jq -c '.bbox=[0,100,200,20]')]"
+units "$TMP/tt-rev.raw" --out "$TMP/tt-rev.json" >/dev/null 2>&1
+jqe "ties follow node index, never position (node 2 above node 1)" "$TMP/tt-rev.json" '([.units[]|select(.id=="main/text:q")][0].evidence.nodes == [1]) and ([.units[]|select(.id=="main/text:q~2")][0].evidence.nodes == [2])'
 wrap='{"i":1,"parent":0,"tag":"p","role":"paragraph","name":"","own_text":"","visible":true,"interactive":false,"bbox":[0,0,10,10],"state_path":[]}'
 inner='{"i":2,"parent":1,"tag":"a","role":"link","name":"Docs","own_text":"Docs","visible":true,"interactive":true,"bbox":[0,0,10,10],"state_path":[]}'
 mini "$TMP/wrap.raw" "[$wrap,$inner]"

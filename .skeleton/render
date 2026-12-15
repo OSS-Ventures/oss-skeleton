@@ -204,8 +204,7 @@ agent lane (`implementer`, `opencode`, `referee`) and of its final gate
 in the make all job, `skip_paths` extends it with SKIP_CONDITION (gate_step_if),
 and a shard's profile with the legs that install it (shard_condition).
 
-The profiles the gate job renders (NO_CACHE_PROFILES, `base` and `gate`, and
-every shard's profile) turn on no cache — no `uses` of `actions/cache` or a
+Every profile (`base`, `gate` and every shard's) turns on no cache — no `uses` of `actions/cache` or a
 sub-action of it, in any letter case, and no `with` key in CACHE_WITH_KEYS
 (`cache`, `cache-dependency-path`, matched case-insensitively) — since a cache saved after the candidate's code
 ran would be restored by later runs. `cache: "false"`, which turns a default
@@ -440,11 +439,6 @@ RETIRED_PROFILES = types.MappingProxyType(dict.fromkeys(LANE_PROFILES, LANE_PROF
     "fallback": "a fallback gate runs on fresh runners, each set up by `base` then `gate`, so there is "
                 "nothing for one to reinstall; delete it, and move a step it still needs into `gate`",
 })
-# The roles rendered into gate.yml's gate job, and so the profiles that may
-# hold no cache: a cache saved after the candidate's code ran would be
-# restored by later runs, on trees nobody reviewed.
-GATE_JOB_ROLES = ("gate",)
-NO_CACHE_PROFILES = tuple(p for p in PROFILES if any(p in ROLE_PROFILES[r] for r in GATE_JOB_ROLES))
 ROLE_IF = types.MappingProxyType({
     "gate": "steps.targets.outputs.filled == 'true'",
 })
