@@ -556,6 +556,7 @@ check "…with the defaults used, and no refusal" eq "$RC" 0
 check "…naming the file at the commit and the rule, not a temp path, uncut" has "warning delivery-limits-invalid: .skeleton/project.json at [A-Za-z0-9]*: delivery.max_production_lines: 5 is outside 50..2000; the default"
 check "…and no temp directory leaks into it" lacks "/var/folders\|/tmp/"
 projrun '{"version": 3}' 20
+check "a project without a delivery block uses the defaults (must remain allowed)" lacks "warning \(unit\|step\|delivery\)"
 # A project whose .github/agent-migrations lists db/migrate/: a unit owning one is a risk unit.
 MIGPROJ=$TMP/migproj
 rm -rf "$MIGPROJ"; cp -R "$REPO" "$MIGPROJ"; printf 'db/migrate/ width=3 suffix=.sql\n' > "$MIGPROJ/.github/agent-migrations"
@@ -564,7 +565,6 @@ lot 20 'db/migrate/001_a.sql' ''; szl 20 '~60 implement minutes, ~500 production
 check "a unit owning a configured migration directory is a risk unit: 500 lines flags" has "warning unit-above-ceiling: .*risk"
 lot 20 'src/a.py' ''; szl 20 '~60 implement minutes, ~500 production lines'; RUNREPO=$MIGPROJ run 20
 check "…while 500 lines outside any risk path stays allowed (must remain allowed)" lacks "unit-above-ceiling"
-check "a project without a delivery block uses the defaults (must remain allowed)" lacks "warning \(unit\|step\|delivery\)"
 
 echo "spec-check: --ref reads the commit named, not HEAD"
 reset; lot 20 'src/a.py' ''
@@ -695,7 +695,16 @@ setchecker() {
 RECORD="cat > '$REC/stdin.'\$2; printf '%s\n' \"\$@\" > '$REC/argv.'\$2; env > '$REC/env.'\$2; pwd > '$REC/pwd.'\$2; ls -A . > '$REC/ls.'\$2; [ -x ./$CK ] && echo present > '$REC/self.'\$2"
 rv() { RC=0; OUT=$(cd "$RUNREPO" && PATH="$BIN:$PATH" FIX=$FIX GH_TOKEN=hunter2secret "$@" 2>&1) || RC=$?; }
 runck() { rv "$CHECK" "$@"; }
-alive() { for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$1" 2>/dev/null || return 1; sleep 0.3; done; return 0; }
+# Whether pid $1 is still running: a counted poll (no sleep), where a zombie awaiting its reaper is gone.
+ALIVE_POLLS=500
+alive() {
+    local n
+    for ((n = 0; n < ALIVE_POLLS; n++)); do
+        kill -0 "$1" 2>/dev/null || return 1
+        case $(ps -o stat= -p "$1" 2>/dev/null) in Z*|"") return 1 ;; esac
+    done
+    return 0
+}
 rcheck() { python3 -I -c "$1" "$OUT"; }
 nonexist() { ! "$@"; }
 
@@ -723,6 +732,13 @@ check "a working-tree edit of the checker does not change the verdict" eq "$RC" 
 newrc; WITHOUT=$(git -C "$RUNREPO" rev-parse HEAD); setchecker x 'echo "stop" >&2; exit 1'
 runck 20
 check "a checker committed at HEAD refuses" eq "$RC" 1
+mkdir -p "$RUNREPO/src"
+RC=0; OUT=$(cd "$RUNREPO/src" && PATH="$BIN:$PATH" FIX=$FIX GH_TOKEN=hunter2secret "$CHECK" 20 2>&1) || RC=$?
+check "…and still refuses when spec-check runs from a subdirectory" eq "$RC" 1
+newrc; setchecker x 'exit 0'
+RC=0; OUT=$(cd "$RUNREPO/src" && PATH="$BIN:$PATH" FIX=$FIX GH_TOKEN=hunter2secret "$CHECK" 20 2>&1) || RC=$?
+check "a passing checker run from a subdirectory passes (must remain allowed)" eq "$RC" 0
+newrc; WITHOUT=$(git -C "$RUNREPO" rev-parse HEAD); setchecker x 'echo "stop" >&2; exit 1'
 runck --ref "$WITHOUT" 20
 check "absent at --ref but present locally: no check" eq "$RC" 0
 WITHREF=$(git -C "$RUNREPO" rev-parse HEAD)
@@ -831,11 +847,10 @@ SPEC_CHECKER_TIMEOUT=2 rv "$CHECK" 20
 check "a checker that closes its pipes and outlives the deadline timed out" eq "$RC" 2
 check "…saying it timed out" has "timed out"
 newrc; setchecker x "python3 -c 'import os,time; os.setsid(); open(\"$REC/up\", \"w\").write(str(os.getpid())); time.sleep(300)' & until [ -s '$REC/up' ]; do sleep 0.1; done; exit 0"
-START=$(date +%s); SPEC_CHECKER_TIMEOUT=30 rv "$CHECK" 20; ELAPSED=$(( $(date +%s) - START ))
+# A run stretched to the 30 s limit by the escaped child would be a timeout, exit 2: the exit code is the check.
+SPEC_CHECKER_TIMEOUT=30 rv "$CHECK" 20
 kill "$(cat "$REC/up" 2>/dev/null)" 2>/dev/null
-check "a child that left the session holding the pipes does not stretch the run" test "$ELAPSED" -lt 20
-check "…and the leader's exit still decides the verdict" eq "$RC" 0
-echo "  (setsid escape run: ${ELAPSED}s)"
+check "a child that left the session holding the pipes does not stretch the run, and the leader's exit still decides the verdict" eq "$RC" 0
 check "SPEC_CHECKER_TIMEOUT only ever shortens the limit" python3 -I -c '
 import importlib.machinery, importlib.util, os, sys
 loader = importlib.machinery.SourceFileLoader("sc", sys.argv[1])
