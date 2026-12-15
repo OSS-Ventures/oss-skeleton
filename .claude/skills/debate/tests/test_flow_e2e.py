@@ -35,7 +35,7 @@ class TestMediumFlowWithoutFlips(Fifth):
         owed = self.ok("decide", "--run", self.run_id)  # 6. verify decisive claims
         self.assertEqual(owed["decisive_check_owed"], ["p1"])
         self.packet("verifier", "ver-2", 0, "--claims", "p1")
-        self.reply("decisive.txt", {"handle": "A.1", "claim": CLAIM, "passed": True}, "--kind", "decisive",
+        self.reply("decisive.txt", {"handle": self.handle("ver-2", 1), "claim": CLAIM, "passed": True}, "--kind", "decisive",
                    "--reader", "ver-2")
         decision = self.ok("decide", "--run", self.run_id)  # 7. judging skipped on the unanimous vote
         self.assertEqual((decision["outcome"], decision["winner"], decision["judging_skipped"]),

@@ -6,10 +6,17 @@ from pathlib import Path
 from debate_core import (CHECKED_STATUSES, DebateError, FACT_IDENTITY_KEYS, FACT_STATUSES, FLIP_KINDS, NAME_RE,
                          PROVENANCE_KINDS, VENDORS, require_identity, require_name)
 from debate_store import (emit, labels_path, load_plan, note_round, participant_key, pending_rounds, read_json,
-                          read_judgements, record_identities, require_open, run_lock, run_path, valid_ids,
-                          write_json)
+                          read_judgements, record_identities, require_open, require_vendor_allowed, run_lock,
+                          run_path, valid_ids, write_json)
 
-HANDLE_RE = re.compile(r"^[A-Z]+\.[1-9][0-9]*$")
+# A claim handle is "A.1" plus the dispatch's nonce ("A.1-3fa9c2d1"): a reply is tied to the packet that showed it,
+# so an old reply naming "A.1" can never bind to the next packet's "A.1". The bare form parses, and is then refused as
+# not dispatched.
+HANDLE_RE = re.compile(r"^[A-Z]+\.[1-9][0-9]*(?:-[0-9a-f]{8})?$")
+RESERVED_PROPOSAL_IDS = ("ledger",)  # packets read any file named ledger.json as the fact ledger
+PROPOSAL_KEYS = ("position", "claims", "assumptions", "risks", "confidence")
+CLAIM_KEYS = ("text", "fact_ids", "reasoning")
+FLIP_FIELDS = ("kind", "detail")
 
 FENCE_RE = re.compile(r"```json[ \t]*\r?\n(.*?)\r?\n[ \t]*```", re.DOTALL)
 
@@ -234,7 +241,7 @@ def check_shape(item):
     if not isinstance(item, dict):
         raise DebateError("decisive check must be an object")
     if not (isinstance(item.get("handle"), str) and HANDLE_RE.match(item["handle"])):
-        raise DebateError("decisive needs the claim's handle from its verifier packet (e.g. \"A.1\")")
+        raise DebateError("decisive needs the claim's handle from its verifier packet (e.g. \"A.1-3fa9c2d1\")")
     if not isinstance(item.get("passed"), bool):
         raise DebateError("decisive needs passed (bool)")
     for key in ("claim", "proposal"):  # optional: when given, they must agree with the handle
@@ -438,10 +445,26 @@ def validate_flip(flip):
     return []
 
 
+def canonical_proposal(obj):
+    """Only the validated structural fields survive: an extra key (an `id` or `fact_ids` that is not a claim's)
+    would escape the scrubbing that exempts those names."""
+    claims = [{k: c[k] for k in CLAIM_KEYS} for c in obj["claims"]]
+    return {**{k: obj[k] for k in PROPOSAL_KEYS if k != "claims"}, "claims": claims}
+
+
+def unknown_fact_ids(obj, run_dir):
+    """The cited fact ids the ledger does not hold: citations are structural, so each must name a real fact."""
+    known = {f["id"] for f in read_json(run_dir / "ledger.json", {"facts": []})["facts"]}
+    return sorted({fid for c in obj["claims"] for fid in c["fact_ids"]} - known)
+
+
 def record_proposal(run_dir, text, args, parse):
     pid = require_name(args.id, "--id")
+    if pid.lower() in RESERVED_PROPOSAL_IDS:
+        raise DebateError(f"--id {pid!r} is reserved: a file of that name is read as the fact ledger")
     if args.vendor not in VENDORS:
         raise DebateError(f"--vendor must be one of {VENDORS}")
+    require_vendor_allowed(run_dir, args.vendor, "proposal")
     for flag in ("author", "model"):
         require_identity(getattr(args, flag), f"--{flag}")
     status = read_json(run_dir / "ingest.json", {})
@@ -459,6 +482,10 @@ def record_proposal(run_dir, text, args, parse):
     try:
         parsed, flip = parse(text)
         errors = validate_proposal(parsed) + validate_flip(flip)
+        if not errors:
+            parsed = canonical_proposal(parsed)
+            flip = None if flip is None else {k: flip[k] for k in FLIP_FIELDS}
+            errors = [f"fact id {fid!r} is not in the ledger" for fid in unknown_fact_ids(parsed, run_dir)]
     except DebateError as exc:
         errors = [str(exc)]
     if not errors:  # the proposal and its flip are persisted together or not at all

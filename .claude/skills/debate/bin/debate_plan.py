@@ -8,15 +8,19 @@ from debate_core import (ADVISORY_NOTE, ADVISORY_TOKENS_PER_CALL, CODEX_REQUIRED
 from debate_store import emit, read_json, require_open, run_lock, run_path, runs_root, write_json
 
 
-def require_codex_where_owed(effort, reason):
+def require_codex_where_owed(effort, reason, run_id=None):
     """High and max judge in both vendors on every order, so without Codex they cannot finish: refuse up front."""
     if reason and effort in CODEX_REQUIRED_EFFORTS:
         raise DebateError(f"Codex is required at effort {effort} and is unavailable ({reason}: "
                           + {"module_off": "the project turned the codex module off",
                              "cli_absent": "the codex CLI is not installed",
-                             "module_selection_unreadable": "the module selection could not be read"}.get(reason, reason)
-                          + "). Nothing was started. Use --effort low or medium for a Claude-only run, or turn the "
-                            "codex module on and install the CLI.")
+                             "module_selection_unreadable": "the module selection could not be read",
+                             "cli_unusable": "the codex CLI is below the launcher's version floor or the launcher "
+                                             "is missing"}.get(reason, reason)
+                          + "). " + (f"The run {run_id} exists: close it with `finish --run {run_id} --aborted "
+                                     f"codex_unavailable_{reason}`. " if run_id else "Nothing was started. ")
+                          + "Use --effort low or medium for a Claude-only run, or turn the codex module on and "
+                            "install the CLI.")
 
 
 def build_plan(effort, codex_reason=None):
@@ -60,7 +64,7 @@ def cmd_plan(args):
         require_open(run_dir)
         effort = read_json(run_dir / "manifest.json")["effort"]
         reason = debate_codex.codex_unavailable()
-        require_codex_where_owed(effort, reason)
+        require_codex_where_owed(effort, reason, args.run)
         plan = build_plan(effort, reason)
         if effort == "max" and not args.confirm:
             emit({**plan, "confirmation_required": True})  # the preview the human confirms; nothing is written

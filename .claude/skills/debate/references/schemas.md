@@ -51,6 +51,10 @@ dispatched a round it already completed (`rounds.json`). Author and model are at
  "assumptions": ["..."], "risks": ["..."], "confidence": 0.0}
 ```
 
+Only these keys are kept (`position`, `claims` with `text`, `fact_ids` and `reasoning`, `assumptions`, `risks`,
+`confidence`); any other key is dropped at ingest. Every id in `fact_ids` must be in the ledger, or the proposal is
+invalid. `ledger` is a reserved proposal id (a file of that name is read as the fact ledger).
+
 Invalid or unparsable output is kept raw, recorded `valid: false` and excluded from
 the vote; earlier valid outputs stay eligible.
 
@@ -69,12 +73,13 @@ drives `decide`.
 ## decisive check (`--kind decisive`, an object or a list)
 
 ```json
-{"handle": "A.1", "claim": "optional: the claim text as the packet displayed it", "passed": true}
+{"handle": "A.1-3fa9c2d1", "claim": "optional: the claim text as the packet displayed it", "passed": true}
 ```
 
 Ingest with `--reader <name>` (a reader with a verifier packet built with `--claims`): the verifier is that
 reader (a stated `verifier` that differs is refused); at `max` two distinct readers are the two verifiers.
-The packet shows each claim of a claim set with a handle (`"A.1"`, label letter and position); `handle` must be
+The packet shows each claim of a claim set with a handle (`"A.1-3fa9c2d1"`: label letter, position and a nonce per dispatch, so a reply to an earlier
+packet never binds to a later one); `handle` must be
 one dispatched to that reader (recorded in `_verifier.dispatched`, with `_verifier.claim_sets` mapping label to
 proposal id). `claim` and `proposal` (id or label) are optional and, when given, must match what the packet
 showed for the handle; a handle answered twice in one reply is refused as ambiguous. A list is validated

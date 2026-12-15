@@ -32,6 +32,11 @@ class Fifth(Base):
     def meta(self, reader):
         return json.loads((self.run_dir / "packets" / f"{reader}.labels.json").read_text())["_verifier"]
 
+    def handle(self, reader, n, label="A"):
+        """The handle of the n-th claim of a claim set as the reader's packet showed it (label letter, position,
+        and the dispatch's nonce)."""
+        return next(s["handle"] for s in self.meta(reader)["dispatched"] if s["handle"].startswith(f"{label}.{n}-"))
+
     def body(self, reader, source):
         """The JSON body of one wrapped item of a packet, decoded exactly as a reader would."""
         text = (self.run_dir / "packets" / f"{reader}.md").read_text()

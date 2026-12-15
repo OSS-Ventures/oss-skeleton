@@ -403,6 +403,10 @@ class TestReviewFixes(Base):
         self.ingest_proposal("p1", "ag-1", "claude", fact_ids=("expl-1-f8",))
         self.ingest_proposal("p2", "ag-2", "codex", fact_ids=("expl-1-f9",))
         self.ingest_proposal("p3", "ag-3", "codex", fact_ids=("expl-1-f7", "expl-1-f1"))
+        # ingest now refuses an id the ledger lacks, so the missing fact is one a hand-edited ledger lost afterwards
+        ledger = json.loads((self.run_dir / "ledger.json").read_text())
+        ledger["facts"] = [f for f in ledger["facts"] if f["id"] != "expl-1-f9"]
+        (self.run_dir / "ledger.json").write_text(json.dumps(ledger))
         for pid in ("p1", "p2", "p3"):
             self.verify_decisive(pid)
         self.tally({"p1": "c1", "p2": "c2", "p3": "c3"})

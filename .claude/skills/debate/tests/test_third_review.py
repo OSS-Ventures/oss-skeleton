@@ -187,8 +187,8 @@ class TestFactAndFlipValidation(Third):  # H12, H13
 
     def test_facts_with_verifier_counts_checked_facts_only(self):
         self.new_run("medium")
-        self.ingest_proposal("p1", "ag-1", "claude")
         self.raw("fact", fact("expl-1-f1", status="unchecked"), 0)
+        self.ingest_proposal("p1", "ag-1", "claude")
         ledger = json.loads((self.run_dir / "ledger.json").read_text())
         ledger["facts"][0]["verified_by"] = "ver-1"  # a hand-edited ledger must not read as verified
         (self.run_dir / "ledger.json").write_text(json.dumps(ledger))

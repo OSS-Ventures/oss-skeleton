@@ -78,6 +78,15 @@ def load_plan(run_dir):
         raise DebateError("no plan.json: run `plan` first")
     return plan
 
+def require_vendor_allowed(run_dir, vendor, what):
+    """The one predicate for a vendor on a run: Codex is refused wherever the plan says it may not be dispatched, so a
+    Claude-only run can never record a Codex participant (proposal, revision or judge)."""
+    plan = read_json(run_dir / "plan.json") or {}
+    if vendor == "codex" and (plan.get("codex") or {}).get("available") is False:
+        raise DebateError(f"{what}: vendor codex is refused on this run: Codex is unavailable "
+                          f"({plan['codex'].get('reason')}) and the plan is Claude-only")
+
+
 def bump_calls(run_dir, plan):
     with run_lock(run_dir):
         state = read_json(run_dir / "calls.json", {"calls": 0})

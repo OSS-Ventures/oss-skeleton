@@ -46,7 +46,10 @@ user's topic text into a shell command**: write it verbatim to a file in the scr
   the project's wish. When it is `false`: never call `codex-run`, never name a Codex participant. At `low` and
   `medium` the run is **Claude-only** (the plan's roster has no Codex proposer) and finishes `degraded` with
   `codex_unavailable_<reason>`; at `high` and `max` `init` refuses to start (Codex is required there: their judging
-  needs a Codex judge on every order) and nothing is created. Relay the message and stop.
+  needs a Codex judge on every order) and nothing is created. Relay the message and stop. If `plan` itself
+  refuses because Codex became unavailable after `init`, the run exists and is open: close it with
+  `finish --run <id> --aborted codex_unavailable_<reason>` (the reason is in the refusal), then relay the message.
+  A Claude-only plan refuses a `--vendor codex` proposal, debater reply or judge packet: never try one.
 - **Codex only through `.claude/bin/codex-run ask`**, never `codex exec`, never a
   sub-agent's own Codex turn. Run it **in the background** with `CODEX_RUNS_DIR`
   set to the run dir, and give it a **short fixed prompt that names its packet
@@ -171,7 +174,8 @@ proposals still owed their decisive check (`decisive_check_owed`).
 The verifier's packet carries the claims: `packet --role verifier --reader <name> --claims <pid>`
 (repeatable, active proposals only; add `--include ledger.json` to also verify facts). Each proposal's
 claim texts arrive wrapped UNTRUSTED under a neutral label ("Claim set A"), each with a packet-local handle
-("A.1", "A.2"), and with no author, model, vendor or proposal id; the label-to-proposal mapping and the
+("A.1-<nonce>", "A.2-<nonce>": the nonce is per dispatch, so a reply to an earlier packet never binds to this one;
+copy the handle exactly as shown), and with no author, model, vendor or proposal id; the label-to-proposal mapping and the
 dispatched claims are recorded in the reader's `_verifier` packet meta. Ingest the checks with `ingest --kind
 decisive --reader <name>`: one check, or a JSON list validated all-or-nothing, each naming its claim by
 `handle` (the text is optional and must match the displayed text; a handle answered twice is refused as
@@ -206,6 +210,11 @@ that has since changed is ignored and owed again. A reader with a judge packet n
 packet of any role.
 
 ### 8. Pre-mortem and report
+
+**No winner** (`decision.json` has `winner: null`: `unresolved` by a tie, an order split, judge disagreement or a
+cycle, or an `insufficient` run with fewer than two valid proposals): skip the pre-mortem, since there is no winner
+to assume failed. The writer still reports: include `decision.json`, the tallies, `decisive.json` and `flips.jsonl` and
+the competing positions, and say what would settle them; then `finish`. With a winner:
 
 A reasoner of the other vendor (a Claude reasoner of the other model when `codex.available` is `false`) assumes the winner failed and lists causes under the
 user's control ([the pre-mortem role](references/roles.md)). One writer produces

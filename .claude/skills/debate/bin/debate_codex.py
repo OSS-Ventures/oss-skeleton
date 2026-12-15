@@ -11,7 +11,8 @@ SELECTION_TIMEOUT_SECONDS = 30
 
 
 def codex_unavailable(root=REPO_ROOT, which=shutil.which, run=subprocess.run):
-    """None when Codex may run; else why not: module_off, module_selection_unreadable or cli_absent.
+    """None when Codex may run; else why not: module_off, module_selection_unreadable, cli_absent or
+    cli_unusable (on PATH but below the launcher's version floor, or the launcher is missing).
 
     The module selection is the project's own answer (`.skeleton/features selected`), because a project that turned
     the codex module off still carries the launcher file and the CLI may still be installed: neither says the project
@@ -29,4 +30,20 @@ def codex_unavailable(root=REPO_ROOT, which=shutil.which, run=subprocess.run):
             return "module_selection_unreadable"
         if CODEX_MODULE not in done.stdout.split():
             return "module_off"
-    return None if which(CODEX_CLI) else "cli_absent"
+    if not which(CODEX_CLI):
+        return "cli_absent"
+    return None if launcher_accepts_cli(root, run) else "cli_unusable"
+
+
+def launcher_accepts_cli(root, run):
+    """`codex-run check` exits 0 only when the CLI is on PATH, meets the launcher's version floor and the checkout is a
+    git repository: the one definition of usable, never re-implemented here (a version compare would drift)."""
+    launcher = root / ".claude" / "bin" / "codex-run"
+    if not launcher.is_file():
+        return False
+    try:
+        done = run(["bash", str(launcher), "check"], cwd=root, capture_output=True, text=True,
+                   timeout=SELECTION_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0

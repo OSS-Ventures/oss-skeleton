@@ -2,6 +2,7 @@
 At low and medium the run is Claude-only and finishes degraded with the reason; at high and max it refuses to start.
 Hermetic: the probe is injected or patched, and no Codex process ever runs."""
 import stat
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -32,14 +33,26 @@ class TestProbe(unittest.TestCase):
         path.write_text(f"#!/usr/bin/env python3\n{body}\n")
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
-    def probe(self, cli="/usr/bin/codex"):
-        return debate_codex.codex_unavailable(self.root, which=lambda name: cli if name == "codex" else None)
+    def probe(self, cli="/usr/bin/codex", launcher_rc=0):
+        """The launcher's own `check` is faked (exit code `launcher_rc`): the real one is exercised in
+        test_review_round, against a fake CLI at and below the version floor."""
+        def run(cmd, **kwargs):
+            if cmd[-1] == "check":
+                return completed(returncode=launcher_rc)
+            return subprocess.run(cmd, **kwargs)
+        launcher = self.root / ".claude" / "bin" / "codex-run"
+        launcher.parent.mkdir(parents=True, exist_ok=True)
+        launcher.write_text("#!/bin/sh\n")
+        return debate_codex.codex_unavailable(self.root, which=lambda name: cli if name == "codex" else None, run=run)
 
     def test_a_project_without_a_module_selection_has_every_module_on(self):
         self.assertIsNone(self.probe())
 
     def test_the_cli_must_be_present(self):
         self.assertEqual(self.probe(cli=None), "cli_absent")
+
+    def test_a_cli_the_launcher_refuses_is_unusable(self):
+        self.assertEqual(self.probe(launcher_rc=1), "cli_unusable")
 
     def test_a_selection_naming_codex_with_the_cli_present_is_available(self):
         self.features("print('core tdd codex')")
@@ -62,7 +75,9 @@ class TestProbe(unittest.TestCase):
 
         def run(cmd, **kwargs):
             calls.append((cmd, kwargs.get("cwd")))
-            return completed("core codex\n")
+            return completed("core codex\n")  # the launcher's check, too, exits 0
+        (self.root / ".claude" / "bin").mkdir(parents=True)
+        (self.root / ".claude" / "bin" / "codex-run").write_text("#!/bin/sh\n")
         self.features("print('unused')")
         got = debate_codex.codex_unavailable(self.root, which=lambda _: "/x/codex", run=run)
         self.assertIsNone(got)

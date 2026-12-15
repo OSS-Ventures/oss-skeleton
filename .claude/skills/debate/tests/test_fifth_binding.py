@@ -80,7 +80,7 @@ class TestVerifierDispatch(Fifth):  # K2
         self.packet("verifier", "vr-1", 0, "--claims", "p1")
         err = self.packet("verifier", "vr-1", 2, "--claims", "p1")
         self.assertIn("not answered", err)
-        self.ingest("decisive", {"handle": "A.1", "passed": True}, 0, "--reader", "vr-1")
+        self.ingest("decisive", {"handle": self.handle("vr-1", 1), "passed": True}, 0, "--reader", "vr-1")
         self.packet("verifier", "vr-1", 0, "--claims", "p1")
 
     def test_a_new_reader_is_not_blocked(self):
@@ -113,20 +113,23 @@ class TestClaimHandles(Fifth):  # K3
     def check(self, items, expect, reader="vr-1"):
         return self.ingest("decisive", items, expect, "--reader", reader)
 
+    def shown(self, n):  # the handle the packet showed for the n-th claim, nonce included
+        return self.handle("vr-1", n)
+
     def test_the_packet_shows_each_claim_with_a_handle(self):
         claims = self.body("vr-1", "Claim set A")["claims"]
-        self.assertEqual([(c["handle"], c["text"]) for c in claims], [("A.1", "A is fast"), ("A.2", "A is cheap")])
+        self.assertEqual([(c["handle"], c["text"]) for c in claims], [(self.shown(1), "A is fast"), (self.shown(2), "A is cheap")])
 
     def test_a_check_by_handle_alone_is_stored_with_the_claim_text(self):
-        self.check([{"handle": "A.2", "passed": True}], 0)
+        self.check([{"handle": self.shown(2), "passed": True}], 0)
         stored = self.run_dir / "decisive.json"
         self.assertIn('"A is cheap"', stored.read_text())
 
     def test_matching_text_beside_the_handle_is_accepted(self):
-        self.check({"handle": "A.1", "claim": "A is fast", "passed": True}, 0)
+        self.check({"handle": self.shown(1), "claim": "A is fast", "passed": True}, 0)
 
     def test_text_that_differs_from_the_displayed_claim_is_refused(self):
-        self.assertIn("A.1", self.check({"handle": "A.1", "claim": "A is cheap", "passed": True}, 2))
+        self.assertIn("A.1", self.check({"handle": self.shown(1), "claim": "A is cheap", "passed": True}, 2))
 
     def test_a_check_without_a_handle_is_refused(self):
         self.assertIn("handle", self.check({"claim": "A is fast", "passed": True}, 2))
@@ -135,7 +138,7 @@ class TestClaimHandles(Fifth):  # K3
         self.assertIn("B.1", self.check({"handle": "B.1", "passed": True}, 2))
 
     def test_answering_one_handle_twice_is_ambiguous_and_refused(self):
-        err = self.check([{"handle": "A.1", "passed": True}, {"handle": "A.1", "passed": False}], 2)
+        err = self.check([{"handle": self.shown(1), "passed": True}, {"handle": self.shown(1), "passed": False}], 2)
         self.assertIn("ambiguous", err)
         self.assertNotIn("A is fast", (self.run_dir / "decisive.json").read_text())
 

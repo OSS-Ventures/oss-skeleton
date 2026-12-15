@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -67,7 +68,28 @@ class Base(unittest.TestCase):
         else:
             os.environ[debate_core.RUNS_ENV] = self.old_env
 
+    seed_cited_facts = True  # most fixtures cite fact ids without ingesting them; the CLI now refuses unknown ones
+
+    def seed_cited(self, argv):
+        """Before a proposal or debater reply is ingested, put every fact id it cites into the ledger as a verified
+        fact, as the documented flow would have (a fixture's citation is not the behaviour under test). A test of the
+        refusal sets `seed_cited_facts = False`."""
+        if not (self.seed_cited_facts and "ingest" in argv and any(k in argv for k in ("proposal", "debater"))):
+            return
+        run_dir = self.root / "runs" / argv[argv.index("--run") + 1] if "--run" in argv else None
+        raw = Path(str(argv[argv.index("--file") + 1])) if "--file" in argv else None
+        if not (run_dir and raw and raw.is_file() and (run_dir / "ledger.json").exists()):
+            return
+        cited = set(re.findall(r'"fact_ids": \[([^\]]*)\]', raw.read_text()))
+        ids = {i for group in cited for i in re.findall(r'"([^"]+)"', group)}
+        ledger = json.loads((run_dir / "ledger.json").read_text())
+        have = {f["id"] for f in ledger["facts"]}
+        for fid in sorted(ids - have):
+            ledger["facts"].append(fact(fid))
+        (run_dir / "ledger.json").write_text(json.dumps(ledger))
+
     def run_cli(self, *argv):
+        self.seed_cited([str(a) for a in argv])
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = debate.main([str(a) for a in argv])

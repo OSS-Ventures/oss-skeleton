@@ -4,6 +4,7 @@ import hashlib
 import json
 import random
 import re
+import secrets
 from argparse import Namespace
 from pathlib import Path
 
@@ -11,7 +12,8 @@ from debate_core import (ANON_DROP_KEYS, DebateError, FACT_IDENTITY_KEYS, ORDERS
                          require_identity, require_name)
 from debate_finish import participation, terminal_state
 from debate_store import (active_ids, bump_calls, emit, evidence_snapshot, labels_path, load_plan, note_round,
-                          participant_key, read_json, require_open, run_lock, run_path, write_json)
+                          participant_key, read_json, require_open, require_vendor_allowed, run_lock, run_path,
+                          write_json)
 
 
 def check_round(run_dir, plan, args):
@@ -198,6 +200,7 @@ def claim_set_blocks(run_dir, run_id, args, terms):
     "Claim set X" label, each with a packet-local handle ("A.1"), so the verifier sees neither a proposal id nor an
     author and a reply names a claim by handle."""
     pids = list(args.claims or [])
+    nonce = secrets.token_hex(4)  # per dispatch: a reply to an earlier packet never names this packet's handles
     order = label_order(run_id, f"{args.reader}:claims", len(pids))
     sets, dispatched, blocks = {}, [], []
     for position, idx in enumerate(order):
@@ -206,7 +209,7 @@ def claim_set_blocks(run_dir, run_id, args, terms):
         sets[label] = pid
         texts = [c["text"] for c in read_json(run_dir / "proposals" / f"{pid}.json")["claims"]]
         shown = [scrub(t, terms) for t in texts]
-        handles = [f"{label[-1]}.{n}" for n in range(1, len(texts) + 1)]
+        handles = [f"{label[-1]}.{n}-{nonce}" for n in range(1, len(texts) + 1)]
         dispatched += [{"proposal": pid, "claim": t, "shown": s, "handle": h, "label": label}
                        for t, s, h in zip(texts, shown, handles)]
         blocks.append(wrap_untrusted(label, json.dumps({"claims": [{"handle": h, "text": s}
@@ -335,10 +338,11 @@ def check_no_open_packet(run_dir, reader):
                           "not answered yet: ingest the verdicts and checks, or use a new reader")
 
 
-def check_judge_packet(args):
+def check_judge_packet(run_dir, args):
     """A judge packet carries trusted identity, the brief and the ledger."""
     if args.vendor not in VENDORS:
         raise DebateError(f"a judge packet needs --vendor {'|'.join(VENDORS)}: it is the judge's recorded vendor")
+    require_vendor_allowed(run_dir, args.vendor, "judge packet")
     require_identity(args.reader, "reader")
     if not args.brief or "ledger.json" not in (args.include or []):
         raise DebateError("a judge packet needs --brief and --include ledger.json beside the two proposals")
@@ -413,7 +417,7 @@ def build_packet(run_dir, args):
     check_own(run_dir, args)
     check_claims(run_dir, args)
     if args.role == "judge":
-        check_judge_packet(args)
+        check_judge_packet(run_dir, args)
     elif args.vendor:
         raise DebateError("--vendor is only for judge packets")
     if args.role == "verifier":
