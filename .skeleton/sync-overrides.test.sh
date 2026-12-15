@@ -352,4 +352,24 @@ check "a field the project lacks is listed with its template text, never the ske
 check "…and the project's file is unchanged outside the block (must remain allowed)" \
     '! grep -q "What CI gates" "$TMP/proj/AGENTS.md"'
 
+# A template copy's AGENTS.md is the skeleton's own: its templated field keeps the skeleton's value and the
+# marker. The sync never writes § Project, so it lists the marker; a project that already rewrote the field
+# (no marker, its own value) is not listed. A field still holding the skeleton's value word for word is noticed.
+tpl_skeleton; make_project
+cp "$TMP/skel/AGENTS.md" "$TMP/proj/AGENTS.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a template copy's templated field is listed, naming its line, with what to do" \
+    '[ $rc -eq 0 ] && grep -q "still carries the skeleton.s template marker" "$TMP/out" && grep -q "^      6: - \*\*What CI gates\*\* (pipeline step 3): the skeleton.s own gate claim <!-- template:" "$TMP/out"'
+check "…and § Project is left as it was" 'grep -qF "<!-- template:" "$TMP/proj/AGENTS.md" && grep -qF "$SK_VALUE" "$TMP/proj/AGENTS.md"'
+tpl_skeleton; make_project
+printf '# AGENTS.md\n\n## Project\n\n- **Stack**: `mine`\n- **What CI gates** (pipeline step 3): our own workflow\n\n' > "$TMP/proj/AGENTS.md"; block_of "$TMP/skel/AGENTS.md" >> "$TMP/proj/AGENTS.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a project that rewrote the field, with no marker, is not listed nor noticed (must remain allowed)" \
+    '[ $rc -eq 0 ] && ! grep -q "template marker" "$TMP/out" && ! grep -q "skeleton.s own value" "$TMP/out"'
+tpl_skeleton; make_project
+printf '# AGENTS.md\n\n## Project\n\n- **Stack**: `mine`\n- **What CI gates** (pipeline step 3): %s\n\n' "$SK_VALUE" > "$TMP/proj/AGENTS.md"; block_of "$TMP/skel/AGENTS.md" >> "$TMP/proj/AGENTS.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a field still holding the skeleton's value word for word is noticed, never rewritten" \
+    '[ $rc -eq 0 ] && grep -q "\*\*What CI gates\*\* still holds the skeleton.s own value" "$TMP/out" && grep -qF "$SK_VALUE" "$TMP/proj/AGENTS.md"'
+
 sync_test_done

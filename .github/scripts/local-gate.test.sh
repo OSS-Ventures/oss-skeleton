@@ -295,7 +295,7 @@ lg "$TMP/nm" check
 check "no Makefile: exit 2" '[ "$rc" = 2 ]'
 
 # The exact "next" block local-gate run prints: $1 repo, $2 the introduction after the land pointer.
-next_block() { printf '%s\n%s\n%s\n' "next (the land skill, § Ready for review): $2" "  bash .github/scripts/gate-attest post $(head_of "$1")" "  gh pr ready <n>"; }
+next_block() { printf '%s\n%s\n%s\n' "next (the land skill, where installed, § Ready for review): $2" "  bash .github/scripts/gate-attest post $(head_of "$1")" "  gh pr ready <n>"; }
 STILL_HEAD="is still the pull request's head, then"; NL=$'\n'
 echo "run, recording"
 fixture r || exit 1

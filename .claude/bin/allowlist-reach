@@ -444,7 +444,7 @@ FORMS=(
 )
 # Deliberately absent: `terraform plan` and `tofu plan`. It executes programs — a `data
 # "external"` block runs one at plan time — but through the configuration in
-# the working directory, not through a flag, and .claude/rules/skeleton-terraform.md § Commands requires
+# the working directory, not through a flag, and the terraform module's path rule (§ Commands) requires
 # running plan. A guard cannot separate that from the intended use, so it is a
 # named gap in docs/guards.md rather than a row here that the blocker would
 # have to break the documented workflow to cover.

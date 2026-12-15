@@ -550,7 +550,11 @@ the stamp, so it reports neither deleted entry. An off module's active file stil
 is the skeleton's own, and the sync composes only the block. It never writes
 § Project, so after the sync it lists every module marker left outside the
 block, with its line: delete each tag, and the whole field where its module is
-off.
+off. It also lists every `<!-- template: -->` marker left there, with its line:
+the field still holds the skeleton's own value, so replace it with the project's
+own and delete the marker. A project whose field already holds the skeleton's value
+word for word, marker or not, gets a one-line notice naming the field; neither is ever
+written over.
 
 **A § Project field the skeleton fills in for itself does not travel with its value.** The
 skeleton's own `AGENTS.md` may end such a field with `<!-- template: TEXT -->`, before its
@@ -571,8 +575,9 @@ project then setting `release_tags.skip_pull_requests` and rendering before its 
 
 Each profile but the template copy then checks, right after its sync, that no file it ships
 names a tracked path of this checkout that the profile does not ship: a failure names
-`file:line` and the path. A line qualified as upstream (naming `OSS-Ventures/oss-skeleton`)
-passes, and `DANGLING_ALLOW` in `.github/scripts/catalogue-profiles` holds the intentional
+`file:line` and the path. A line naming `OSS-Ventures/oss-skeleton` passes whole, and `oss-skeleton:<path>` passes that
+path alone; a file a module lists may name another file that module lists; the check reads paths, so a
+reference by role ("the land skill") must carry its own qualifier ("where installed"); and `DANGLING_ALLOW` in `.github/scripts/catalogue-profiles` holds the intentional
 mentions, each with its reason. `catalogue-profiles --dangling <dir>` runs the check on one
 synced project.
 

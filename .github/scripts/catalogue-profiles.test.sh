@@ -194,6 +194,29 @@ out=$(python3 -I "$CP" --dangling "$TMP/d-ok" 2>&1); rc=$?
 check "…and so does a file naming no tracked path, a longer word included (must remain allowed)" '[ "$rc" = 0 ]'
 cp "$TMP/d-bad/AGENTS.md" "$TMP/d-ok/AGENTS.md"; mkdir -p "$TMP/d-ok/.github/scripts"; touch "$TMP/d-ok/.github/scripts/run-parallel"
 check "…and a reference to a path the project does ship (must remain allowed)" 'python3 -I "$CP" --dangling "$TMP/d-ok" >/dev/null 2>&1'
+# The allowlist and the same-module rule, on a checkout tracking .github/scripts/ci-tag and tools/b.
+SK3=$TMP/skel3
+cp -R "$SK" "$SK3" && rm -rf "$SK3/.git"
+mkdir -p "$SK3/tools"; touch "$SK3/.github/scripts/ci-tag" "$SK3/tools/b"
+printf '{"version": 1, "modules": {"core": {"requires": []}, "x": {"requires": [], "files": ["docs/a.md", "tools/b"], "active": []}}}\n' > "$SK3/.skeleton/catalogue.json"
+git_q "$SK3" init -q && git_q "$SK3" add -A && git_q "$SK3" commit -qm skel3
+CP3="$SK3/.github/scripts/catalogue-profiles"
+mkdir -p "$TMP/e-allow/docs" "$TMP/e-deny/docs" "$TMP/e-same/docs" "$TMP/e-other/docs" "$TMP/e-mark/docs" "$TMP/e-mark2/docs"
+printf 'The sync withholds .github/scripts/ci-tag here.\n' > "$TMP/e-allow/docs/sync.md"
+printf 'The sync withholds .github/scripts/ci-tag here.\n' > "$TMP/e-deny/docs/other.md"
+printf 'See tools/b.\n' > "$TMP/e-same/docs/a.md"
+printf 'See tools/b.\n' > "$TMP/e-other/docs/c.md"
+printf 'See oss-skeleton:tools/b upstream.\n' > "$TMP/e-mark/docs/c.md"
+printf 'See oss-skeleton:tools/b and .github/scripts/ci-tag.\n' > "$TMP/e-mark2/docs/c.md"
+check "an allowlist entry passes the named pair (docs/sync.md naming ci-tag)" 'python3 -I "$CP3" --dangling "$TMP/e-allow" >/dev/null 2>&1'
+out=$(python3 -I "$CP3" --dangling "$TMP/e-deny" 2>&1); rc=$?
+check "…and the same path named from another file fails, so the entry is per target" '[ "$rc" = 1 ] && grep -q "^docs/other.md:1: .github/scripts/ci-tag" <<<"$out"'
+check "the same-module rule passes a file a module lists naming another file it lists" 'python3 -I "$CP3" --dangling "$TMP/e-same" >/dev/null 2>&1'
+out=$(python3 -I "$CP3" --dangling "$TMP/e-other" 2>&1); rc=$?
+check "…and a file of no such module naming it fails" '[ "$rc" = 1 ] && grep -q "^docs/c.md:1: tools/b" <<<"$out"'
+check "an oss-skeleton: marker directly before a path exempts that path" 'python3 -I "$CP3" --dangling "$TMP/e-mark" >/dev/null 2>&1'
+out=$(python3 -I "$CP3" --dangling "$TMP/e-mark2" 2>&1); rc=$?
+check "…and not another path on the same line" '[ "$rc" = 1 ] && grep -q "^docs/c.md:1: .github/scripts/ci-tag" <<<"$out" && ! grep -q ": tools/b" <<<"$out"'
 printf '{"agents-eval": false, "codex": false, "maestro": true, "pipeline": true, "plant-dangling": true}\n' > "$TMP/pd.json"
 out=$(python3 -I "$CP" --one maestro "$TMP/pd.json" "$TMP/p-pd" 2>&1); rc=$?
 check "a profile whose sync ships such a reference fails, naming the step and the line" \

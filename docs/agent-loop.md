@@ -297,7 +297,7 @@ Maestro's held config.
   default `.github/agent-how-to-test`, is absent from the tree.
 - **Create the `maestro:go` label.** It is the one authorisation to build an
   issue.
-- **In the tags-only mode** (`docs/release-tags.md` § Tags only, with a merge
+- **In the tags-only mode** (`docs/release-tags.md` (with the `release-tags` module on) § Tags only, with a merge
   lock), the installation Maestro posts through needs "Commit statuses: write"
   on the repository, granted by hand and accepted per installation; until then
   a status post gets a 403 (documented, not observed).
@@ -555,7 +555,7 @@ ships no value.
   head whose change touches one (`.github/`, `.skeleton/`, `.claude/`, a make
   file, …), so a pull request editing the gate itself always runs it.
 
-**Beside the tags-only mode** (`release_tags.skip_pull_requests`, `docs/release-tags.md`
+**Beside the tags-only mode** (`release_tags.skip_pull_requests`, `docs/release-tags.md` (with the `release-tags` module on)
 § Tags only, with a merge lock), `gate.yml` runs on no pull request, so the
 renderer refuses `gate.skip_when_checked_by` beside the key, and
 `maestro-config-check` refuses `merge.mode: queue`: the queue lands only on
@@ -565,14 +565,14 @@ contract. What Maestro's session reported, deployed but not observed from
 here: its publisher posts that status after its own gate, on a head it still
 finds to be the pull request's. Until a project has seen Maestro post the status, a Maestro pull request
 nobody pushed to merges by the administrator bypass; one a human pushed to
-goes to the on-demand run (`docs/release-tags.md` § Tags only, with a merge
+goes to the on-demand run (`docs/release-tags.md` (with the `release-tags` module on) § Tags only, with a merge
 lock).
 
 ## Closing the issue
 
 On a Maestro pull request the closing lines are Maestro's. GitHub closes only the
 first issue of a `Closes #1, #2` list and never a parent when its sub-issues
-close, so `.github/workflows/close-done-issues.yml` finishes what the keywords
+close, so the `close-done-issues` workflow (`pipeline` module) finishes what the keywords
 leave, on every merge into the default branch and every issue close. On a
 Maestro pull request it is a second, idempotent closer; its value is a human
 pull request's `Closes` list and an epic finished by hand.
@@ -588,7 +588,7 @@ GitHub's `contains()` may not, whose effect is the safe one, an issue left open.
 
 ### After the merge
 
-`.github/agent-close-done-issues` does the work, holding the job token alone
+the `agent-close-done-issues` script (`pipeline` module) does the work, holding the job token alone
 (`issues: write`, `contents: read`; no model, secret or App):
 
 - **It closes every issue a closing keyword names**, list and all, read from the

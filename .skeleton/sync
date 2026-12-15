@@ -2195,6 +2195,24 @@ if [ -n "$HAS_FEATURES" ] && [ -f "$DST/AGENTS.md" ]; then
         printf '%s\n' "$tagged" | sed 's/^/      /'
     fi
 fi
+# A template copy's templated field keeps the skeleton's value and its `<!-- template: -->` marker, and a
+# project may hold the skeleton's value word for word: § Project is the project's, so both are listed, never fixed.
+if [ -f "$DST/AGENTS.md" ] && [ -f "$TREE/AGENTS.md" ] && grep -qF '<!-- template:' "$TREE/AGENTS.md"; then
+    awk -v b="$BEGIN" -v e="$END" 'index($0, b) == 1 { inb = 1; next } index($0, e) == 1 { inb = 0; next }
+        /^```/ { fence = !fence }
+        !inb && !fence { print NR ": " $0 }' "$DST/AGENTS.md" >"$GEN/outside"
+    marked=$(grep -F ' <!-- template: ' "$GEN/outside" || true)
+    if [ -n "$marked" ]; then
+        echo "sync: AGENTS.md outside the block still carries the skeleton's template marker (a template copy's § Project) — the sync never writes there: replace the field's value with this project's own and delete the marker:"
+        printf '%s\n' "$marked" | sed 's/^/      /'
+    fi
+    while IFS= read -r skl; do
+        val=${skl%% <!-- template: *}
+        grep -qxF -- "$val" <(sed 's/^[0-9]*: //' "$GEN/outside") || continue
+        head=$(printf '%s' "$val" | sed -n 's/^[-*+] \(\*\*[^*]*\*\*\).*/\1/p')
+        echo "sync: § Project's $head still holds the skeleton's own value word for word — it describes the skeleton, not this project: replace it (the sync never writes § Project)."
+    done < <(awk -v b="$BEGIN" 'index($0, b) == 1 { exit } / <!-- template: /' "$TREE/AGENTS.md")
+fi
 if [ -n "$FIRST_SYNC" ]; then
     echo "sync: first sync — next, once:"
     [ "$(git -C "$DST" config core.hooksPath 2>/dev/null)" = ".githooks" ] || \

@@ -58,5 +58,5 @@ project uses X" is a guess.
 
 **A declared token set is the exception to the count above.** A colour in the
 Tailwind theme is established by being declared, not by how often it appears —
-cite the token, not an occurrence count (the Design tokens section of the `oss-reviewer` agent). The count still
+cite the token, not an occurrence count (the Design tokens section of the `oss-reviewer` agent, where the review module is on). The count still
 governs a pattern you merely inferred from neighbouring files.

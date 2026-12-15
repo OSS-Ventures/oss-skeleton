@@ -24,8 +24,11 @@ a gate.yml with a pull request trigger and no `tag verdict` job.
 Each profile's synced project is also checked for dangling references (every profile but
 `template-copy`, which holds this checkout's own files): a line of a file it ships that names a
 path this checkout tracks and the project does not hold fails the profile, as `file:line: path`.
-A line naming "OSS-Ventures/oss-skeleton" is upstream-qualified and passes; DANGLING_ALLOW
-holds the few intentional mentions, each with its reason.
+A line naming "OSS-Ventures/oss-skeleton" is upstream-qualified and passes whole, and
+`oss-skeleton:<path>` passes that path alone; DANGLING_ALLOW holds the intentional mentions, each with
+its reason, and a module's own listed files may name each other (the catalogue's `files` and `active`).
+The check reads paths: a reference by role or name ("the land skill", "the oss-reviewer agent")
+is out of its reach, so such a line must carry its own qualifier ("where installed").
 
 Each profile is a fresh git project the real .skeleton/sync fills from this
 checkout with `--features-from <answers>`, then that project's own
@@ -108,7 +111,7 @@ DANGLING_ALLOW = [
     (".claude/settings.json", ".claude/bin/tf-apply", "a permission pattern for a command; it grants nothing where the command is absent"),
     (".skeleton/required-settings.json", ".claude/bin/tf-apply", "a permission pattern for a command; it grants nothing where the command is absent"),
     (".codex/rules/default.rules", ".claude/bin/tf-apply", "a Codex permission rule for a command; it grants nothing where the command is absent"),
-    (".claude/bin/allowlist-reach", ".claude/*", "test inputs and a comment naming the guarded commands of other modules"),
+    (".claude/bin/allowlist-reach", ".claude/bin/tf-apply", "test inputs and a comment naming the guarded commands of other modules"),
     (".claude/hooks/dangerous-actions-blocker.sh", ".claude/bin/lot", "a comment naming a sibling script of the lots module"),
     (".claude/bin/docs-check", ".claude/bin/agents-eval", "a list of candidate files to lint; an absent one is skipped"),
     # Intentional mentions: the text says the file is absent, or the file is named only conditionally.
@@ -121,18 +124,31 @@ DANGLING_ALLOW = [
     (".skeleton/seeded/agent-migrations", ".github/agent-migration-renumber", "worded `when the maestro module is on`"),
     (".claude/bin/agents_eval/*", "*", "eval scenarios and comments name the modules they exercise"),
     (".skeleton/eval/*", "*", "eval scenarios name the files they exercise"),
-    # Reference docs that cover several modules and name an optional module's files where they explain it.
-    ("docs/sync.md", "*", "describes what each module ships and withholds, so it names the withheld files"),
-    ("docs/agent-loop.md", "*", "Maestro's reference, read by /specify with maestro off: it names Maestro's own files and neighbours"),
-    ("docs/agents-eval.md", "*", "the eval's reference: names the modules whose rules it exercises"),
-    ("docs/guards.md", "*", "reference for the guards: names the commands and rules of other modules it guards"),
-    ("docs/secret-dump-guard.md", "*", "reference for the secret-dump guard: names the eval fixtures that exercise it"),
-    ("docs/pipeline.md", "*", "reference page over every module: names an optional module's files where it explains its step"),
-    ("docs/project-json.md", "*", "reference page over every module's settings: names an optional module's files"),
     ("docs/release-tags.md", ".claude/skills/land/SKILL.md", "tells a reader to run `land`, which the pipeline module ships"),
+    # Reference prose, per target. Each line either says the file belongs to an optional module or is about
+    # shipping itself; a line of these docs naming another path is a finding, not covered here.
+    ("docs/guards.md", ".claude/bin/tf-apply", "the guard names the commands it recognises, present or not"),
+    ("docs/agents-eval.md", ".claude/bin/tf-apply", "the scenarios exercise the terraform rule; the eval is the agents-eval module's"),
+    ("docs/agents-eval.md", ".claude/bin/lot", "the scenarios exercise the lots rule; the eval is the agents-eval module's"),
+    ("docs/agents-eval.md", "docs/codex.md", "the scenarios exercise the plan gate; the eval is the agents-eval module's"),
+    ("docs/secret-dump-guard.md", ".claude/bin/agents_eval/*", "names the eval fixtures that exercise the guard; the eval is the agents-eval module's"),
+    ("docs/agent-loop.md", ".skeleton/seeded/maestro.yml", "the seed stays in the skeleton, and the page says .maestro.yml is made from it"),
+    ("docs/agent-loop.md", "docs/release-tags.md", "every mention is qualified `with the release-tags module on`"),
+    ("docs/pipeline.md", "docs/release-tags.md", "every mention is qualified `with the release-tags module on`"),
+    ("docs/pipeline.md", "docs/agents-eval.md", "the mention is qualified `with the agents-eval module on`"),
+    ("docs/project-json.md", "docs/release-tags.md", "every mention is qualified `with the release-tags module on`"),
 ]
-# A line naming this repo's upstream says where the path lives, so the project need not hold it.
-UPSTREAM = re.compile(r"OSS-Ventures/oss-skeleton|oss-skeleton:")
+# docs/sync.md is about what ships, so it names what a module withholds, and says so each time.
+DANGLING_ALLOW += [("docs/sync.md", named, "names what a module withholds or never ships, in the sentence that says so")
+                   for named in (".skeleton/seeded/maestro.yml", ".github/scripts/ci-tag", ".claude/bin/lot",
+                                 ".claude/bin/tf-apply", ".github/agent-migration-renumber",
+                                 ".github/scripts/maestro-config-check", ".skeleton/maestro/SOURCE",
+                                 ".skeleton/maestro/codes.json", ".skeleton/maestro/schema.json",
+                                 "docs/agents-eval.md", "docs/codex.md", "docs/release-tags.md")]
+# Two ways to say a path lives upstream, not here: a line naming OSS-Ventures/oss-skeleton is exempt whole;
+# `oss-skeleton:` directly before a path exempts that path alone.
+UPSTREAM = re.compile(r"OSS-Ventures/oss-skeleton")
+UPSTREAM_MARK = "oss-skeleton:"
 MAX_SCANNED_BYTES = 2_000_000
 
 
@@ -311,6 +327,8 @@ def dangling_hits(project, tracked=None, modules=None):
             if UPSTREAM.search(line):
                 continue
             for match in pattern.finditer(line):
+                if line[: match.start()].endswith(UPSTREAM_MARK):
+                    continue
                 if not allowed(rel, match.group(0), modules):
                     hits.append(f"{rel}:{number}: {match.group(0)}")
     return sorted(set(hits))
