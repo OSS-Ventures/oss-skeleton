@@ -1088,5 +1088,16 @@ printf '%s\n%s\n' "$LHEAD" "${LROW/tool.sh/x.test.sh}" > "$TMP/syn_lenf/.skeleto
 check "…and the project's own ledger naming such a path is not exempt (must remain refused)" \
     fails syn_lenf "rule alpha: enforcement x.test.sh does not exist"
 
+# A scanned file the reader cannot open is a failure naming it, never a skipped one.
+tree ptr_ok "$SCRIPT" $'# Index\n\nSee § Index.\n' 'readme'
+check "a readable file with a valid pointer passes" passes ptr_ok
+if [ "$(id -u)" -ne 0 ]; then   # root reads a mode-000 file
+    tree ptr_unread "$SCRIPT" $'# Index\n\nSee § Index.\n' 'readme'
+    chmod 000 "$TMP/ptr_unread/README.md"
+    check "an unreadable scanned file fails and is named" \
+        fails ptr_unread "cannot read README.md"
+    chmod 644 "$TMP/ptr_unread/README.md"
+fi
+
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
