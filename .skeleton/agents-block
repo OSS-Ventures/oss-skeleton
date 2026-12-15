@@ -61,8 +61,12 @@ stub; an id whose marker opens no extent is refused.
 overrides prints, sorted, the rule ids § Project's `Rule overrides` field names
 (an entry is an indented `-` bullet `` - `<id>`: <rule> `` under the field; a
 deeper line, or one that is no list item, belongs to the entry above; a tab counts
-as four spaces; an example in a ``` or ~~~ fence is skipped; a blank line does not
-end the field, which ends at the first non-blank line not indented under it),
+as four spaces; an example in a ``` or ~~~ fence, and the lines of an HTML block (a comment,
+`<details>`, `<pre>`, a block-level tag), are skipped; a blank line does not end the
+field; only paragraph text on column 0 right after the head or an entry continues it, and
+a thematic break, a quote, an HTML block or any other line not indented under it dedents:
+from there an entry-shaped line is `malformed`, unless a prose paragraph stands between
+and it is on column 0, an ordinary list),
 exit 0, nothing when there is none. It refuses, every fault on stderr as
 `<path>: <id>: <reason>` (or `<path>: <line>: malformed`, or
 `<path>: <line>: duplicate field` for a second field), nothing on stdout, exit 2:
@@ -110,6 +114,25 @@ OVERRIDE_ENTRY = re.compile(r"^\s*-\s+`([^`\s]+)`:\s*(.*)$")
 # The first backtick of the head line, if it opens an id followed by a colon.
 INLINE_ENTRY = re.compile(r"\*\*[^`]*?(?:(?:[-*+]|\d+[.)])\s+)?`[^`\s]+`:(?:\s|$)")
 # Any list marker, a backticked id, a colon: an entry's shape, whatever its marker or indent.
+FIELD_HEAD = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\*\*.+?\*\*")  # a peer field's head ends a scan
+ATX_HEADING = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")  # a heading at any indent a list item allows
+MISSHAPEN_HEAD = re.compile(r"^\s*(?:[+]|\d+[.)])\s+\*\*Rule overrides\*\*")  # a head project-fields' BULLET does not read
+THEMATIC_BREAK = re.compile(r"^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$")
+BLOCKQUOTE = re.compile(r"^ {0,3}>")
+HTML_TYPE_6 = ("address article aside base basefont blockquote body caption center col colgroup dd details "
+               "dialog dir div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 "
+               "head header hr html iframe legend li link main menu menuitem nav noframes ol optgroup option "
+               "p param search section summary table tbody td tfoot th thead title tr track ul")
+# CommonMark's HTML blocks that can interrupt a paragraph (types 1-6): (start, end — None ends at a blank line)
+HTML_BLOCKS = (
+    (re.compile(r"<(?:script|pre|style|textarea)(?:\s|>|$)", re.I), re.compile(r"</(?:script|pre|style|textarea)>", re.I)),
+    (re.compile(r"<!--"), re.compile(r"-->")),
+    (re.compile(r"<\?"), re.compile(r"\?>")),
+    (re.compile(r"<![A-Za-z]"), re.compile(r">")),
+    (re.compile(r"<!\[CDATA\["), re.compile(r"\]\]>")),
+    (re.compile(rf"</?(?:{HTML_TYPE_6.replace(' ', '|')})(?:\s|/?>|$)", re.I), None),
+)
+HTML_OPENER_SLACK = 3  # an HTML block opens up to this many columns past its container's content column; more is indented code
 ENTRY_SHAPE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+`[^`\s]+`:")
 FENCE_SLACK = 3  # a fence sits up to this many columns past its container's content column
 ITEM_CONTENT_MAX = 4  # more spaces than this after a list marker and the content starts one column past it
@@ -208,11 +231,22 @@ def region_marker(text, number, inside, region, error):
 
 def item_content_column(text, indent):
     """The content column of the list item `text` opens, or None when it opens none."""
-    match = ITEM_MARKER.match(text.expandtabs(TAB_WIDTH).lstrip())
+    opened = item_opening(text, indent)
+    return opened[0] if opened else None
+
+
+def item_opening(text, indent):
+    """(content column, rest of the line, its indent) for the list item `text` opens,
+    or None when it opens none: the rest starts at the content column."""
+    stripped = text.expandtabs(TAB_WIDTH).lstrip()
+    match = ITEM_MARKER.match(stripped)
     if not match:
         return None
     spaces = len(match.group(1))
-    return indent + len(match.group(0)) - spaces + (spaces if 0 < spaces <= ITEM_CONTENT_MAX else 1)
+    used = spaces if 0 < spaces <= ITEM_CONTENT_MAX else 1
+    column = indent + len(match.group(0)) - spaces + used
+    rest = stripped[len(match.group(0)) - spaces + used:]
+    return column, rest, column + len(rest) - len(rest.lstrip())
 
 
 def fence_opener(text, indent, column):
@@ -266,10 +300,15 @@ def fence_states(texts):
             fence = (opener, column)
             states.append("open")
             continue
-        states.append(None)
-        content = item_content_column(text, indent)
-        if content:
-            items.append(content)
+        state, opened = None, item_opening(text, indent)
+        while opened:  # `- ```md`, `1. ```` and `- - ```` hold a fence from their content column
+            items.append(opened[0])
+            opener = fence_opener(opened[1], opened[2], opened[0])
+            if opener:
+                fence, state = (opener, opened[0]), "open"
+                break
+            opened = item_opening(opened[1], opened[2])
+        states.append(state)
     return states
 
 
@@ -487,31 +526,90 @@ class SourceLines:
         return self.lines
 
 
+def html_block(text):
+    """(closing pattern or None for a blank line, closed on this very line) when
+    `text` starts an HTML block that can interrupt a paragraph (CommonMark types
+    1-6), else None."""
+    body = text.lstrip()
+    for start, end in HTML_BLOCKS:
+        found = start.match(body)
+        if found:
+            return end, end is not None and bool(end.search(body, 1))
+    return None
+
+
+def is_prose(text):
+    """A line that is paragraph text: no list item, thematic break or quote."""
+    return not (LIST_ITEM.match(text) or THEMATIC_BREAK.match(text) or BLOCKQUOTE.match(text))
+
+
 def field_lines(following, states, base):
     """(line, kind) for each live line of a field headed at indent `base`, with
     the fence state of each (fence_states over the whole § Project): kind "flat"
     for an entry-shaped line at or below the head's indent, else "body". Fenced
-    lines are skipped. A line at or below the head's indent ends the field, a
-    fence opening there included, and is first checked against ENTRY_SHAPE."""
+    lines are skipped, and so are the lines of an HTML block (a comment, <details>,
+    <pre>, a block-level tag: html_block), which are no entry. A non-blank line at
+    or below the head's indent right after a line of the field is that paragraph's
+    lazy continuation and keeps it going, when it is paragraph text (is_prose).
+    Any other line there (after a blank line, a list item, a thematic break, a quote,
+    an HTML block, a fence opening) dedents: from there every entry-shaped line is
+    "flat", whatever its indent, until a peer field head or a heading, where the
+    scan stops. Once a prose paragraph stands after a blank line, an entry-shaped
+    line at or below the head's indent is an ordinary list of § Project and is
+    skipped; an indented one stays "flat"."""
+    dedented, paragraph, previous = False, False, True  # previous: the last line was a live, non-blank line of the field
+    closing, opener = (), 0  # inside an HTML block: its closing pattern (None for a blank line) and indent; () outside
+    container, entry_indent = base + 2, None  # the content column of the head item, then of the current entry
     for text, state in zip(following, states):
+        if closing != ():
+            if text.strip() and indent_of(text) < opener:  # its list item ended: the line is read normally
+                closing = ()
+            else:
+                if closing is None and not text.strip() or closing is not None and closing.search(text):
+                    closing = ()
+                continue
         if not text.strip() or state in ("in", "close"):
+            previous = False
             continue
-        if indent_of(text) > base:
+        indent = indent_of(text)
+        if indent <= base and (FIELD_HEAD.match(text) or ATX_HEADING.match(text)) and state is None:
+            return
+        block = html_block(text) if state is None and indent - container <= HTML_OPENER_SLACK else None
+        if block:
+            dedented = dedented or indent <= base
+            closing = () if block[1] else block[0]
+            opener = indent
+            previous = False
+            continue
+        shaped = state is None and ENTRY_SHAPE.match(text)
+        paragraph = paragraph or (state is None and not previous and indent <= base and is_prose(text))
+        if dedented:
+            if shaped and not (paragraph and indent <= base):
+                yield text, "flat"
+        elif indent > base:
             if state is None:
                 yield text, "body"
-        elif state is None and ENTRY_SHAPE.match(text):
+        elif shaped:
             yield text, "flat"
+        elif state is None and previous and is_prose(text):
+            yield text, "body"
         else:
-            return
+            dedented = True
+        previous = state is None
+        item = ITEM_MARKER.match(text.strip()) if state is None and LIST_ITEM.match(text) else None
+        if item and not dedented and indent > base and (entry_indent is None or indent <= entry_indent):
+            entry_indent = indent
+            spaces = len(item.group(1))
+            container = indent + len(item.group(0)) - spaces + (spaces if 0 < spaces <= ITEM_CONTENT_MAX else 1)
 
 
 def override_entries(lines, path):
     """([(line number, id, text)], [fault]) of § Project's Rule overrides field.
 
     A head is a `- **Rule overrides**` bullet outside a fence (fence_states);
-    a second head is a `duplicate field`. The field runs to the first non-blank
-    line not indented under it (a fence opening there ends it), so a blank line
-    inside it does not end it; a fence under it is read by fence_states, as is the line that
+    a second head is a `duplicate field`. A non-blank line not indented under it
+    that is no paragraph text (a fence opening, thematic break, quote, HTML block)
+    dedents (field_lines), so a blank line inside the field does not end it; a fence under it is read by fence_states, as is the line that
     closes one by ending its list item. The first list item under the head fixes the
     entries' indent; a list item there (`-`, `*`, `+`, `1.` or `1)`) must read
     `- `<id>`: <rule>` or it is `malformed`, as is any entry-shaped line (ENTRY_SHAPE) out of place; a deeper line, or a line that is no
@@ -529,6 +627,8 @@ def override_entries(lines, path):
              and (m := fields.BULLET.match(text)) and m.group(1) == OVERRIDES_FIELD]
     entries = []
     faults = [f"{path}: {project[i].number}: duplicate field" for i in heads[1:]]
+    faults += [f"{path}: {text.number}: malformed" for text, state in zip(project, states)
+               if state is None and MISSHAPEN_HEAD.match(text)]  # a head BULLET does not read is no field: refuse it
     if not heads:
         return entries, faults
     base, first = indent_of(project[heads[0]]), None
