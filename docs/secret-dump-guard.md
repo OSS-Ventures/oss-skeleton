@@ -355,6 +355,16 @@ commands that do. Do not weaken the matcher to silence these:
 - **Tracing under the fallback.** Once a loop, function or trap word appears,
   a `set -x` anywhere refuses every `.` or `source` of a credential file in the
   command, before it or after a `set +x`.
+- **A long cluster before an attached value.** The scan after a short-option
+  cluster reads four letters at most, so `git commit -abcdeFid_rsa` and
+  `-abcdeF.env.local` are not seen: a longer run is read as a word, which keeps
+  `node -pprocess.env.X` allowed.
+- **A stdin spelled other than literally.** `-F -`, `/dev/stdin`, `/dev/fd/0` and
+  `/proc/self/fd/0` fed by a `<` redirect are read; `-F //dev/stdin < <file>`,
+  `/proc/thread-self/fd/0` and `/proc/$$/fd/0` are not.
+- **A false refusal, accepted for now.** A destination reached through `..` into a
+  sibling `dev/` or `proc/` directory (`cp .env ../dev/.env`) is resolved against a
+  stand-in directory and refused, though it names no device.
 
 Run the suite and read the count off its last line:
 `bash .claude/hooks/block-secret-dump.test.sh`.
