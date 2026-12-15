@@ -124,7 +124,6 @@ DANGLING_ALLOW = [
     (".skeleton/seeded/agent-migrations", ".github/agent-migration-renumber", "worded `when the maestro module is on`"),
     (".claude/bin/agents_eval/*", "*", "eval scenarios and comments name the modules they exercise"),
     (".skeleton/eval/*", "*", "eval scenarios name the files they exercise"),
-    ("docs/release-tags.md", ".claude/skills/land/SKILL.md", "tells a reader to run `land`, which the pipeline module ships"),
     # Reference prose, per target. Each line either says the file belongs to an optional module or is about
     # shipping itself; a line of these docs naming another path is a finding, not covered here.
     ("docs/guards.md", ".claude/bin/tf-apply", "the guard names the commands it recognises, present or not"),

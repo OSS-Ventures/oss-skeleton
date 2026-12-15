@@ -553,8 +553,8 @@ block, with its line: delete each tag, and the whole field where its module is
 off. It also lists every `<!-- template: -->` marker left there, with its line:
 the field still holds the skeleton's own value, so replace it with the project's
 own and delete the marker. A project whose field already holds the skeleton's value
-word for word, marker or not, gets a one-line notice naming the field; neither is ever
-written over.
+word for word, with no marker left, gets a one-line notice naming the field (a field that
+still has its marker is listed only by the marker notice). Neither is ever written over.
 
 **A § Project field the skeleton fills in for itself does not travel with its value.** The
 skeleton's own `AGENTS.md` may end such a field with `<!-- template: TEXT -->`, before its

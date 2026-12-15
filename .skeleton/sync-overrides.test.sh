@@ -361,6 +361,7 @@ SYNC "$TMP/proj"; rc=$?
 check "a template copy's templated field is listed, naming its line, with what to do" \
     '[ $rc -eq 0 ] && grep -q "still carries the skeleton.s template marker" "$TMP/out" && grep -q "^      6: - \*\*What CI gates\*\* (pipeline step 3): the skeleton.s own gate claim <!-- template:" "$TMP/out"'
 check "…and § Project is left as it was" 'grep -qF "<!-- template:" "$TMP/proj/AGENTS.md" && grep -qF "$SK_VALUE" "$TMP/proj/AGENTS.md"'
+check "…and the verbatim-value notice stays quiet for it: the marker notice covers it" '! grep -q "still holds the skeleton.s own value" "$TMP/out"'
 tpl_skeleton; make_project
 printf '# AGENTS.md\n\n## Project\n\n- **Stack**: `mine`\n- **What CI gates** (pipeline step 3): our own workflow\n\n' > "$TMP/proj/AGENTS.md"; block_of "$TMP/skel/AGENTS.md" >> "$TMP/proj/AGENTS.md"; commit_all "$TMP/proj"
 SYNC "$TMP/proj"; rc=$?
