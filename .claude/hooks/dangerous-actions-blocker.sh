@@ -350,6 +350,53 @@ WRAPPERS = {
               "--arg-file", "-E", "--eof"},
 }
 
+def scan_options(name, seg, i, nested):
+    """Walk the options after wrapper `name` (at seg[i-1]), re-lexing each command
+    string into `nested` and skipping each value, whatever the cluster: a shell
+    takes `c` anywhere in a cluster (`-lc`, `-euo pipefail -c`, `+x -c`) and then
+    the first word that is not an option; `env` takes `S` in a cluster or a prefix
+    of `--split-string`; a wrapper value letter takes the rest of its cluster or
+    the next word (`env -iu FOO`, `sudo -Hu root`). Returns the next index."""
+    shell = name in SHELLS
+    starts = ("-", "+") if shell else ("-",)
+    value_letters = {o[1] for o in WRAPPERS.get(name, set()) if len(o) == 2}
+    c_seen = False
+    while i < len(seg) and seg[i][:1] in starts:
+        opt = seg[i]
+        i += 1
+        if opt == "--":
+            break
+        if opt.startswith("--"):
+            head, eq, val = opt.partition("=")
+            if name == "env" and len(head) >= 3 and "--split-string".startswith(head):
+                text = val if eq else (seg[i] if i < len(seg) else "")
+                i += 0 if eq else 1
+                nested.extend(relex(text))
+            elif not eq and (head in WRAPPERS.get(name, set())
+                             or (shell and head in ("--rcfile", "--init-file"))):
+                i += 1
+            continue
+        letters = opt[1:]
+        for k, ch in enumerate(letters):
+            rest = letters[k + 1:]
+            if name == "env" and ch == "S":
+                text = rest if rest else (seg[i] if i < len(seg) else "")
+                i += 0 if rest else 1
+                nested.extend(relex(text))
+                break
+            if shell and ch in "oO":
+                i += 1                   # the option name is the next word
+            elif shell and ch == "c":
+                c_seen = True
+            elif not shell and ch in value_letters:
+                i += 0 if rest else 1
+                break
+    i = min(i, len(seg))
+    if c_seen and i < len(seg):
+        nested.extend(relex(seg[i]))
+        i += 1
+    return i
+
 def command_at(seg, nested):
     """Index of the real command word, past keywords, assignments, and wrappers
     with their options; and whether a privilege wrapper was crossed. Any option
@@ -374,48 +421,24 @@ def command_at(seg, nested):
             break
         privileged = privileged or name in ("sudo", "doas")
         i += 1
-        while i < len(seg) and seg[i].startswith("-"):
-            opt = seg[i]
-            inline = None
-            if name == "env" and opt.startswith("--split-string="):
-                inline = opt.split("=", 1)[1]
-            elif name == "env" and opt.startswith("-S") and len(opt) > 2 and not opt.startswith("--"):
-                inline = opt[2:]
-            if inline is not None:
-                nested.extend(relex(inline)); i += 1
-            elif opt in strings and i + 1 < len(seg):
-                nested.extend(relex(seg[i + 1])); i += 2
-            elif (name in SHELLS and not opt.startswith("--") and len(opt) > 2
-                    and "c" in opt[1:] and i + 1 < len(seg)):
-                # a cluster such as -lc, -ec, -xc: `c` takes the next token
-                nested.extend(relex(seg[i + 1])); i += 2
-            elif seg[i] in WRAPPERS.get(name, set()):
-                i += 2
-            else:
-                i += 1
+        i = scan_options(name, seg, i, nested)
         if name == "timeout":
             i += 1                   # the duration
         if name in strings or (strings and name not in WRAPPERS):
             break                    # a bare `sh script.sh` is not ours to read
     return i, privileged
 
-# Options of npm and pnpm whose value is the next token, so it is not the subcommand.
-PKG_OPTS_WITH_VALUE = {"--filter", "-F", "--workspace", "-w", "--prefix", "-C", "--dir"}
-
-def publish_subcommand(word, rest):
-    """The first word of `rest` that is the subcommand: past options, the values of
-    the npm/pnpm options that take one, and the `+toolchain` word of cargo."""
-    skip = False
+def publishes(word, rest):
+    """True when a word of `rest` that is not an option, before `--`, is the verb
+    PUBLISH pairs with `word`: finding the subcommand by skipping option values
+    misses every option this list does not know (`npm --registry <url> publish`)."""
+    verbs = {v for w, v in PUBLISH if w == word}
     for t in rest:
-        if skip:
-            skip = False
-        elif t.startswith("-"):
-            skip = word in ("npm", "pnpm") and t in PKG_OPTS_WITH_VALUE
-        elif word == "cargo" and t.startswith("+"):
-            continue
-        else:
-            return t
-    return None
+        if t == "--":
+            return False
+        if not t.startswith("-") and t in verbs:
+            return True
+    return False
 
 def bundles_n(sub, t):
     for c in t[1:]:
@@ -502,9 +525,8 @@ while queue:
               "those of other sessions included: kill an explicit PID or process group")
 
     # Publishing is outward-facing and hard to reverse — human-only.
-    sub = publish_subcommand(word, rest)
-    if (word, sub) in PUBLISH:
-        block("%s %s publishes a package. Ask the human; do not run it." % (word, sub))
+    if publishes(word, rest):
+        block("%s publishes a package. Ask the human; do not run it." % word)
 
     # ripgrep runs a program too, and `Bash(rg:*)` (since removed from the
     # Claude allowlist, kept here as defence in depth) auto-approved every form of

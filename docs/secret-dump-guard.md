@@ -43,16 +43,20 @@ get a second look, because each can still print contents:
   mode: `-p`/`--patch`, `-v`/`--verbose`, an abbreviation of either, or a short
   cluster carrying `p` or `v` (`git add -p .env`, `git status -v .env`,
   `git commit --dry-run -v .env`). `git stash show` and `git stash list` are
-  refused outright. `git commit -F <file>` (also `--file <file>`, `--file=<file>`,
-  `-F<file>`) is refused when the file is a credential file, since git prints its
-  first line as the subject; `-F -` and a message file stay allowed. Global
+  refused outright. An option whose value is a file git reads and quotes is refused
+  when that value names a credential file, or a variable holding one: `git commit`
+  `-F`/`--file` (also `-F<file>`, `F` inside a cluster as in `-aF`, and the
+  abbreviations `--fil`, `--fil=`), whose first paragraph, joined into one line,
+  git prints as the subject; `-t`/`--template`; and `--pathspec-from-file`, whose
+  lines an error prints. `-F -` and a message file stay allowed. Global
   options and their values (`-C`, `-c`, `--git-dir`, `--work-tree`, `--namespace`,
   `--attr-source`, `--shallow-file`) are skipped before the subcommand is read, so
   `git -C /abs/wt check-ignore -q .env` passes. That set mirrors the blocker's
   probed table, and the suite pins it as a superset of it.
-- **`cp` and `mv`** are refused when a destination is under `/dev/` other than
-  `/dev/null`, or under `/proc/self/fd/`, `/proc/thread-self/fd/` or
-  `/proc/<pid>/fd/` (the same terminal): a copy to `/dev/stdout` is a dump. A redirection's operand
+- **`cp` and `mv`** are refused when a destination, after collapsing `//`, `/./` and
+  `..`, is under `/dev/` other than `/dev/null`, or anywhere under `/proc/`
+  (`/proc/self/fd/1`, `/proc/$$/fd/1` and `/proc/self/root/dev/stdout` all reach
+  the terminal): a copy to `/dev/stdout` is a dump. A redirection's operand
   (`2>/dev/null`) is not a destination.
 - **`.` and `source`** are refused while tracing is on — `set -x`, `set -v`,
   `set -o xtrace` or `set -o verbose` — because bash traces every assignment the

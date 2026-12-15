@@ -348,6 +348,18 @@ bash_case block 'npm --prefix sub publish'
 bash_case allow 'npm --workspace pkg run build'
 bash_case allow 'cargo +nightly build'
 bash_case allow 'pnpm --filter pkg run publish-docs'
+bash_case block 'pnpm -w publish'
+bash_case block 'npm --registry https://r publish'
+bash_case block 'npm --tag beta publish'
+bash_case block 'npm --otp 1 publish'
+bash_case block 'cargo --color always publish'
+bash_case block 'cargo -Z x publish'
+bash_case block 'yarn workspace a publish'
+bash_case block 'twine --verbose upload dist/*'
+bash_case block 'gem -V push x.gem'
+bash_case allow 'npm publish-notes --help'
+bash_case allow 'npm run build -- publish'
+bash_case allow 'twine check dist/*'
 # A kill by name or at every process reaches other sessions' runs: the two
 # commands that killed this repo's profile runs, then the forms around them.
 bash_case block 'pkill -f "run.test"'
@@ -428,6 +440,22 @@ bash_case block "env --split-string='rm -rf /'"
 bash_case block "env -S'rm -rf /'"
 bash_case allow "bash -lc 'ls'"
 bash_case allow "env --split-string='ls -la'"
+bash_case block "bash -euo pipefail -c 'rm -rf /'"
+bash_case block "bash -o pipefail -c 'rm -rf /'"
+bash_case block "bash -O extglob -c 'rm -rf /'"
+bash_case block "bash +x -c 'rm -rf /'"
+bash_case block "bash -c -x 'rm -rf /'"
+bash_case block "bash -c -- 'rm -rf /'"
+bash_case block "env -iS 'rm -rf /'"
+bash_case block "env -iS'rm -rf /'"
+bash_case block "env --split='rm -rf /'"
+bash_case block "env --split 'rm -rf /'"
+bash_case block "env -iu FOO rm -rf /"
+bash_case block "sudo -Hu root rm -rf /x"
+bash_case allow "bash -euo pipefail -c 'ls'"
+bash_case allow "bash -o pipefail scripts/build.sh"
+bash_case allow "env -iu FOO ls"
+bash_case allow "sudo -Hu root ls /x"
 # Third cycle, Codex: a home prefix returned early instead of normalising, so
 # `..` escaped it; `<>` opens read-write; `time -o` takes a value; and a
 # dispatcher runs the applet named after it.
