@@ -10,9 +10,10 @@
 # switch to flip: a permanent red X trains people to ignore red, which is the
 # same failure as an unrun gate reported as green (AGENTS.md § Gate).
 #
-# Pull requests and pushes to main (tags too under release_tags): a human's pull request, or one
-# Maestro opens, whose own gate (.maestro.yml's gate.setup, then gate.command)
-# runs the same `make all`.
+# Which events run it is the `on:` block below, rendered from the project's
+# `release_tags` setting: pull requests and pushes to main, or only a release
+# tag. Either way a human's pull request, or one Maestro opens, whose own gate
+# (.maestro.yml's gate.setup, then gate.command) runs the same `make all`.
 # Nothing dispatches this workflow, so it takes no `workflow_dispatch`.
 #
 # Two switches in .skeleton/project.json's `gate` block cut what a pull request
@@ -103,7 +104,7 @@ jobs:
           else
             echo "filled=false" >> "$GITHUB_OUTPUT"
             echo "⏭️ Skipped — $not_ready" >> "$GITHUB_STEP_SUMMARY"
-            echo "Fill those in and this job starts running \`make all\` on every PR." >> "$GITHUB_STEP_SUMMARY"
+            echo "Fill those in and this job starts running \`make all\`." >> "$GITHUB_STEP_SUMMARY"
           fi
       # release_tags (.skeleton/project.json, docs/release-tags.md): a tag's run is a release verdict,
       # so an unfilled gate fails this job (each gate-shard leg) here instead of skipping make all.
