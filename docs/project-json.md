@@ -643,9 +643,9 @@ tested, `make all` was not): the push skips the harness and the pins, and the
   negative on a repository with little traffic; and while the skip is in shadow
   it costs a new project about two billed minutes per merge (`gate decision` on
   the push, `tested tree` on the pull request).
-- **The rendered header comment** of `gate.yml` is static template text and
-  still says pull requests and pushes only, and two switches: kept so that a
-  project that sets none keeps its bytes. This section is the reference.
+- **The rendered header comment** of `gate.yml` is static template text: it
+  names the rendered `on:` block as the only source of the trigger, whatever the
+  switches say. This section is the reference.
 - **In this repository** every added path counts as a harness input: a suite
   adds an untracked file no manifest entry covers (`sync-paths.test.sh`), and another
   reads any `**/.githooks/pre-commit.local`. That is harmless while this
