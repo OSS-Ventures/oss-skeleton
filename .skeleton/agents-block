@@ -132,7 +132,7 @@ HTML_BLOCKS = (
     (re.compile(r"<!\[CDATA\["), re.compile(r"\]\]>")),
     (re.compile(rf"</?(?:{HTML_TYPE_6.replace(' ', '|')})(?:\s|/?>|$)", re.I), None),
 )
-HTML_INDENT_MAX = 9  # past the head's indent, deeper than an entry's own paragraph (4 + 2 + 3) is indented code
+HTML_OPENER_SLACK = 3  # an HTML block opens up to this many columns past its container's content column; more is indented code
 ENTRY_SHAPE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+`[^`\s]+`:")
 FENCE_SLACK = 3  # a fence sits up to this many columns past its container's content column
 ITEM_CONTENT_MAX = 4  # more spaces than this after a list marker and the content starts one column past it
@@ -558,22 +558,27 @@ def field_lines(following, states, base):
     line at or below the head's indent is an ordinary list of § Project and is
     skipped; an indented one stays "flat"."""
     dedented, paragraph, previous = False, False, True  # previous: the last line was a live, non-blank line of the field
-    closing = ()  # inside an HTML block: its closing pattern, None for a blank line; () outside
+    closing, opener = (), 0  # inside an HTML block: its closing pattern (None for a blank line) and indent; () outside
+    container, entry_indent = base + 2, None  # the content column of the head item, then of the current entry
     for text, state in zip(following, states):
         if closing != ():
-            if closing is None and not text.strip() or closing is not None and closing.search(text):
+            if text.strip() and indent_of(text) < opener:  # its list item ended: the line is read normally
                 closing = ()
-            continue
+            else:
+                if closing is None and not text.strip() or closing is not None and closing.search(text):
+                    closing = ()
+                continue
         if not text.strip() or state in ("in", "close"):
             previous = False
             continue
         indent = indent_of(text)
         if indent <= base and (FIELD_HEAD.match(text) or ATX_HEADING.match(text)) and state is None:
             return
-        block = html_block(text) if state is None and indent <= base + HTML_INDENT_MAX else None
+        block = html_block(text) if state is None and indent - container <= HTML_OPENER_SLACK else None
         if block:
             dedented = dedented or indent <= base
             closing = () if block[1] else block[0]
+            opener = indent
             previous = False
             continue
         shaped = state is None and ENTRY_SHAPE.match(text)
@@ -591,6 +596,11 @@ def field_lines(following, states, base):
         else:
             dedented = True
         previous = state is None
+        item = ITEM_MARKER.match(text.strip()) if state is None and LIST_ITEM.match(text) else None
+        if item and not dedented and indent > base and (entry_indent is None or indent <= entry_indent):
+            entry_indent = indent
+            spaces = len(item.group(1))
+            container = indent + len(item.group(0)) - spaces + (spaces if 0 < spaces <= ITEM_CONTENT_MAX else 1)
 
 
 def override_entries(lines, path):

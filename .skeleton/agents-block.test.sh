@@ -671,6 +671,18 @@ ov o-hb-keep '- **Rule overrides**:' '  <!--' '  - `locked-one`: parked' '  -->'
 run overrides --ledger "$TMP/led.tsv" "$TMP/o-hb-keep"
 check "an indented comment closed under the head leaves the entry after it counted (must remain allowed)" \
     '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+ov_locked() {  # <name> <why> <field lines…>: the locked rule inside is read, so refused
+    local name=$1 why=$2; shift 2
+    ov "$name" "$@"
+    run overrides --ledger "$TMP/led.tsv" "$TMP/$name"
+    check "$why" '[ $rc -eq 2 ] && [ ! -s "$TMP/out" ] && grep -q "locked-one: locked" "$TMP/err"'
+}
+ov_locked o-hb-Q24 "a one-line <details> block ends with its entry, the sibling locked entry is read" '- **Rule overrides**:' '  - `other-ok`: a' '    <details><summary>Why</summary>we stage by path</details>' '  - `locked-one`: b' '  - `explicit-staging`: c'
+ov_locked o-hb-Q19 "an unclosed <details> ends with its entry" '- **Rule overrides**:' '  - `explicit-staging`: a' '    <details><summary>why</summary>' '  - `locked-one`: b'
+ov_locked o-hb-Q18 "a comment left open ends with its entry" '- **Rule overrides**:' '  - `explicit-staging`: a' '    <!-- c' '  - `locked-one`: b' '    -->'
+ov_locked o-hb-Q1 "a comment opener 4 columns past the entry is indented code, no HTML block" '- **Rule overrides**:' '  - `explicit-staging`: a' '' '        <!-- code sample' '  - `locked-one`: b' '  - `other-ok`: c -->'
+ov_locked o-hb-Q2 "a comment opener 4 columns past the head is indented code" '- **Rule overrides**:' '' '      <!-- code sample' '  - `locked-one`: b' '  -->'
+ov_locked o-hb-Q21 "a <div> 4 columns past the entry is indented code" '- **Rule overrides**:' '  - `explicit-staging`: a' '' '        <div>' '  - `locked-one`: b'
 ov o-hb-lazy '- **Rule overrides**: this project replaces one rule,' 'and says why in plain text.' '  - `explicit-staging`: mine'
 run overrides --ledger "$TMP/led.tsv" "$TMP/o-hb-lazy"
 check "a plain-text column-0 line still continues the field (must remain allowed)" \
