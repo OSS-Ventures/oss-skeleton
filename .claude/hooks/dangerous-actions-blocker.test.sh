@@ -359,6 +359,12 @@ bash_case block 'twine --verbose upload dist/*'
 bash_case block 'gem -V push x.gem'
 bash_case allow 'npm publish-notes --help'
 bash_case allow 'npm run build -- publish'
+bash_case block 'npm -- publish'
+bash_case block 'pnpm -- publish'
+bash_case block 'cargo -- publish'
+bash_case block 'yarn -- publish'
+bash_case block "zsh --emulate sh -c 'rm -rf /'"
+bash_case allow "zsh --emulate sh -c 'ls'"
 bash_case allow 'twine check dist/*'
 # A kill by name or at every process reaches other sessions' runs: the two
 # commands that killed this repo's profile runs, then the forms around them.

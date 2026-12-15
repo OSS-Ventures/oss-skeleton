@@ -288,9 +288,9 @@ def file_option_values(args, sub):
             return
         if tok.startswith("--"):
             name, eq, val = tok[2:].partition("=")
-            takes = (abbreviates(name, "pathspec-from-file", 13)
+            takes = (abbreviates(name, "pathspec-from-file", 11)
                      or (sub == "commit" and (abbreviates(name, "file", 3)
-                                              or abbreviates(name, "template", 3))))
+                                              or abbreviates(name, "template", 2))))
             if takes and (eq or n < len(args)):
                 yield val if eq else args[n]
             if takes and not eq:
@@ -310,12 +310,24 @@ def file_option_values(args, sub):
                 break
 
 
+# Values of a file option that mean "read standard input".
+STDIN_FILES = {"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"}
+
+
+def stdin_sources(segment):
+    """The operand of each `<` input redirection in `segment`."""
+    return [segment[j + 1] for j, tok in enumerate(segment[:-1]) if re.fullmatch(r"0?<", tok)]
+
+
 def reads_secret_file(segment, start, is_secret):
     """True when an allowlisted git subcommand is handed a credential file through
-    an option that makes git print part of it."""
+    an option that makes git print part of it, directly or as standard input
+    (`git commit -F - < <file>`)."""
     sub_i = git_subcommand_at(segment, start)
-    return any(is_secret(v) for v in
-               file_option_values(segment[sub_i + 1:], segment[sub_i].lower()))
+    values = list(file_option_values(segment[sub_i + 1:], segment[sub_i].lower()))
+    if any(is_secret(v) for v in values):
+        return True
+    return any(v in STDIN_FILES for v in values) and any(is_secret(t) for t in stdin_sources(segment))
 
 
 def git_prints(segment, start):
@@ -654,8 +666,11 @@ def names_secret(exposed, tainted, environ=frozenset()):
     # An attached short-option value (`-Fid_rsa`, `-T<name>.json`, `-F.env.local`) has a
     # letter, not a boundary, before the name, so the left boundary misses it. Only
     # the bare `-F.env` is caught without this, by the `<name>.env` alternative.
-    # A cluster (`-aF.env.local`) puts it after any of its letters.
-    if any(re.match(r"-[A-Za-z]", tok) and any(SECRET.search(tok[k:]) for k in range(2, len(tok)))
+    # A cluster (`-aF.env.local`) puts it after any of its first letters. Four at
+    # most: a longer run is a word (`-pprocess.env.X`), where slicing at `.env`
+    # would lose the `process.` that exempts it.
+    if any(re.match(r"-[A-Za-z]", tok)
+           and any(SECRET.search(tok[k:]) for k in range(2, min(len(tok), 5) + 1))
            for tok in exposed):
         return True
     if tainted and any(referenced(tok) & tainted for tok in exposed):
@@ -723,7 +738,13 @@ def writes_to_device(segment, start):
     for tok in segment[start + 1:]:
         value = tok.split("=", 1)[1] if tok.startswith("--") and "=" in tok else tok
         # `//dev/stdout`, `/dev/./stdout` and `/tmp/../dev/stdout` are the same file.
-        path = posixpath.normpath(re.sub(r"/+", "/", value)) if value.startswith("/") else value
+        # A relative or home path is resolved against a stand-in directory, so enough
+        # `..` climbs to the root and into /dev (`../../../../dev/stdout`).
+        path = value
+        if not value.startswith("-"):
+            home = re.sub(r"^(~|\$HOME|\$\{HOME\})(?=/|$)", "/home", value)
+            path = home if home.startswith("/") else "/cwd/" + home
+            path = posixpath.normpath(re.sub(r"/+", "/", path))
         if not REDIRECT.fullmatch(prev) and path != HARMLESS_DEVICE \
                 and path.startswith(DEVICE_TREES):
             return True

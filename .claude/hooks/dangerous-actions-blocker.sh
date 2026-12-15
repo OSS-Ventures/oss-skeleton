@@ -373,7 +373,7 @@ def scan_options(name, seg, i, nested):
                 i += 0 if eq else 1
                 nested.extend(relex(text))
             elif not eq and (head in WRAPPERS.get(name, set())
-                             or (shell and head in ("--rcfile", "--init-file"))):
+                             or (shell and head in ("--rcfile", "--init-file", "--emulate"))):
                 i += 1
             continue
         letters = opt[1:]
@@ -433,11 +433,16 @@ def publishes(word, rest):
     PUBLISH pairs with `word`: finding the subcommand by skipping option values
     misses every option this list does not know (`npm --registry <url> publish`)."""
     verbs = {v for w, v in PUBLISH if w == word}
+    seen = False
     for t in rest:
-        if t == "--":
+        # `npm -- publish` still runs publish, so `--` ends the scan only once a
+        # subcommand word has gone by (`npm run build -- publish` passes it on).
+        if t == "--" and seen:
             return False
-        if not t.startswith("-") and t in verbs:
-            return True
+        if not t.startswith("-"):
+            if t in verbs:
+                return True
+            seen = True
     return False
 
 def bundles_n(sub, t):
