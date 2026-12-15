@@ -219,7 +219,6 @@ check "a size line after 60000 spaces is still read as a claim (long whitespace 
     eq "$(call 'b.expected_size(" " * 60000 + sys.argv[3])[0]' "$SZ")" "(45, 300)"
 check "a tier line after 60000 spaces is still a claim, held to the grammar" \
     eq "$(call 'b.reviewer_tier(" " * 60000 + "Expected minimum reviewer tier: Opus — x")[1] is not None')" "True"
-echo "agent-issue-brief delivery_limits: reader messages"
 echo "agent-issue-brief size_findings: exemptions, kinds and risk"
 LIM='{"MIN": 45, "MAX": 90, "LINES": 1000, "RISK_LINES": 400}'
 SF='lambda body, kind, **kw: [w[0] for w in b.size_findings(body, kind, '"$LIM"', **kw)[1]]'
