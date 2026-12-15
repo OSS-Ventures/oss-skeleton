@@ -99,6 +99,47 @@ check "roles.md tells the writer about the participation item and position label
 check "SKILL.md stops with agents_unavailable when the skill agents are missing" bash -c '
     grep -qF "finish --run <id> --aborted agents_unavailable" "$1" && grep -q "debate-explorer" "$1"' _ "$SKILL"
 
+echo "debate: what ships runs (init, plan, finish --aborted on the shipped files alone)"
+# The shipped set is the manifest's own expansion for the skill's paths (git pathspecs, as .skeleton/sync reads
+# them): the owned debate entries minus every skeleton-only path. It is copied alone into a temp tree, so a runtime
+# file that reached for a test, the coverage checker or any other file of this repository fails here.
+SHIP=$COVDIR/ship
+shipped_files() {
+    local owned=() only=() kind path
+    while read -r kind path; do
+        case "$kind" in
+            owned) case "$path" in *debate*) owned+=("$path") ;; esac ;;
+            skeleton-only) only+=("$path") ;;
+        esac
+    done <"$ROOT/.skeleton/manifest"
+    [ "${#owned[@]}" -gt 0 ] || return 1
+    git -C "$ROOT" ls-files -- "${owned[@]}" | sort >"$COVDIR/owned.list" || return 1
+    git -C "$ROOT" ls-files -- "${only[@]}" | sort >"$COVDIR/only.list" || return 1
+    comm -23 "$COVDIR/owned.list" "$COVDIR/only.list"
+}
+shipped_files >"$COVDIR/shipped.list" 2>"$COVDIR/shipped.err"
+check "the manifest ships the skill's runtime files" bash -c '
+    grep -qx ".claude/skills/debate/SKILL.md" "$1" && grep -qx ".claude/skills/debate/bin/debate.py" "$1" \
+    && grep -qx ".claude/agents/debate-explorer.md" "$1" && grep -qx ".claude/agents/debate-reasoner.md" "$1"' _ "$COVDIR/shipped.list"
+check "what ships holds no test, no coverage tool and no suite" bash -c '
+    ! grep -E "(^|/)tests/|coverage_floor|\.test\.sh$|(^|/)\.coverage|__pycache__" "$1" | grep -q .' _ "$COVDIR/shipped.list"
+mkdir -p "$SHIP"
+while IFS= read -r f; do mkdir -p "$SHIP/$(dirname "$f")" && cp "$ROOT/$f" "$SHIP/$f"; done <"$COVDIR/shipped.list"
+smoke() {
+    local h=$SHIP/.claude/skills/debate/bin/debate.py run
+    export DEBATE_RUNS_DIR=$COVDIR/ship-runs   # isolated run state, never the repo's .debates/
+    printf 'Which database should we use?' >"$COVDIR/topic.txt"
+    run=$(python3 "$h" init --effort low --file "$COVDIR/topic.txt" | python3 -c "import json,sys; print(json.load(sys.stdin)['run_id'])") || return 1
+    python3 "$h" plan --run "$run" >"$COVDIR/ship-plan.json" || return 1
+    python3 -c "import json,sys; p=json.load(open(sys.argv[1])); sys.exit(0 if p['effort']=='low' and len(p['proposers'])>=2 else 1)" "$COVDIR/ship-plan.json" || return 1
+    python3 "$h" finish --run "$run" --aborted smoke >"$COVDIR/ship-finish.json" || return 1
+    python3 -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))['state']=='aborted' else 1)" "$COVDIR/ship-finish.json" || return 1
+    [ -f "$DEBATE_RUNS_DIR/$run/COMPLETE" ]
+}
+check "the shipped helper runs init, plan and finish --aborted with isolated run state" smoke
+check "the smoke run left nothing in the repository's .debates/ or beside the shipped files" bash -c '
+    [ ! -e "$1/.debates" ] || [ -z "$(git -C "$1" status --porcelain -- .debates)" ]' _ "$ROOT"
+
 echo "debate: the helper's unittest suite under coverage (line and branch floors)"
 # Coverage data goes to a temp dir removed on exit (the trap above), never into the repo root.
 export COVERAGE_FILE=$COVDIR/.coverage

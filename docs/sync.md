@@ -466,6 +466,8 @@ stays refused. An unknown module, `core`, a malformed entry and a `rev` ahead of
 the catalogue stay refused too, so a module removed from the catalogue still
 breaks the projects that answered it.
 
+**Every existing project answers the `debate` module on its next sync.** A module added to the catalogue is `new` for every project that answered the older ones, so the sync stops until it is answered; the pre-filled answer is off (`default` and `recommande` are false), on only when the project already holds the skill's directory and has a lock. A project that already carries its own copy of the skill (written by hand before the module existed) hits the owned-content refusal for any file that differs from the skeleton's, and answering off is refused while it holds files under `.claude/skills/debate/` or `.claude/agents/debate-*.md` it edited: reconcile them first (keep the skeleton's, or `--retire module-debate` once they match). Exact copies of the skill's tests and of `coverage_floor.py` are removed by the old-lock walk, since the skeleton never ships them; a project that ran them from its own Makefile target must drop that target. The module requires nothing: with the codex module off or the CLI absent the skill runs Claude-only at `low` and `medium` and refuses `high` and `max` (the module's card says so).
+
 **An off module's other files still ship.** Only its active files are withheld.
 The scripts nothing always-on loads are active: `agents-eval`'s launcher, package and
 scenarios, `lots`' `.claude/bin/lot`, `terraform`'s `.claude/bin/tf-apply` and `maestro`'s `.github/agent-migration-renumber`, which only Maestro's publisher runs (`agent-write-boundary` and `agent-migration-check` stay shipped: `spec-audit` and `spec-check` read the migration config (`migration_dirs()`) only when the audited commit has `maestro` on, but a checkout with `maestro` off can audit an older commit where it was on), and its `.github/scripts/maestro-config-check` with `.skeleton/maestro/schema.json`, which only a Maestro project's `make harness` runs (`spec-audit` then validates no integrator path and fails with a message naming the checker when it meets a non-empty `epic.integrator_paths` without it, e.g. `--ref` on an older commit where the module was on). `.skeleton/maestro/codes.json` and `.skeleton/maestro/SOURCE`, read only by skeleton suites, are skeleton-only and never ship under either selection; a clean copy a project holds goes with the old-lock walk, an edited one stays. A project
@@ -578,8 +580,11 @@ project then setting `release_tags.skip_pull_requests` and rendering before its 
 The block is what every clone must ignore: `worktrees/`, where `make lot` copies
 the env files with their credentials; `.env` and `.env.*` but `.env.example`;
 Terraform state, variables and saved plans; the per-clone
-`.claude/settings.local.json`, `.codegraph/` and `.codex-runs/`; bytecode and
-`.DS_Store`.
+`.claude/settings.local.json`, `.codegraph/` and `.codex-runs/`; `.debates/`, where
+the debate skill keeps its runs; bytecode and `.DS_Store`. **`.debates/` applies to every
+project, the `debate` module on or off**: no module tag composes the block, so a project
+that turned the module off still ignores the folder, and `--check` holds the block and the
+skeleton's own `.gitignore` equal.
 
 Git reads a `.gitignore` top to bottom and the last matching line wins, so the
 block, appended after a project's own lines, wins over every one of them. The

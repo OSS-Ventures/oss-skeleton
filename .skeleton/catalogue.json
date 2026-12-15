@@ -633,6 +633,45 @@
         ]
       }
     },
+    "debate": {
+      "rev": 1,
+      "meaning": "97e7c50ca015d8f71112a2151fe60ced1c96b81fc31c2c4d5c5238f5ed27b8fc",
+      "name_fr": "Débat multi-modèles",
+      "accroche": "une question tranchée par plusieurs modèles qui s'opposent, à la demande",
+      "c_est_quoi": "une compétence qui pose une question ouverte (un choix technique, une décision de projet) à plusieurs modèles de familles différentes, Claude et Codex. Ils explorent, vérifient les faits, proposent chacun de leur côté sans se voir, se contestent une fois au plus, puis des juges neufs et anonymes tranchent dans les deux ordres. Le résultat est la réponse la mieux étayée, ou la mention franche « non tranché ». Les garanties tiennent dans un petit programme testé, pas dans la bonne volonté d'un modèle.",
+      "installe": "la compétence `debate`, son petit programme Python (sans dépendance), ses trois fiches de référence et deux agents (`debate-explorer` pour chercher et vérifier, `debate-reasoner` pour proposer, contester, juger et rédiger). Une ligne `.debates/` s'ajoute au `.gitignore` de tous les projets, la compétence prise ou non : chaque débat laisse ses traces dans ce dossier, jamais commité. Rien ne tourne tant que vous ne tapez pas `/debate`.",
+      "exemple": "`/debate --effort medium Monorepo ou plusieurs dépôts ?` lance un débat ; le rapport donne la recommandation ou « non tranché », la meilleure alternative, les faits décisifs avec leur vérification, le vote initial et final, et qui a réellement participé.",
+      "quotidien": "rien ne change tant qu'on ne lance pas `/debate` ; on s'en sert pour une décision qui coûte cher à rater. Exemple : avant de choisir une base de données, vous obtenez une réponse vérifiée plutôt que l'avis d'un seul modèle. Limites connues : l'anonymat de Codex est une convention (son bac à sable en lecture seule peut lire le dossier du débat) ; les agents ne se chargent que si la session démarre dans une copie du dépôt qui les contient ; aucune évaluation à budget égal ne compare encore ce débat à un simple vote.",
+      "si_non": "vous décidez avec un seul modèle, ou en lançant vous-même plusieurs avis sans méthode ; rien ne casse.",
+      "cout": "beaucoup d'appels aux modèles par débat (de plusieurs dizaines à plus de cent), sa description lue à chaque session, et le module Codex avec l'outil `codex` installé pour les efforts `high` et `max` (sans Codex, seuls `low` et `medium` tournent, en Claude seul et signalés « dégradé »)",
+      "benefice": "des décisions ouvertes tranchées par des avis indépendants et des faits vérifiés, avec la trace de qui a dit quoi.",
+      "recommande": false,
+      "recommande_pourquoi": "coûteuse et réservée aux grandes décisions : à prendre seulement si vous en avez l'usage.",
+      "default": false,
+      "requires": [],
+      "maestro": "no",
+      "rules": [],
+      "files": [
+        ".claude/skills/debate/",
+        ".claude/agents/debate-explorer.md",
+        ".claude/agents/debate-reasoner.md"
+      ],
+      "active": [
+        ".claude/skills/debate/",
+        ".claude/agents/debate-explorer.md",
+        ".claude/agents/debate-reasoner.md"
+      ],
+      "prefill": {
+        "strong": [],
+        "weak": [
+          {
+            "kind": "path",
+            "path": ".claude/skills/debate/",
+            "signal_fr": "la compétence debate est présente"
+          }
+        ]
+      }
+    },
     "codegraph": {
       "rev": 1,
       "meaning": "7acab1709c76fc9c51f38471d7279de17767bb11a945baf632a95022c1fb4c30",

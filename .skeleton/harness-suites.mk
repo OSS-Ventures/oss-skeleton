@@ -53,6 +53,7 @@ HARNESS_SUITES += \
 	"bash .claude/skills/specify/specify.test.sh" \
 	"bash .claude/skills/land/land.test.sh" \
 	"bash .claude/skills/oss-audit/progress.test.sh" \
+	"bash .claude/skills/debate/debate.test.sh" \
 	"bash .claude/skills/artifact-port/extract/units.test.sh" \
 	"bash .skeleton/sync.test.sh" \
 	"bash .skeleton/sync-render.test.sh" \
