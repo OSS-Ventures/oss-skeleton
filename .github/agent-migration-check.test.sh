@@ -194,7 +194,7 @@ case_staged fold_parent "Back-End/migrations/000001_x.up.sql"
 check "Back-End/migrations/, a parent in another case, is refused" refused fold_parent "$FOLD"
 check "…with a fixed problem that names no path" bash -c "! grep -q 'Migrations' '$TMP/fold_upper.out'"
 case_staged fold_plain "back-end/migrations/000004_plain.up.sql"
-check "the plain spelling is not refused as another spelling (must remain allowed)" bash -c "! grep -q '$FOLD' '$TMP/fold_plain.out'"
+check "the plain spelling is not refused as another spelling (must remain allowed)" bash -c "grep -qx 1 '$TMP/fold_plain.rc' && grep -qF 'does not gain exactly one' '$TMP/fold_plain.out' && ! grep -q '$FOLD' '$TMP/fold_plain.out'"
 case_staged fold_archive "back-end/migrations_archive/x.sql"
 check "a sibling sharing the directory's prefix, migrations_archive/, passes" passes fold_archive
 case_staged fold_src "src/a.py"
@@ -339,6 +339,17 @@ SUT="$TMP/cfg_missing/agent-migration-check" case_ cfg_missing 'add src/a.ts y'
 check "a missing config is refused (exit 1)" refused cfg_missing "$MALFORMED"
 check "…naming the bad line in the log only" grep -q "refuse=.go" "$TMP/cfg_unknown.err"
 check "…a line the problem does not quote" bash -c "! grep -q 'refuse' '$TMP/cfg_unknown.out'"
+
+BOUNDARY_PROBLEM="the write boundary beside this script cannot be loaded"
+mkdir -p "$TMP/cfg_noboundary"; cp "$SCRIPT" "$TMP/cfg_noboundary/agent-migration-check"; printf '%s' "$CONFIG" > "$TMP/cfg_noboundary/agent-migrations"
+SUT="$TMP/cfg_noboundary/agent-migration-check" case_ cfg_noboundary 'add src/a.ts y'
+check "a missing write boundary is refused (exit 1) with its fixed problem, never a traceback" refused cfg_noboundary "$BOUNDARY_PROBLEM"
+check "…and prints no traceback" bash -c "! grep -q Traceback '$TMP/cfg_noboundary.err'"
+mkdir -p "$TMP/cfg_badboundary"; cp "$SCRIPT" "$TMP/cfg_badboundary/agent-migration-check"; printf '%s' "$CONFIG" > "$TMP/cfg_badboundary/agent-migrations"
+printf 'def broken(:\n' > "$TMP/cfg_badboundary/agent-write-boundary"
+SUT="$TMP/cfg_badboundary/agent-migration-check" case_ cfg_badboundary 'add src/a.ts y'
+check "a write boundary that does not parse is refused the same way" refused cfg_badboundary "$BOUNDARY_PROBLEM"
+SUT="$CFG/agent-migration-check"
 
 echo "agent-migration-check — failing closed"
 

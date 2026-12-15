@@ -107,6 +107,8 @@ P_LIST_LINES = ("a line appended to a migration directory's append-only list is 
 P_FOLD = ("the patch adds or changes a path that spells a configured migration directory another "
           "way — in another case, or in a form invisible characters, NFKC and Unicode casefold make the same — which a "
           "case-insensitive clone opens as that directory, so nothing is published")
+P_BOUNDARY = ("the write boundary beside this script cannot be loaded, so the spelling check cannot "
+              "run and nothing is published")
 P_MODE = ("a migration directory's checksum file or append-only list changes mode, so nothing is "
           "published — only lines appended to it are allowed")
 P_BASE_NEWLINE = ("a migration directory's checksum file or append-only list does not end in a "
@@ -134,11 +136,13 @@ def fold(path):
     if _boundary is None:
         keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True
         try:
-            # co_filename, not __file__: a module run by exec_module() on a bare module object has no __file__.
+            # co_filename, not __file__: a module run by exec_module() on a bare module object may set none.
             here = os.path.dirname(os.path.abspath(fold.__code__.co_filename))
             loader = importlib.machinery.SourceFileLoader("agent_write_boundary", os.path.join(here, "agent-write-boundary"))
             module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
             loader.exec_module(module)
+        except (OSError, SyntaxError, ImportError) as error:
+            refuse(P_BOUNDARY, "agent-write-boundary: %s" % error)
         finally:
             sys.dont_write_bytecode = keep
         _boundary = module

@@ -847,10 +847,12 @@ SPEC_CHECKER_TIMEOUT=2 rv "$CHECK" 20
 check "a checker that closes its pipes and outlives the deadline timed out" eq "$RC" 2
 check "…saying it timed out" has "timed out"
 newrc; setchecker x "python3 -c 'import os,time; os.setsid(); open(\"$REC/up\", \"w\").write(str(os.getpid())); time.sleep(300)' & until [ -s '$REC/up' ]; do sleep 0.1; done; exit 0"
-# A run stretched to the 30 s limit by the escaped child would be a timeout, exit 2: the exit code is the check.
+# spec-check can only return while the escaped child still runs if it did not wait on the pipes the child holds:
+# a pump that waited would return once the child was gone (300 s on), so "still alive" is the no-wait check.
 SPEC_CHECKER_TIMEOUT=30 rv "$CHECK" 20
+check "a child that left the session holding the pipes is abandoned: it still runs when spec-check returns" alive "$(cat "$REC/up" 2>/dev/null)"
 kill "$(cat "$REC/up" 2>/dev/null)" 2>/dev/null
-check "a child that left the session holding the pipes does not stretch the run, and the leader's exit still decides the verdict" eq "$RC" 0
+check "…and the leader's exit still decides the verdict" eq "$RC" 0
 check "SPEC_CHECKER_TIMEOUT only ever shortens the limit" python3 -I -c '
 import importlib.machinery, importlib.util, os, sys
 loader = importlib.machinery.SourceFileLoader("sc", sys.argv[1])

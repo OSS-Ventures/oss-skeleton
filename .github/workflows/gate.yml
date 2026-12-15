@@ -10,10 +10,10 @@
 # switch to flip: a permanent red X trains people to ignore red, which is the
 # same failure as an unrun gate reported as green (AGENTS.md § Gate).
 #
-# Which events run it is the `on:` block below, rendered from the project's
-# `release_tags` setting: pull requests and pushes to main, or only a release
-# tag. Either way a human's pull request, or one Maestro opens, whose own gate
-# (.maestro.yml's gate.setup, then gate.command) runs the same `make all`.
+# Which events run it is decided by the `on:` block below alone, which .skeleton/render
+# writes from .skeleton/project.json: read the trigger there, not in this header.
+# Maestro's own gate (.maestro.yml's gate.setup, then gate.command) runs the same
+# `make all` whatever this file triggers on.
 # Nothing dispatches this workflow, so it takes no `workflow_dispatch`.
 #
 # Two switches in .skeleton/project.json's `gate` block cut what a pull request
