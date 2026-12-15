@@ -62,10 +62,13 @@ def _statement_lines(lines):
         index = 0
         while index < len(line):
             if multiline:
-                end = line.find(multiline, index)
-                if end < 0:
-                    break
-                index, multiline = end + 3, None
+                # Only a basic (""") string has escapes: \" and \\ never close it.
+                if multiline == '"""' and line[index] == "\\":
+                    index += 2
+                elif line.startswith(multiline, index):
+                    index, multiline = index + 3, None
+                else:
+                    index += 1
                 continue
             char = line[index]
             if char == "#":

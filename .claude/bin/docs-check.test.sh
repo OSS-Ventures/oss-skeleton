@@ -1091,6 +1091,8 @@ check "…and the project's own ledger naming such a path is not exempt (must re
 # A scanned file the reader cannot open is a failure naming it, never a skipped one.
 tree ptr_ok "$SCRIPT" $'# Index\n\nSee § Index.\n' 'readme'
 check "a readable file with a valid pointer passes" passes ptr_ok
+tree ptr_noreadme "$SCRIPT" $'# Index\n\nSee § Index.\n' 'readme'; rm "$TMP/ptr_noreadme/README.md"
+check "a project with an AGENTS.md and no README.md passes (must remain allowed)" passes ptr_noreadme
 if [ "$(id -u)" -ne 0 ]; then   # root reads a mode-000 file
     tree ptr_unread "$SCRIPT" $'# Index\n\nSee § Index.\n' 'readme'
     chmod 000 "$TMP/ptr_unread/README.md"

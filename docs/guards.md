@@ -201,7 +201,8 @@ that from the intended use. Naming it is the alternative to a guard that claims
 a surface it does not cover.
 
 The instrument, re-runnable: `.claude/bin/allowlist-reach` prints this table from
-`.claude/settings.json`, so a project that widens its allowlist gets its own
+`.claude/settings.json` and `.claude/settings.local.json` (read as `--check` reads
+them), so a project that widens its allowlist gets its own
 answer rather than inheriting this one. It is worth running rather than trusting
 the figure above — writing the count by hand gave "one of thirteen" here, because
 an option and its abbreviation were counted as one form and the script counts
