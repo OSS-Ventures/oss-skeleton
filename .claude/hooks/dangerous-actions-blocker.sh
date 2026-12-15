@@ -442,15 +442,22 @@ BARE_SCRIPT_FLAGS = {"-r", "--recursive", "--silent", "-s", "--parallel", "-w",
                      "--workspace-root", "--if-present", "--stream", "--no-bail"}
 BARE_SCRIPT_HOSTS = {"pnpm", "yarn"}
 
+SCOPED_VERSION = re.compile(r"^(@[^/@]+/[^/@]+)@.*$")
+
 def unversioned(word):
-    """`npm@10` is npm: the program a runner fetches may carry a version suffix."""
+    """`npm@10` is npm and `@scope/npm@1` is `@scope/npm`: the program a runner fetches
+    may carry a version suffix."""
+    scoped = SCOPED_VERSION.match(word)
+    if scoped:
+        return scoped.group(1)
     return word.split("@", 1)[0] if "@" in word[1:] and not word.startswith("@") else word
 
 def runner_commands(word, rest):
     """The commands `npx`, `bunx`, `npm exec`, `pnpm exec|dlx` and `bun x` run, as
-    segments to check in their own right: every suffix of the words after the runner
-    that starts at a non-option word (the options before the program are not worth
-    parsing), and every `-c` or `--call` command line."""
+    segments to check in their own right: the one starting at the program word, which
+    is the first non-option word after the runner (or the second, past the value of an
+    option such as `-p <pkg>`, or the one after a `--`), and every `-c` or `--call`
+    command line. Later words are arguments of that program, not commands."""
     if word in RUNNER_WORDS:
         tail = rest
     elif word in RUNNER_HOSTS:
@@ -460,14 +467,18 @@ def runner_commands(word, rest):
         tail = rest[at + 1:]
     else:
         return []
-    found = []
+    found, starts = [], []
     for k, t in enumerate(tail):
         if t in CALL_OPTIONS and k + 1 < len(tail):
             found.extend(relex(tail[k + 1], strict=False))
         elif t.startswith("--call="):
             found.extend(relex(t[len("--call="):], strict=False))
-        if t and not t.startswith("-") and t != "--":
-            found.append([unversioned(t)] + tail[k + 1:])
+        if t == "--" and k + 1 < len(tail):
+            starts.append(k + 1)
+        elif t and not t.startswith("-") and len(starts) < 2:
+            starts.append(k)
+    for k in sorted(set(starts)):
+        found.append([unversioned(tail[k])] + tail[k + 1:])
     return found
 
 def publishes(word, rest):

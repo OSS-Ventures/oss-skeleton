@@ -62,10 +62,14 @@ get a second look, because each can still print contents:
   probed table, and the suite pins it as a superset of it.
 - **`cp` and `mv`** are refused when a destination, after collapsing `//`, `/./` and
   `..` (a plain relative path is resolved against the working directory the payload
-  names, else the hook's own, and bare `~`, `$HOME` and `${HOME}` against the real HOME,
+  names, else the hook's own, and bare `~`, `$HOME` and `${HOME}` against the real HOME (or the value a `HOME=<path>`
+  word anywhere earlier in the command assigns, prefix, export or `env` included; a value that
+  is not a plain absolute path stands for the root, so `HOME=/; cp <file> ~/dev/stdout` is refused),
   so a `..` climbs only as far as the directory is deep: a sibling `../dev/x` is no
   device, `../../../../dev/stdout` from a shallow directory is). **The bound:** after a
-  `cd`, `pushd` or `popd` in the command, with a path starting `~user`, `~+`, `$PWD` or
+  `cd`, `pushd` or `popd` in the command, after a `git -C <dir>` or `--work-tree <dir>` (git resolves a
+  relative file option from there, measured; `--git-dir` does not move it: an absolute plain
+  directory is the base, a relative or expanded one falls back), with a path starting `~user`, `~+`, `$PWD` or
   any other `$` expansion, or when the directory cannot be read (it was removed), the
   path resolves against a stand-in that any `..` run carries to the root, so a sibling
   `dev/` or `proc/` is refused there. A `cd` to a directory that makes a plain relative

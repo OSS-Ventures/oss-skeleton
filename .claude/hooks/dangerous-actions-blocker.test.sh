@@ -384,6 +384,12 @@ bash_case block "npx sh -c 'npm publish'"
 bash_case block 'bunx npm publish'
 bash_case block 'bun x npm publish'
 bash_case block 'bunx cargo publish'
+bash_case block 'npx @scope/npm@1 publish'
+bash_case block 'npx @scope/npm publish'
+bash_case block 'npx -p foo sh -c "npm publish"'
+bash_case allow 'npx tsx s.ts pkill node'
+bash_case allow 'npx tsx a.ts rm -rf /'
+bash_case allow "npx prettier --write $(printf 'f%s.ts ' $(seq 1 250))"
 bash_case allow 'bunx vitest'
 bash_case allow 'bun x vitest run'
 bash_case allow "npx -c 'eslint .'"

@@ -864,8 +864,10 @@ message that spells `--upload-pack=...` is refused like the SQL patterns are, an
   count. What `npm exec`/`x`, `pnpm exec`/`dlx` and `npx` run is read too: a
   publisher word followed anywhere by its verb is refused (`npm exec -- npm publish`,
   `npx npm publish`, `npx npm@10 publish`, `bunx npm publish`, `npx -c "npm publish"`,
-  `npx sh -c "npm publish"`): each word after the runner that starts a program is
-  checked as a command of its own, with an `@version` suffix removed, and a `-c` or
+  `npx sh -c "npm publish"`): the program word (the first non-option word after the runner, the
+  second, or the one after a `--`) is checked as a command of its own, with an `@version`
+  suffix removed (`@scope/npm@1` is `@scope/npm`), and its later words are arguments, so
+  `npx tsx s.ts pkill node` passes, and a `-c` or
   `--call` command line is read too; `npm exec -- eslint .` passes. For `pnpm` and
   `yarn`, which take a bare script name, a flag that takes no value (`-r`, `-s`,
   `--silent`, `--recursive`, `--parallel`, `-w`) leaves the script as the next word,
