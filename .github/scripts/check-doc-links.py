@@ -68,6 +68,10 @@ def dead_links(rel):
     with open(os.path.join(ROOT, rel), encoding='utf-8', errors='replace') as fh:
         for lineno, line in enumerate(fh, 1):
             marker = FENCE.match(line)
+            # CommonMark: a backtick fence's info string holds no backtick, so
+            # "```foo``` is inline" opens nothing and its links stay checked.
+            if marker and marker.group(1)[0] == '`' and '`' in marker.group(2):
+                marker = None
             if marker:
                 # A fence closes only on its own character, at least as long,
                 # and carrying no info string — so neither a ``` inside a ~~~
