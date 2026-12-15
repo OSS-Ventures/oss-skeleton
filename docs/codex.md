@@ -48,7 +48,7 @@ hash of the prompt, and a finish time.
 
 `review` shells to `codex exec review --json -c 'sandbox_mode="read-only"' <scope>`
 with no prompt argument. `ask` shells to `codex exec --json --sandbox read-only`
-with the prompt; `challenge` adds `-m gpt-6.3-astra`, pinned so a plan is challenged by Astra whatever the project config says, while `review` and `ask` use the project config's model, `gpt-6.3-astra` in the seed. All are read-only; the two spellings are the CLI's, not ours —
+with the prompt; `challenge` adds `-m gpt-6.3-astra`, pinned so a plan is challenged by Astra whatever the project config says, while `review` and `ask` use the project config's model, `gpt-6.3-astra` in the seed. The seed is copied only when a project has no `.codex/config.toml`, so a project synced earlier keeps its own `model` until it edits that line. All are read-only; the two spellings are the CLI's, not ours —
 see the table.
 
 **A run codex-run launches never launches another.** Codex discovers the repo's
