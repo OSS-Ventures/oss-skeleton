@@ -128,8 +128,8 @@ SIZES_PY="$PWD/.claude/bin/instruction-sizes.py"; size_py() { (cd / && python3 -
 # checker that skips them reports a clean pass while those go stale — measured:
 # renaming `## Gate` and updating every markdown reference still passed while
 # `Makefile` said `§ Gate`.
-FILES=()
-for f in AGENTS.md README.md docs/*.md docs/*/*.md .claude/agents/*.md .claude/skills/*/*.md \
+FILES=(AGENTS.md README.md)
+for f in docs/*.md docs/*/*.md .claude/agents/*.md .claude/skills/*/*.md \
          Makefile skeleton.mk .skeleton/sync .claude/hooks/*.sh .claude/bin/codex-run .claude/bin/agents-eval \
          .claude/bin/agents_eval/*.py .githooks/*; do
     case "$f" in *.test.sh) continue ;; esac
@@ -268,7 +268,7 @@ fi
 # failure, never an empty list of pointers.
 : > "$REFS.raw"; : > "$QREFS.raw"
 if ! pointer_tool scan "$REFS.raw" "$QREFS.raw" "${POINTER_FILES[@]}"; then
-    echo "  FAIL the pointer reader failed (scan): a file it could not read is named above, and its pointers were not checked"
+    echo "  FAIL the pointer reader crashed (scan), so no pointer was checked"
     FAIL=$((FAIL + 1))
 fi
 sed -E "s/\`?\*{0,2} § /$(printf '\t')/" "$QREFS.raw" | sort -u > "$QREFS"
@@ -308,7 +308,7 @@ while IFS= read -r rest; do
     printf '%s\n' "$rest"
 done < "$REFS" > "$CANDS"
 if ! pointer_tool judge "$CANDS" "$QREFS" "${FILES[@]}" > "$WORK/judged"; then
-    echo "  FAIL the pointer reader failed (judge): a file it could not read is named above"
+    echo "  FAIL the pointer reader crashed (judge), so no pointer was judged"
     FAIL=$((FAIL + 1))
 fi
 while IFS= read -r line; do
