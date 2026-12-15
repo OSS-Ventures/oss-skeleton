@@ -64,7 +64,7 @@ get a second look, because each can still print contents:
   `..` (a plain relative path is resolved against the working directory the payload
   names, else the hook's own, and bare `~`, `$HOME` and `${HOME}` against the real HOME (or the value a `HOME=<path>`
   word anywhere earlier in the command assigns, prefix, export or `env` included; a value that
-  is not a plain absolute path stands for the root, so `HOME=/; cp <file> ~/dev/stdout` is refused),
+  is not a plain absolute path stands for the root, so `HOME=/; cp <file> ~/dev/stdout` is refused; an assignment that is no `HOME=` word, `printf -v HOME /` or `read HOME`, is untracked),
   so a `..` climbs only as far as the directory is deep: a sibling `../dev/x` is no
   device, `../../../../dev/stdout` from a shallow directory is). **The bound:** after a
   `cd`, `pushd` or `popd` in the command, after a `git -C <dir>` or `--work-tree <dir>` (git resolves a

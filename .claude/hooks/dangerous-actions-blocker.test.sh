@@ -387,6 +387,17 @@ bash_case block 'bunx cargo publish'
 bash_case block 'npx @scope/npm@1 publish'
 bash_case block 'npx @scope/npm publish'
 bash_case block 'npx -p foo sh -c "npm publish"'
+# A runner reads two non-option words and option values count as words: the tail is
+# scanned for a publish form, and only for that.
+bash_case block 'npx -p foo npm publish'
+bash_case block 'npx -p a -p b -- npm publish'
+bash_case block 'npx --registry r --cache c npm publish'
+bash_case block 'npx -p a -p b npm publish'
+bash_case block 'npx -y --registry https://r --loglevel silent npm publish'
+bash_case block 'npx -p foo rm -rf /'
+bash_case block 'npx -p a -p b -- rm -rf /'
+bash_case allow 'npx -p a -p b eslint .'
+bash_case allow 'npx -p typescript -p ts-node ts-node s.ts'
 bash_case allow 'npx tsx s.ts pkill node'
 bash_case allow 'npx tsx a.ts rm -rf /'
 bash_case allow "npx prettier --write $(printf 'f%s.ts ' $(seq 1 250))"

@@ -459,6 +459,13 @@ for c in "git -C sub commit -F ../../dev/stdin < $E" "git -C /x commit -F ${UPS}
          "HOME=/ cp .env ~/dev/stdout" "env HOME=/ cp .env \$HOME/dev/stdout" \
          "declare -x HOME=/dev; cp .env \${HOME}/stdout" "HOME=\$X; cp .env ~/dev/stdout" \
          "HOME=/dev; (cp .env ~/stdout)"; do chk block "$c"; done
+# --work-tree <dir> spaced, UNPLAIN directory values, and HOME assigned later in a loop body.
+chk block "git --work-tree / commit -F dev/stdin < $E"
+chk block "git -C /a/b/\$Y commit -F ../../dev/stdin < $E"
+chk block "for x in a; do cp .env ~/dev/x; HOME=/; done"
+chk allow "git --work-tree /tmp/x commit -F ../dev/stdin < $E"
+chk allow "git -C /x\$Y commit -F msg.txt < $E"
+chk allow "for x in a; do cp notes.txt ~/backup/x; HOME=/tmp/x; done"
 chk allow "git -C sub commit -F msg.txt"
 chk allow "git -C /tmp/x commit -F ../dev/stdin < $E"
 chk allow "git -C /tmp/x commit -F msg.txt < $E"

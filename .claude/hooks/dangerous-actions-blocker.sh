@@ -479,7 +479,22 @@ def runner_commands(word, rest):
             starts.append(k)
     for k in sorted(set(starts)):
         found.append([unversioned(tail[k])] + tail[k + 1:])
+    found.extend(publish_forms(tail))
     return found
+
+def publish_forms(tail):
+    """The publish commands a runner tail names: a publisher word (`npm`, `npm@10`,
+    `@scope/npm`) followed anywhere later by its verb. A runner reads only its first
+    two non-option words and option values count as words, so `npx --registry r
+    --cache c npm publish` hides the program past the start scan; only publish forms
+    are refused here, so `npx tsx s.ts pkill node` stays allowed."""
+    forms = []
+    for k, t in enumerate(tail):
+        word = unversioned(t).rsplit("/", 1)[-1]
+        for verb in sorted({v for w, v in PUBLISH if w == word}):
+            if verb in tail[k + 1:]:
+                forms.append([word, verb])
+    return forms
 
 def publishes(word, rest):
     """True when a word of `rest` that is not an option, before `--`, is the verb
