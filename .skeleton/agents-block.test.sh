@@ -643,6 +643,51 @@ ov o-lz-head '- **Rule overrides**:' '  - `explicit-staging`: a' '' '### Notes' 
 run overrides --ledger "$TMP/led.tsv" "$TMP/o-lz-head"
 check "a heading ends the scan (must remain allowed)" '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
 
+# Only paragraph text continues the field; a block that interrupts a paragraph ends it, and an HTML block's lines are no entries.
+ov_none() {  # <name> <why> <field lines…>: nothing is counted, nothing refused
+    local name=$1 why=$2; shift 2
+    ov "$name" "$@"
+    run overrides --ledger "$TMP/led.tsv" "$TMP/$name"
+    check "$why" '[ $rc -eq 0 ] && [ ! -s "$TMP/out" ] && [ ! -s "$TMP/err" ]'
+}
+ov_malformed() {  # <name> <why> <field lines…>: refused malformed, nothing counted
+    local name=$1 why=$2; shift 2
+    ov "$name" "$@"
+    run overrides --ledger "$TMP/led.tsv" "$TMP/$name"
+    check "$why" '[ $rc -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF -- "$TMP/$name: " "$TMP/err" && grep -q ": malformed" "$TMP/err" && ! grep -q "locked-one: locked" "$TMP/err"'
+}
+ov_none o-hb-K1 "a commented-out entry after a head is no entry" '- **Rule overrides**: none yet' '<!--' '  - `locked-one`: parked' '-->'
+ov_none o-hb-K2 "an entry in a <details> block is no entry" '- **Rule overrides**: see' '<details>' '  - `locked-one`: example' '</details>'
+ov_none o-hb-K7 "an entry in an indented comment under the head is no entry" '- **Rule overrides**:' '  <!--' '  - `locked-one`: parked' '  -->'
+ov_none o-hb-pre "a <pre> block closed by its end tag hides its entries" '- **Rule overrides**:' '<pre>' '  - `locked-one`: x' '</pre>'
+ov o-hb-N4 '- **Rule overrides**:' '  - `explicit-staging`: a' '<!--' '  - `locked-one`: parked' '-->'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-hb-N4"
+check "a column-0 comment after a real entry hides the entry inside it, the real entry counts" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+for lead in '---' '***' '___' '> quoted' '<!-- note -->'; do
+    ov_malformed o-hb-brk "an indented entry after '$lead' is refused malformed" '- **Rule overrides**: x' "$lead" '  - `locked-one`: after it'
+done
+ov o-hb-keep '- **Rule overrides**:' '  <!--' '  - `locked-one`: parked' '  -->' '  - `explicit-staging`: real'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-hb-keep"
+check "an indented comment closed under the head leaves the entry after it counted (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+ov o-hb-lazy '- **Rule overrides**: this project replaces one rule,' 'and says why in plain text.' '  - `explicit-staging`: mine'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-hb-lazy"
+check "a plain-text column-0 line still continues the field (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+ov o-hb-ind '- **Group**:' '  - **Rule overrides**:' '    - `explicit-staging`: a' '' '  Some prose' '  ### Docs' '  - `make`: the gate'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-hb-ind"
+check "an indented heading ends the field's scan, its list is no override (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+ov o-hb-list '- **Rule overrides**:' '  - `explicit-staging`: a' '' 'Useful scripts:' '' '- `make`: the gate' '' '### Project docs'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-hb-list"
+check "a column-0 list after a prose paragraph is an ordinary list, not malformed (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+ov o-hb-list2 '- **Rule overrides**:' '  - `explicit-staging`: a' '' 'Useful scripts:' '' '  - `locked-one`: indented past the head'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-hb-list2"
+check "an entry-shaped line indented past column 0 after that paragraph is still refused" \
+    '[ $rc -eq 2 ] && [ ! -s "$TMP/out" ] && grep -q ": malformed" "$TMP/err"'
+
 # A fence opened on a list-marker line is a fence.
 for opener in '- ```md' '1. ```md' '- - ```md' '- ~~~md'; do
     close=${opener##* }; close=${close%%md}
