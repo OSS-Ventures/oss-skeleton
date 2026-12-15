@@ -363,6 +363,19 @@ bash_case block 'npm -- publish'
 bash_case block 'pnpm -- publish'
 bash_case block 'cargo -- publish'
 bash_case block 'yarn -- publish'
+# A `--` after an option's value ends nothing: the value is not a subcommand.
+bash_case block 'npm --registry x -- publish'
+bash_case block 'pnpm --filter pkg -- publish'
+bash_case allow 'npm --silent run build -- publish'
+# What exec, dlx and npx run is a command in its own right.
+bash_case block 'npm exec -- npm publish'
+bash_case block 'npx npm publish'
+bash_case block 'npx -y npm publish'
+bash_case block 'pnpm exec npm publish'
+bash_case block 'pnpm dlx pnpm publish'
+bash_case allow 'npm exec -- eslint .'
+bash_case allow 'npx eslint .'
+bash_case allow 'pnpm exec eslint publish-docs'
 bash_case block "zsh --emulate sh -c 'rm -rf /'"
 bash_case allow "zsh --emulate sh -c 'ls'"
 bash_case allow 'twine check dist/*'

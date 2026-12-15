@@ -859,8 +859,12 @@ message that spells `--upload-pack=...` is refused like the SQL patterns are, an
   `cargo +nightly publish`, `pnpm -w publish`, `yarn workspace a publish`). No
   option table decides it, because one missing option swallows the verb. The price
   is a false positive on `npm run publish`, which is refused too, and accepted:
-  an agent that needs it asks. A `--` after an option value ends the scan, so
-  `npm --registry x -- publish` and `npm exec -- npm publish` pass: a named gap.
+  an agent that needs it asks. A word right after an option may be that option's
+  value, so it does not count as a subcommand and a later `--` ends nothing
+  (`npm --registry x -- publish` is refused); `run`, `test`, `exec` and the like do
+  count. What `npm exec`/`x`, `pnpm exec`/`dlx` and `npx` run is read too: a
+  publisher word followed anywhere by its verb is refused (`npm exec -- npm publish`,
+  `npx npm publish`), while `npm exec -- eslint .` passes.
 - **Branch names are not parsed here.** Shell syntax makes that incomplete by
   construction, which is why that guard lives in Git: `.githooks/protected-branches`
   reads the resolved remote ref off `pre-push`'s stdin, where the remote name and

@@ -49,8 +49,9 @@ get a second look, because each can still print contents:
   abbreviations `--fil`, `--fil=`, `--te`), whose first paragraph, joined into one line,
   git prints as the subject; `-t`/`--template`; and `--pathspec-from-file`, whose
   lines an error prints (abbreviated down to `--pathspec-fr`; `--pathspec-file-nul`
-  is another option). A value that means standard input (`-`, `/dev/stdin`,
-  `/proc/self/fd/0`) is refused when the segment redirects a credential file into
+  is another option). A value that means standard input (`-`, `/dev/stdin`, `/dev/fd/0`, and
+  `/proc/<anything>/fd/0` — `self`, `thread-self`, a pid, `$$` — after the same
+  normalisation a destination gets, so `//dev/stdin` counts) is refused when the segment redirects a credential file into
   it (`git commit -F - < <file>`); with a heredoc, or a redirected message file,
   `-F -` stays allowed. Global
   options and their values (`-C`, `-c`, `--git-dir`, `--work-tree`, `--namespace`,
@@ -58,8 +59,10 @@ get a second look, because each can still print contents:
   `git -C /abs/wt check-ignore -q .env` passes. That set mirrors the blocker's
   probed table, and the suite pins it as a superset of it.
 - **`cp` and `mv`** are refused when a destination, after collapsing `//`, `/./` and
-  `..` (a relative path or one starting `~` or `$HOME` is resolved against a stand-in
-  directory, so enough `..` climbing to the root counts: `../../../../dev/stdout`), is under `/dev/` other than `/dev/null`, or anywhere under `/proc/`
+  `..` (a relative path is resolved against the hook's real working directory and `~`,
+  `$HOME` and `${HOME}` against the real HOME, so a `..` climbs only as far as the
+  directory is deep: a sibling `../dev/x` is no device, `../../../../dev/stdout` from a
+  shallow directory is), is under `/dev/` other than `/dev/null`, or anywhere under `/proc/`
   (`/proc/self/fd/1`, `/proc/$$/fd/1` and `/proc/self/root/dev/stdout` all reach
   the terminal): a copy to `/dev/stdout` is a dump. A redirection's operand
   (`2>/dev/null`) is not a destination.
@@ -355,16 +358,6 @@ commands that do. Do not weaken the matcher to silence these:
 - **Tracing under the fallback.** Once a loop, function or trap word appears,
   a `set -x` anywhere refuses every `.` or `source` of a credential file in the
   command, before it or after a `set +x`.
-- **A long cluster before an attached value.** The scan after a short-option
-  cluster reads four letters at most, so `git commit -abcdeFid_rsa` and
-  `-abcdeF.env.local` are not seen: a longer run is read as a word, which keeps
-  `node -pprocess.env.X` allowed.
-- **A stdin spelled other than literally.** `-F -`, `/dev/stdin`, `/dev/fd/0` and
-  `/proc/self/fd/0` fed by a `<` redirect are read; `-F //dev/stdin < <file>`,
-  `/proc/thread-self/fd/0` and `/proc/$$/fd/0` are not.
-- **A false refusal, accepted for now.** A destination reached through `..` into a
-  sibling `dev/` or `proc/` directory (`cp .env ../dev/.env`) is resolved against a
-  stand-in directory and refused, though it names no device.
 
 Run the suite and read the count off its last line:
 `bash .claude/hooks/block-secret-dump.test.sh`.
