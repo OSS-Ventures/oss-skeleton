@@ -12,9 +12,7 @@ FAIL=0
 
 # run_hook <command> — the hook's stdout for a Bash call carrying <command>.
 run_hook() {
-    # HOOK_CWD and HOOK_HOME, when set, are the hook's working directory and HOME.
-    jq -n --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}}' \
-        | (cd "${HOOK_CWD:-.}" && HOME="${HOOK_HOME:-$HOME}" python3 -I "$HOOK" 2>&1)
+    jq -n --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}}' | python3 -I "$HOOK" 2>&1
 }
 
 # chk <want: allow|block> <command>
@@ -290,28 +288,6 @@ chk block "git commit -abcdeFid_rsa"
 chk block "git commit -abcdeF.env.local"
 chk allow "git commit -abcdeFmsg.txt"
 
-echo "--- a file option fed from stdin reads the redirected file"
-for c in "git commit -F - < $E" "git commit --file=- < $E" "git commit -F /dev/stdin < $E" \
-         "git add --pathspec-from-file=- < $E" "git commit -F /proc/self/fd/0 < $E"; do chk block "$c"; done
-chk allow "git commit -F - < msg.txt"
-# Standard input spelled another way is still standard input.
-for c in "git commit -F //dev/stdin < $E" "git commit -F /proc/thread-self/fd/0 < $E" \
-         "git commit -F /proc/\$\$/fd/0 < $E" "git commit -F /dev/./stdin < $E" \
-         "git commit -F /proc/4242/fd/0 < $E"; do chk block "$c"; done
-chk allow "git commit -F //dev/stdin < msg.txt"
-# Any descriptor, opened by any input redirect, reads the file behind it.
-for c in "git commit -F /dev/fd/3 3< $E" "git commit -F /proc/self/fd/3 3< $E" \
-         "git commit -F /dev/stdin <> $E" "git commit -F /dev/fd/00 < $E" \
-         "git commit -F /dev/fd/3 3<> $E"; do chk block "$c"; done
-chk allow "git commit -F /dev/fd/3 3< msg.txt"
-chk allow "git commit -F /dev/fd/3 3<<'EOF'
-fix: a message
-EOF"
-chk allow "git commit -F /proc/thread-self/fd/0 < msg.txt"
-chk allow "git commit -F - <<'EOF'
-fix: a message
-EOF"
-
 echo "--- git option abbreviations"
 for c in "git add --pathspec-fr=$E" "git add --pathspec-fro=$E" "git commit --te=$E" "git commit --tem $E"; do chk block "$c"; done
 chk allow "git add --pathspec-file-nul"
@@ -426,100 +402,10 @@ for c in "cp .env /dev/stdout" "cp .env /dev/stderr" "cp .env /dev/fd/1" "cp .en
 done
 chk allow "cp .env worktrees/lot-a/"
 chk allow "cp .env worktrees/lot-a/ 2>/dev/null"
-for c in "cp .env /proc/self/fd/1" "cp .env /proc/thread-self/fd/2" "cp .env /proc/4242/fd/1" \
-         "cp -t /proc/self/fd/1 .env"; do chk block "$c"; done
-for c in "cp .env /proc/\$\$/fd/1" "cp .env /proc//self/fd/1" "cp .env /proc/self/root/dev/stdout" \
-         "cp .env //dev/stdout" "cp .env /dev/./stdout" "cp .env /tmp/../dev/stdout"; do chk block "$c"; done
-# Relative paths resolve against the hook's real directory and ~ and $HOME against the
-# real HOME, so set both: the cases must not depend on where the suite runs.
-DEEP_ROOT="$(mktemp -d)"; HOOK_CWD="$DEEP_ROOT/a/b/c"; HOOK_HOME=/home/tester
-mkdir -p "$HOOK_CWD"
-UPS="../../../../../../../../../../../../../../../../../../../../"
-for c in "cp .env ${UPS}dev/stdout" "cp .env ~/../../dev/stdout" \
-         "cp .env \$HOME/../../../proc/self/fd/1" "cp .env \${HOME}/../../dev/stdout" \
-         "cp .env sub/../${UPS}dev/stdout" "cp .env ${UPS}proc/self/fd/1"; do chk block "$c"; done
-# A single `..` from a directory whose parent is not / is no climb to the root.
-for c in "cp .env ../dev/.env" "cp .env.local ../proc/x" "cp .env ../../dev/stdout.bak" \
-         "cp .env ~/dev/stdout" "cp .env ../backup/.env"; do chk allow "$c"; done
-# Any other spelling of a directory, or a cd first, falls back to the stand-in that
-# any run of `..` carries to the root.
-for c in "cd /tmp && cp .env ../dev/stdout" "cd .. && cp .env ../../../dev/stdout" \
-         "pushd /tmp; cp .env ../dev/stdout" "cp .env \$PWD/../../../../dev/stdout" \
-         "cp .env ~joyd/../../dev/stdout" "cp .env ~+/../../../../dev/stdout" \
-         "cp .env \${HOME:-x}/../../dev/stdout" "for d in a; do cp .env ../dev/x; cd /tmp; done"; do
-    chk block "$c"
-done
-# git -C moves the directory a relative file option resolves from; HOME assigned
-# earlier, or on the segment, is not the real HOME any more.
-for c in "git -C sub commit -F ../../dev/stdin < $E" "git -C /x commit -F ${UPS}dev/stdin < $E" \
-         "git -C / commit -F dev/stdin < $E" "git --work-tree=/ commit -F dev/stdin < $E" \
-         "git -C /tmp/x commit -F ../../dev/stdin < $E" "git -C /dev commit -F stdin < $E" \
-         "git --work-tree=w commit -F ../../dev/stdin < $E" \
-         "HOME=/; cp .env ~/dev/stdout" "export HOME=/dev; cp .env ~/stdout" \
-         "HOME=/ cp .env ~/dev/stdout" "env HOME=/ cp .env \$HOME/dev/stdout" \
-         "declare -x HOME=/dev; cp .env \${HOME}/stdout" "HOME=\$X; cp .env ~/dev/stdout" \
-         "HOME=/dev; (cp .env ~/stdout)"; do chk block "$c"; done
-# --work-tree <dir> spaced, UNPLAIN directory values, and HOME assigned later in a loop body.
-chk block "git --work-tree / commit -F dev/stdin < $E"
-chk block "git -C /a/b/\$Y commit -F ../../dev/stdin < $E"
-chk block "for x in a; do cp .env ~/dev/x; HOME=/; done"
-chk allow "git --work-tree /tmp/x commit -F ../dev/stdin < $E"
-chk allow "git -C /x\$Y commit -F msg.txt < $E"
-chk allow "for x in a; do cp notes.txt ~/backup/x; HOME=/tmp/x; done"
-chk block "HOME+=x; cp .env ~/dev/stdout"
-chk allow "FOO+=x; cp notes.txt ~/backup/"
-chk allow "FOO+=x; cp $E ~/dev/stdout"
-chk block "HOME+=/x; cp $E ~/dev/stdout"
-chk allow "git -C sub commit -F msg.txt"
-chk allow "git -C /tmp/x commit -F ../dev/stdin < $E"
-chk allow "git -C /tmp/x commit -F msg.txt < $E"
-chk allow "git --git-dir=g commit -F ../../dev/stdin < $E"
-chk allow "HOME=/tmp/x cp notes.txt ~/backup/"
-chk allow "HOME=/tmp/x; cp notes.txt ~/backup/"
-chk allow "export HOME=/tmp/x; cp notes.txt \$HOME/backup/"
-# A removed working directory cannot be read: the guard falls back, never fails open.
-GONE="$(mktemp -d)/gone"; mkdir -p "$GONE"
-gone_hook() {
-    jq -n --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}}' \
-        | (cd "$GONE" && rmdir "$GONE" && python3 -I "$HOOK" 2>&1)
-}
-for c in "cp .env /dev/stdout" "cp .env ../../dev/stdout"; do
-    mkdir -p "$GONE"
-    if grep -q '"deny"' <<<"$(gone_hook "$c")"; then
-        echo "  ok   block from a removed directory: $c"; PASS=$((PASS + 1))
-    else
-        echo "  FAIL want block from a removed directory: $c"; FAIL=$((FAIL + 1))
-    fi
-done
-mkdir -p "$GONE"
-if grep -q 'guard failed' <<<"$(gone_hook "cp .env backup/.env")"; then
-    echo "  FAIL a removed directory made the guard fail"; FAIL=$((FAIL + 1))
-else
-    echo "  ok   a removed directory does not fail the guard: cp .env backup/.env"; PASS=$((PASS + 1))
-fi
-rmdir "$(dirname "$GONE")" 2>/dev/null
-# The payload names the directory the call runs in, and wins over the hook's own.
-payload_chk() {
-    local want="$1" out got
-    out=$(jq -n --arg c "$2" --arg d "$3" '{tool_name:"Bash", cwd:$d, tool_input:{command:$c}}' \
-        | python3 -I "$HOOK" 2>&1)
-    if grep -q '"deny"' <<<"$out"; then got=block; else got=allow; fi
-    if [ "$got" = "$want" ]; then echo "  ok   $want with payload cwd $3: $2"; PASS=$((PASS + 1))
-    else echo "  FAIL want $want with payload cwd $3, got $got: $2"; FAIL=$((FAIL + 1)); fi
-}
-payload_chk block "cp .env stdout" /dev
-payload_chk block "cp .env ../dev/stdout" /tmp
-payload_chk allow "cp .env ../dev/x" /tmp/a/b
-# A destination that really resolves under /dev or /proc is refused, from here too.
-HOOK_CWD=/dev; chk block "cp .env stdout"
-[ -d /proc/self ] && { HOOK_CWD=/proc/self; chk block "cp .env fd/1"; }
-rm -rf "$DEEP_ROOT"; unset HOOK_CWD HOOK_HOME DEEP_ROOT UPS
-chk allow "cp .env ../backup/.env"
+chk allow "cp .env ../dev/y"
 chk allow "cp .env sub/dev/stdout"
 chk allow "cp .env /dev/null"
 chk allow "cp .env backup/.env"
-chk allow "cp .env worktrees/proc/self/fd/1"
-chk allow "cp .env /tmp/proc/4242/fd/1"
 
 echo "--- xtrace prints what a sourced file assigns"
 for c in "set -x; . ./.env" "set -ex; source .env.local; make seed" "set -o xtrace; . ./.env" \

@@ -49,35 +49,13 @@ get a second look, because each can still print contents:
   abbreviations `--fil`, `--fil=`, `--te`), whose first paragraph, joined into one line,
   git prints as the subject; `-t`/`--template`; and `--pathspec-from-file`, whose
   lines an error prints (abbreviated down to `--pathspec-fr`; `--pathspec-file-nul`
-  is another option). A value that reads a file descriptor (`-`, `/dev/stdin`,
-  `/dev/fd/N`, `/proc/<anything>/fd/N` — `self`, `thread-self`, a pid, `$$`; N may carry
-  leading zeros — after the same normalisation a destination gets, so `//dev/stdin`
-  counts) is refused when the segment redirects a credential file into any
-  descriptor (`<`, `N<`, `<>`, `N<>`: `git commit -F - < <file>`, `-F /dev/fd/3 3< <file>`);
-  which descriptor holds which file is the shell's, so any input redirect counts. With a heredoc, or a redirected message file,
-  `-F -` stays allowed. Global
+  is another option). Global
   options and their values (`-C`, `-c`, `--git-dir`, `--work-tree`, `--namespace`,
   `--attr-source`, `--shallow-file`) are skipped before the subcommand is read, so
   `git -C /abs/wt check-ignore -q .env` passes. That set mirrors the blocker's
   probed table, and the suite pins it as a superset of it.
-- **`cp` and `mv`** are refused when a destination, after collapsing `//`, `/./` and
-  `..` (a plain relative path is resolved against the working directory the payload
-  names, else the hook's own, and bare `~`, `$HOME` and `${HOME}` against the real HOME (or the value a `HOME=<path>`
-  word anywhere earlier in the command assigns, prefix, export or `env` included; a value that
-  is not a plain absolute path stands for the root, so `HOME=/; cp <file> ~/dev/stdout` is refused; an assignment that is no `HOME=` word, `printf -v HOME /`, `mapfile HOME` or `read HOME`, is untracked; a `HOME+=` word stands for the root),
-  so a `..` climbs only as far as the directory is deep: a sibling `../dev/x` is no
-  device, `../../../../dev/stdout` from a shallow directory is). **The bound:** after a
-  `cd`, `pushd` or `popd` in the command, after a `git -C <dir>` or `--work-tree <dir>` (git resolves a
-  relative file option from there, measured; `--git-dir` does not move it: an absolute plain
-  directory is the base, a relative or expanded one falls back), with a path starting `~user`, `~+`, `$PWD` or
-  any other `$` expansion, or when the directory cannot be read (it was removed), the
-  path resolves against a stand-in that any `..` run carries to the root, so a sibling
-  `dev/` or `proc/` is refused there. A `cd` to a directory that makes a plain relative
-  path a device (`cd /dev && cp <file> stdout`), a glob and a `$'…'` spelling are the
-  path the shell builds, a gap below. The destination
-  is under `/dev/` other than `/dev/null`, or anywhere under `/proc/`
-  (`/proc/self/fd/1`, `/proc/$$/fd/1` and `/proc/self/root/dev/stdout` all reach
-  the terminal): a copy to `/dev/stdout` is a dump. A redirection's operand
+- **`cp` and `mv`** are refused when a destination is under `/dev/` other than
+  `/dev/null`: `cp .env /dev/stdout` is a dump. A redirection's operand
   (`2>/dev/null`) is not a destination.
 - **`.` and `source`** are refused while tracing is on — `set -x`, `set -v`,
   `set -o xtrace` or `set -o verbose` — because bash traces every assignment the

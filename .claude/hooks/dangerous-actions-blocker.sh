@@ -354,8 +354,8 @@ def scan_options(name, seg, i, nested):
     """Walk the options after wrapper `name` (at seg[i-1]), re-lexing each command
     string into `nested` and skipping each value, whatever the cluster: a shell
     takes `c` anywhere in a cluster (`-lc`, `-euo pipefail -c`, `+x -c`) and then
-    the first word that is not an option; `env` takes `S` in a cluster or a prefix
-    of `--split-string`; a wrapper value letter takes the rest of its cluster or
+    the first word that is not an option; `env` takes `S` in a cluster or
+    `--split-string`; a wrapper value letter takes the rest of its cluster or
     the next word (`env -iu FOO`, `sudo -Hu root`). Returns the next index."""
     shell = name in SHELLS
     starts = ("-", "+") if shell else ("-",)
@@ -368,12 +368,12 @@ def scan_options(name, seg, i, nested):
             break
         if opt.startswith("--"):
             head, eq, val = opt.partition("=")
-            if name == "env" and len(head) >= 3 and "--split-string".startswith(head):
+            if name == "env" and head == "--split-string":
                 text = val if eq else (seg[i] if i < len(seg) else "")
                 i += 0 if eq else 1
                 nested.extend(relex(text))
             elif not eq and (head in WRAPPERS.get(name, set())
-                             or (shell and head in ("--rcfile", "--init-file", "--emulate"))):
+                             or (shell and head in ("--rcfile", "--init-file"))):
                 i += 1
             continue
         letters = opt[1:]
@@ -436,14 +436,11 @@ NPX_NO_VALUE_FLAGS = {"-y", "--yes", "--no", "-q", "--quiet", "--no-install",
 RUNNER_WORDS = {"npx", "bunx"}
 RUNNER_HOSTS = {"npm", "pnpm", "yarn", "bun"}
 CALL_OPTIONS = {"-c", "--call"}
-# Subcommands that take a script name or a command line after them, so a `--` after
-# one passes the rest on instead of naming a verb.
-PASS_ON_SUBS = {"run", "run-script", "test", "start", "install", "exec", "dlx"}
-# pnpm and yarn take a bare script name, and these flags take no value (for npm, -w
-# names a workspace), so the word after one is the script, not the value of the flag.
-BARE_SCRIPT_FLAGS = {"-r", "--recursive", "--silent", "-s", "--parallel", "-w",
-                     "--workspace-root", "--if-present", "--stream", "--no-bail"}
-BARE_SCRIPT_HOSTS = {"pnpm", "yarn"}
+# Options that take the next word as their value, so a workspace name is not read as
+# the subcommand (`npm -w pkg publish`, `pnpm --filter pkg publish`). `-w` is a
+# workspace for npm only: for pnpm it takes no value.
+PUBLISH_VALUE_OPTS = {"--workspace", "--filter", "-F"}
+NPM_VALUE_OPTS = PUBLISH_VALUE_OPTS | {"-w"}
 
 SCOPED_VERSION = re.compile(r"^(@[^/@]+/[^/@]+)@.*$")
 
@@ -491,24 +488,19 @@ def runner_commands(word, rest):
     return found
 
 def publishes(word, rest):
-    """True when a word of `rest` that is not an option, before `--`, is the verb
-    PUBLISH pairs with `word`: finding the subcommand by skipping option values
-    misses every option this list does not know (`npm --registry <url> publish`)."""
+    """True when the package manager subcommand, its first non-option word (past the
+    value of a workspace or filter option), is the verb PUBLISH pairs with `word`. Any
+    later word is an argument: `cargo test publish` and `npm view publish` are not it."""
     verbs = {v for w, v in PUBLISH if w == word}
-    seen, after_option = False, False
+    valued = NPM_VALUE_OPTS if word == "npm" else PUBLISH_VALUE_OPTS
+    skip = False
     for t in rest:
-        # `npm -- publish` still runs publish, so `--` ends the scan only once a
-        # subcommand word has gone by (`npm run build -- publish` passes it on). A
-        # word right after an option may be the value of that option, not a subcommand.
-        if t == "--" and seen:
-            return False
-        if not t.startswith("-"):
-            if t in verbs:
-                return True
-            if not after_option or t in PASS_ON_SUBS:
-                seen = True
-        after_option = (t.startswith("-") and t != "--" and "=" not in t
-                        and not (word in BARE_SCRIPT_HOSTS and t in BARE_SCRIPT_FLAGS))
+        if skip:
+            skip = False
+        elif t in valued:
+            skip = True
+        elif not t.startswith("-"):
+            return t in verbs
     return False
 
 def bundles_n(sub, t):

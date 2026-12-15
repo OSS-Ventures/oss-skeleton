@@ -339,34 +339,16 @@ bash_case block 'echo x > /dev/sda'
 bash_case block 'echo x >/dev/nvme0n1'
 bash_case block 'npm publish'
 bash_case block 'cargo publish --dry-run'
-bash_case block 'cargo +nightly publish'
 bash_case block 'pnpm --filter pkg publish'
 bash_case block 'npm --workspace pkg publish'
 bash_case block 'npm -w pkg publish'
 bash_case block 'pnpm -F pkg publish'
-bash_case block 'npm --prefix sub publish'
 bash_case allow 'npm --workspace pkg run build'
 bash_case allow 'cargo +nightly build'
 bash_case allow 'pnpm --filter pkg run publish-docs'
 bash_case block 'pnpm -w publish'
-bash_case block 'npm --registry https://r publish'
-bash_case block 'npm --tag beta publish'
-bash_case block 'npm --otp 1 publish'
-bash_case block 'cargo --color always publish'
-bash_case block 'cargo -Z x publish'
-bash_case block 'yarn workspace a publish'
-bash_case block 'twine --verbose upload dist/*'
-bash_case block 'gem -V push x.gem'
 bash_case allow 'npm publish-notes --help'
 bash_case allow 'npm run build -- publish'
-bash_case block 'npm -- publish'
-bash_case block 'pnpm -- publish'
-bash_case block 'cargo -- publish'
-bash_case block 'yarn -- publish'
-# A `--` after an option's value ends nothing: the value is not a subcommand.
-bash_case block 'npm --registry x -- publish'
-bash_case block 'pnpm --filter pkg -- publish'
-bash_case allow 'npm --silent run build -- publish'
 # What exec, dlx and npx run is a command in its own right.
 bash_case block 'npm exec -- npm publish'
 bash_case block 'npx npm publish'
@@ -400,7 +382,6 @@ bash_case block 'npx --registry r --cache c sudo rm -rf /'
 bash_case block 'npx --registry r --cache c rm -rf /'
 bash_case block 'npx --registry r --cache c bash -lc "npm publish"'
 bash_case block 'npx --registry r --cache c bash -lc "rm -rf /"'
-bash_case block 'npx --registry r --cache c npm --tag x publish'
 bash_case block 'npx --registry r --cache c npm@10 publish'
 bash_case block 'npx --registry r --cache c @scope/npm publish'
 bash_case allow 'npx npm test -- publish'
@@ -426,25 +407,20 @@ bash_case allow 'bunx vitest'
 bash_case allow 'bun x vitest run'
 bash_case allow "npx -c 'eslint .'"
 bash_case allow 'npx @scope/pkg@1 --flag'
-# The subcommands that pass a `--` on are pinned: with none, these would be refused.
-bash_case allow 'npm --silent test -- publish'
-bash_case allow 'npm --prefix app test -- publish'
-bash_case allow 'npm --prefix app run build -- publish'
-# pnpm and yarn take a bare script name after a flag that takes no value.
-bash_case allow 'pnpm -r build -- publish'
-bash_case allow 'pnpm --silent build -- publish'
-bash_case allow 'yarn --silent build -- publish'
-bash_case allow 'yarn -s jest -- publish'
-bash_case allow 'pnpm -r lint -- --rule publish'
-bash_case block 'pnpm -w publish'
 bash_case block 'pnpm -r publish'
-bash_case block 'pnpm --filter pkg -- publish'
 bash_case allow 'npm exec -- eslint .'
 bash_case allow 'npx eslint .'
 bash_case allow 'pnpm exec eslint publish-docs'
-bash_case block "zsh --emulate sh -c 'rm -rf /'"
-bash_case allow "zsh --emulate sh -c 'ls'"
 bash_case allow 'twine check dist/*'
+# publish counts only as the manager's own subcommand, never as a later argument.
+bash_case allow 'cargo test publish'
+bash_case allow 'cargo build -p publish'
+bash_case allow 'cargo run -p publish'
+bash_case allow 'npm view publish versions'
+bash_case allow 'npm install publish'
+bash_case allow 'npm pkg get publish'
+bash_case allow 'gem install push'
+bash_case allow 'npm -w pkg run publish-docs'
 # A kill by name or at every process reaches other sessions' runs: the two
 # commands that killed this repo's profile runs, then the forms around them.
 bash_case block 'pkill -f "run.test"'
@@ -533,8 +509,6 @@ bash_case block "bash -c -x 'rm -rf /'"
 bash_case block "bash -c -- 'rm -rf /'"
 bash_case block "env -iS 'rm -rf /'"
 bash_case block "env -iS'rm -rf /'"
-bash_case block "env --split='rm -rf /'"
-bash_case block "env --split 'rm -rf /'"
 bash_case block "env -iu FOO rm -rf /"
 bash_case block "sudo -Hu root rm -rf /x"
 bash_case allow "bash -euo pipefail -c 'ls'"

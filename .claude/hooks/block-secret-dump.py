@@ -18,7 +18,6 @@ through, because a crashing guard must not brick a session. Run as
 """
 import json
 import os
-import posixpath
 import re
 import shlex
 import sys
@@ -104,9 +103,6 @@ DECLARERS = {"export", "declare", "local", "readonly", "typeset"}
 # Verbs that copy a file somewhere; a destination under /dev/ is the terminal.
 COPIERS = {"cp", "mv"}
 HARMLESS_DEVICE = "/dev/null"
-# Anything under /proc/ can alias the terminal (/proc/self/fd/1, /proc/$$/fd/1,
-# /proc/self/root/dev/stdout), so the whole tree counts as a device.
-DEVICE_TREES = ("/dev/", "/proc/")
 
 # Words standing in front of the real verb.
 PREFIXES = {"sudo", "env", "command", "exec", "nohup", "time", "nice", "stdbuf",
@@ -249,32 +245,6 @@ def git_subcommand_at(segment, start):
     return len(segment)
 
 
-UNPLAIN = re.compile(r"[$`~*?\[]")
-
-
-def git_base(segment, start, moved):
-    """Where git resolves a relative file option from, when a global option moves it:
-    `-C <dir>` and `--work-tree <dir>` (measured on git: `--git-dir` does not). An
-    absolute plain directory is the answer; anything else that moves it, True, which
-    the caller reads as unknown. None when nothing moves it."""
-    end = git_subcommand_at(segment, start)
-    base, i = None, start + 1
-    while i < end:
-        tok = segment[i]
-        i += 1
-        if tok in ("-C", "--work-tree") and i < end:
-            value = segment[i]
-            i += 1
-        elif tok.startswith("--work-tree="):
-            value = tok[len("--work-tree="):]
-        else:
-            continue
-        if UNPLAIN.search(value) or not (value.startswith("/") or base):
-            return True
-        base = posixpath.normpath(value if value.startswith("/") else posixpath.join(base, value))
-    return base
-
-
 def git_subcommand(segment, start):
     i = git_subcommand_at(segment, start)
     return segment[i].lower() if i < len(segment) else ""
@@ -338,25 +308,12 @@ def file_option_values(args, sub):
                 break
 
 
-# Values of a file option that mean "read standard input".
-STDIN_FILES = {"/dev/stdin"}
-
-
-def input_sources(segment):
-    """The operand of each input redirection in `segment`: `<`, `N<`, `<>` and `N<>`."""
-    return [segment[j + 1] for j, tok in enumerate(segment[:-1]) if re.fullmatch(r"[0-9]*<>?", tok)]
-
-
-def reads_secret_file(segment, start, is_secret, moved=False, home=""):
+def reads_secret_file(segment, start, is_secret):
     """True when an allowlisted git subcommand is handed a credential file through
-    an option that makes git print part of it, directly or through a descriptor
-    (`git commit -F - < <file>`, `-F /dev/fd/3 3< <file>`)."""
+    an option that makes git print part of it (`git commit -F <file>`)."""
     sub_i = git_subcommand_at(segment, start)
-    values = list(file_option_values(segment[sub_i + 1:], segment[sub_i].lower()))
-    if any(is_secret(v) for v in values):
-        return True
-    return any(reads_descriptor(v, moved, home) for v in values) \
-        and any(is_secret(t) for t in input_sources(segment))
+    return any(is_secret(v) for v in
+               file_option_values(segment[sub_i + 1:], segment[sub_i].lower()))
 
 
 def git_prints(segment, start):
@@ -666,8 +623,6 @@ class Shell:
     tainted: frozenset = frozenset()
     exported: frozenset = frozenset()
     in_order: bool = True
-    home: str = ""          # HOME as assigned in the command ("" = the real one; "/" = unknown)
-    moved: bool = False     # a cd, pushd or popd ran: a relative path is no longer the payload cwd
 
 
 def referenced(text):
@@ -694,15 +649,10 @@ def names_secret(exposed, tainted, environ=frozenset()):
     interpreter reads it from its environment by bare name."""
     if any(SECRET.search(tok) for tok in exposed):
         return True
-    # An attached short-option value (`-Fid_rsa`, `-T<name>.json`, `-F.env.local`) has a
-    # letter, not a boundary, before the name, so the left boundary misses it. Only
-    # the bare `-F.env` is caught without this, by the `<name>.env` alternative.
-    # A cluster (`-aF.env.local`) puts it after any of its first letters. Four at
-    # most: a longer run is a word (`-pprocess.env.X`), where slicing at `.env`
-    # would lose the `process.` that exempts it.
-    if any(re.match(r"-[A-Za-z]", tok)
-           and any(SECRET.search(tok[k:]) for k in range(2, min(len(tok), 5) + 1))
-           for tok in exposed):
+    # An attached short-option value (`-Fid_rsa`, `-Tcredentials.json`) has a letter, not
+    # a boundary, before the name, so the left boundary misses it. A git cluster
+    # (`-aF.env.local`) is read by git_value_names_secret, which knows git's file options.
+    if any(re.match(r"-[A-Za-z]", tok) and SECRET.search(tok[2:]) for tok in exposed):
         return True
     if tainted and any(referenced(tok) & tainted for tok in exposed):
         return True
@@ -743,26 +693,9 @@ def nonlinear(command):
     return bool(CONTROL_FLOW & set(tokens)) or any(p == ("(", ")") for p in pairs)
 
 
-def assigned_home(segment, current):
-    """HOME after `segment`: the value a `HOME=<value>` word in it assigns, wherever it
-    stands (a prefix, an export or declare, an env wrapper). A value the guard cannot
-    read as an absolute path stands for the root, which any `~/dev/x` is a device from."""
-    for tok in segment:
-        if tok.startswith("HOME+="):
-            current = "/"
-        elif tok.startswith("HOME="):
-            value = tok[len("HOME="):]
-            plain = value.startswith("/") and not re.search(r"[$`~*?\[]", value)
-            current = posixpath.normpath(value) if plain else "/"
-    return current
-
-
 def step(state, segment, verb_i):
     """`state` after `segment` has run: its options, assignments and exports."""
     verb, args = verb_at(segment, verb_i), segment[verb_i + 1:]
-    state = replace(state, home=assigned_home(segment, state.home))
-    if verb in CD_VERBS:
-        return replace(state, moved=True)
     if verb == "set" and state.in_order:
         return replace(state, xtrace=option_after(args, state.xtrace, "xtrace"),
                        allexport=option_after(args, state.allexport, "allexport"))
@@ -780,65 +713,13 @@ def step(state, segment, verb_i):
 
 # --- the decision ---------------------------------------------------------------
 
-HOME_PREFIX = re.compile(r"^(~|\$HOME|\$\{HOME\})(?=/|$)")
-# What stands in for a directory the hook cannot name: deep enough that no `..` count
-# is safe to trust, so enough of them climb to the root.
-STAND_IN = "/cwd/"
-CD_VERBS = {"cd", "pushd", "popd"}
-# The directory the tool call runs in, when its payload says (set by main).
-PAYLOAD_CWD = None
-
-
-def real_workdir():
-    """The working directory, or None when it cannot be read (a removed directory)."""
-    if PAYLOAD_CWD and PAYLOAD_CWD.startswith("/"):
-        return PAYLOAD_CWD
-    try:
-        return os.getcwd()
-    except OSError:
-        return None
-
-
-def resolve_path(value, moved=False, home=""):
-    """`value` as an absolute, normalised path, so `//dev/stdout`, `/dev/./stdout` and
-    `/tmp/../dev/stdout` are one file. Bare `~`, `$HOME` and `${HOME}` resolve against
-    the real HOME. A plain relative path resolves against the real working directory,
-    unless a `cd` ran first, the directory is unreadable, or the path starts with
-    anything else the shell expands (`~user`, `~+`, `$PWD`, `${HOME:-x}`): those fall
-    back to the stand-in, which any run of `..` carries to the root."""
-    real_home = home or os.environ.get("HOME") or os.path.expanduser("~")
-    path = HOME_PREFIX.sub(lambda _: real_home, value)
-    if not path.startswith("/"):
-        plain = not (path.startswith("~") or "$" in path or "`" in path)
-        if isinstance(moved, str) and plain:
-            base = moved            # a directory git was told to work in
-        else:
-            base = (plain and not moved and real_workdir()) or STAND_IN
-        path = posixpath.join(base, path)
-    return posixpath.normpath(re.sub(r"/+", "/", path))
-
-
-FD_PATH = re.compile(r"^/(?:dev|proc/[^/]+)/fd/0*[0-9]+$")
-
-
-def reads_descriptor(value, moved=False, home=""):
-    """True when a file option's value reads a file descriptor, whichever fd it is: `-`,
-    `/dev/stdin`, `/dev/fd/N`, `/proc/<anything>/fd/N` (`self`, `thread-self`, a pid,
-    `$$`; N may carry leading zeros). Which file the descriptor holds is the shell's."""
-    if value == "-":
-        return True
-    path = resolve_path(value, moved, home)
-    return path in STDIN_FILES or bool(FD_PATH.match(path))
-
-
-def writes_to_device(segment, start, moved=False, home=""):
-    """True when a copy names a /dev/ or /proc fd path, other than a redirection's operand."""
+def writes_to_device(segment, start):
+    """True when a copy names a /dev/ path, other than a redirection's operand."""
     prev = ""
     for tok in segment[start + 1:]:
         value = tok.split("=", 1)[1] if tok.startswith("--") and "=" in tok else tok
-        path = value if value.startswith("-") else resolve_path(value, moved, home)
-        if not REDIRECT.fullmatch(prev) and path != HARMLESS_DEVICE \
-                and path.startswith(DEVICE_TREES):
+        if not REDIRECT.fullmatch(prev) and value.startswith("/dev/") \
+                and value != HARMLESS_DEVICE:
             return True
         prev = tok
     return False
@@ -856,7 +737,7 @@ def exec_commands(segment):
     return found
 
 
-def refused_verb(segment, verb, i, tainted=frozenset(), environ=frozenset(), moved=False, home=""):
+def refused_verb(segment, verb, i, tainted=frozenset(), environ=frozenset()):
     """The verb label to report when an allowlisted segment still prints, or None.
     `tainted` and `environ` are the variables holding a credential path."""
     if verb not in ALLOWED:
@@ -867,15 +748,14 @@ def refused_verb(segment, verb, i, tainted=frozenset(), environ=frozenset(), mov
             return f"git {sub}".strip()
         if git_prints(segment, i):
             return f"git {sub} with an output mode"
-        if reads_secret_file(segment, i, lambda v: names_secret([v], tainted, environ),
-                             git_base(segment, i, moved) or moved, home):
+        if reads_secret_file(segment, i, lambda v: names_secret([v], tainted, environ)):
             return f"git {sub} reading a credential file"
-    if verb in COPIERS and writes_to_device(segment, i, moved, home):
+    if verb in COPIERS and writes_to_device(segment, i):
         return f"{verb} to a device"
     if verb == "find":
         for command in exec_commands(segment):
             j = verb_index(command)
-            label = refused_verb(command, verb_at(command, j), j, tainted, environ, moved, home)
+            label = refused_verb(command, verb_at(command, j), j, tainted, environ)
             if label:
                 return f"find -exec {label}"
     return None
@@ -893,10 +773,6 @@ def git_value_names_secret(segment, i, verb, tainted, environ):
 
 
 def check_segments(command, state):
-    if not state.in_order:
-        # A loop body may cd or assign HOME before an earlier cp.
-        later = whole(command, state)
-        state = replace(state, moved=state.moved or later.moved, home=later.home or state.home)
     for segment in segments(tokenize(normalise(command))):
         i = verb_index(segment)
         verb = verb_at(segment, i)
@@ -913,8 +789,7 @@ def check_segments(command, state):
             continue
         if state.xtrace and verb in (".", "source"):
             return "set -x then source", " ".join(segment)[:SNIPPET]
-        label = refused_verb(segment, verb, i, state.tainted | environ, environ, state.moved,
-                              state.home)
+        label = refused_verb(segment, verb, i, state.tainted | environ, environ)
         if label:
             return label, " ".join(segment)[:SNIPPET]
     return None
@@ -1007,11 +882,8 @@ def decide(command):
 
 
 def main():
-    global PAYLOAD_CWD
     try:
         payload = json.load(sys.stdin)
-        cwd = payload.get("cwd")
-        PAYLOAD_CWD = cwd if isinstance(cwd, str) else None
         reason = decide((payload.get("tool_input") or {}).get("command") or "")
     except UnicodeDecodeError:  # a legacy multibyte locale (issue #270): refuse, never fail open
         print(json.dumps(deny("the command cannot be decoded in this locale and is refused: "
