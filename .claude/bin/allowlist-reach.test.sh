@@ -59,6 +59,17 @@ expect "a bare-star prefix rule reaches it, without a word boundary" bare "$FETC
 tree boundary 'Bash(git fetc:*)'
 expect "a :* prefix rule does not reach past its word boundary" boundary "$FETCH" "no"
 
+# An inner `*` is any text, as --check reads it (one definition, PY_CLAUDE_RULE).
+CSSH='git -c core.sshCommand=CMD fetch ssh://h/r'
+tree inner 'Bash(git -c * fetch:*)'
+expect "an inner-star rule reaches a form its star spans" inner "$CSSH" "YES via git -c * fetch"
+expect "  …and a trailing-wildcard rule still reports as before" colon "$FETCH" "YES via git fetch"
+
+# Report mode reads settings.local.json too, as --check does.
+tree localonly 'Bash(git status:*)'
+jq -n '{permissions: {allow: ["Bash(git fetch:*)"]}}' > "$TMP/localonly/.claude/settings.local.json"
+expect "a rule only in settings.local.json is reported" localonly "$FETCH" "YES via git fetch"
+
 # --- the real allowlist, narrowed -------------------------------------------
 # rg and the git fetch wildcard were removed from what Claude Code auto-approves;
 # the hook blocks stay as defence in depth. The real settings must reach neither.
