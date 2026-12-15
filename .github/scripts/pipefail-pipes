@@ -184,6 +184,15 @@ class Pipeline:
         return not "".join(self.text).strip()
 
 
+def strip_leading_words(text):
+    """The command a stage opens with, past the control words that only introduce it:
+    `then set -o pipefail` is `set -o pipefail`."""
+    words = text.lstrip().split(None, 1)
+    while len(words) == 2 and words[0] in LEADING_WORDS:
+        words = words[1].lstrip().split(None, 1)
+    return " ".join(words)
+
+
 class Scanner:
     """A small shell lexer: enough of quoting, substitutions and heredocs to
     find every pipe stage that runs in this shell."""
@@ -211,7 +220,7 @@ class Scanner:
         pipe.cut(next_start)
         if ctx["first"] is None:
             ctx["first"] = pipe.stages[0][1]
-        if ctx["top"] and SET_PIPEFAIL.match(pipe.stages[0][1]):
+        if ctx["top"] and SET_PIPEFAIL.match(strip_leading_words(pipe.stages[0][1])):
             self.pipefail = True
         if ctx["report"] and len(pipe.stages) > 1:
             self.judge(pipe)
