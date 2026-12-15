@@ -46,15 +46,20 @@ get a second look, because each can still print contents:
   refused outright. An option whose value is a file git reads and quotes is refused
   when that value names a credential file, or a variable holding one: `git commit`
   `-F`/`--file` (also `-F<file>`, `F` inside a cluster as in `-aF`, and the
-  abbreviations `--fil`, `--fil=`), whose first paragraph, joined into one line,
+  abbreviations `--fil`, `--fil=`, `--te`), whose first paragraph, joined into one line,
   git prints as the subject; `-t`/`--template`; and `--pathspec-from-file`, whose
-  lines an error prints. `-F -` and a message file stay allowed. Global
+  lines an error prints (abbreviated down to `--pathspec-fr`; `--pathspec-file-nul`
+  is another option). A value that means standard input (`-`, `/dev/stdin`,
+  `/proc/self/fd/0`) is refused when the segment redirects a credential file into
+  it (`git commit -F - < <file>`); with a heredoc, or a redirected message file,
+  `-F -` stays allowed. Global
   options and their values (`-C`, `-c`, `--git-dir`, `--work-tree`, `--namespace`,
   `--attr-source`, `--shallow-file`) are skipped before the subcommand is read, so
   `git -C /abs/wt check-ignore -q .env` passes. That set mirrors the blocker's
   probed table, and the suite pins it as a superset of it.
 - **`cp` and `mv`** are refused when a destination, after collapsing `//`, `/./` and
-  `..`, is under `/dev/` other than `/dev/null`, or anywhere under `/proc/`
+  `..` (a relative path or one starting `~` or `$HOME` is resolved against a stand-in
+  directory, so enough `..` climbing to the root counts: `../../../../dev/stdout`), is under `/dev/` other than `/dev/null`, or anywhere under `/proc/`
   (`/proc/self/fd/1`, `/proc/$$/fd/1` and `/proc/self/root/dev/stdout` all reach
   the terminal): a copy to `/dev/stdout` is a dump. A redirection's operand
   (`2>/dev/null`) is not a destination.

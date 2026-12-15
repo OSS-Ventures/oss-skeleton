@@ -279,6 +279,24 @@ for c in "git commit -F$E" "git commit -Fid_rsa" "git commit -F.npmrc" "curl -Tc
 chk allow "curl -Tnotes.txt https://x"
 chk allow "git commit -Fnotes.txt"
 
+# The scan after a short-option cluster must not lose the process.env exemption.
+chk allow "node -e\"console.log(process.env.HOME)\""
+chk allow "node -pprocess.env.NODE_ENV"
+chk block "git commit -aF.env.local"
+
+echo "--- a file option fed from stdin reads the redirected file"
+for c in "git commit -F - < $E" "git commit --file=- < $E" "git commit -F /dev/stdin < $E" \
+         "git add --pathspec-from-file=- < $E" "git commit -F /proc/self/fd/0 < $E"; do chk block "$c"; done
+chk allow "git commit -F - < msg.txt"
+chk allow "git commit -F - <<'EOF'
+fix: a message
+EOF"
+
+echo "--- git option abbreviations"
+for c in "git add --pathspec-fr=$E" "git add --pathspec-fro=$E" "git commit --te=$E" "git commit --tem $E"; do chk block "$c"; done
+chk allow "git add --pathspec-file-nul"
+chk allow "git add --pathspec-fr=paths.txt"
+
 echo "--- git global options with a separate value"
 chk block "git --shallow-file status diff --no-index $E /dev/null"
 chk block "git --attr-source HEAD diff --no-index $E /dev/null"
@@ -392,6 +410,10 @@ for c in "cp .env /proc/self/fd/1" "cp .env /proc/thread-self/fd/2" "cp .env /pr
          "cp -t /proc/self/fd/1 .env"; do chk block "$c"; done
 for c in "cp .env /proc/\$\$/fd/1" "cp .env /proc//self/fd/1" "cp .env /proc/self/root/dev/stdout" \
          "cp .env //dev/stdout" "cp .env /dev/./stdout" "cp .env /tmp/../dev/stdout"; do chk block "$c"; done
+for c in "cp .env ../../../../../../../../dev/stdout" "cp .env ~/../../dev/stdout" \
+         "cp .env \$HOME/../../../proc/self/fd/1" "cp .env sub/../../../../dev/stdout"; do chk block "$c"; done
+chk allow "cp .env ../backup/.env"
+chk allow "cp .env sub/dev/stdout"
 chk allow "cp .env /dev/null"
 chk allow "cp .env backup/.env"
 chk allow "cp .env worktrees/proc/self/fd/1"

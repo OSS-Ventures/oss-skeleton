@@ -842,7 +842,7 @@ message that spells `--upload-pack=...` is refused like the SQL patterns are, an
 - **`eval`** is not inspected. A command string is re-lexed and checked in its own
   right for exactly these shapes: a listed shell (`sh`, `bash`, `zsh`, `dash`,
   `ksh`) with `c` anywhere in a short-option cluster (`-c`, `-lc`, `-euo pipefail -c`,
-  `+x -c`, `-c -x`), the string being the first word that is not an option, with
+  `+x -c`, `-c -x`, `zsh --emulate sh -c`), the string being the first word that is not an option, with
   the values of `-o` and `-O` skipped; and `env` with `-S` alone or inside a
   cluster (`-iS`), `-S<cmd>`, or any prefix of `--split-string` of three or more
   characters, with or without `=`. A shell this repo has not listed, `eval`, and a
@@ -853,7 +853,8 @@ message that spells `--upload-pack=...` is refused like the SQL patterns are, an
   `sudo -Hu root rm -rf /x`), for the single-letter options each wrapper's table lists.
 - **Publishing** (`npm`, `pnpm`, `yarn`, `cargo` `publish`, `twine upload`,
   `gem push`) is refused when the verb appears as any word that is not an option,
-  before `--`, wherever the options put it (`npm --registry <url> publish`,
+  before `--`, wherever the options put it, `npm -- publish` included, while a `--` after a
+  subcommand word ends the scan (`npm run build -- publish` passes) (`npm --registry <url> publish`,
   `cargo +nightly publish`, `pnpm -w publish`, `yarn workspace a publish`). No
   option table decides it, because one missing option swallows the verb. The price
   is a false positive on `npm run publish`, which is refused too, and accepted:
