@@ -234,7 +234,9 @@ check "an import's lines are added: 2 + 198 = 200 lines is silent" quiet join "l
 python3 -c 'import sys; sys.stdout.write("b\n"*199)' > "$TMP/join/.claude/rules/x.md"
 check "…and 2 + 199 = 201 lines fails, although the importing file has no final newline" warns join "on-demand .claude/rules/main.md: 201 lines"
 tree cyc "$SCRIPT" 'short' 'readme'; mkdir -p "$TMP/cyc/.claude/rules"; printf '@b.md\n' > "$TMP/cyc/.claude/rules/a.md"; printf '@a.md\n' > "$TMP/cyc/.claude/rules/b.md"
-check "an import cycle ends (no hang, no warning)" bash -c "bash '$TMP/cyc/.claude/bin/docs-check' --report | grep -q 'rules/a.md'"
+check "an import cycle ends with no warning" quiet cyc "FAIL"
+check "…and each file of the cycle is counted once: a.md is its own 6 bytes plus b.md's 6, 2 lines" \
+    bash -c "bash '$TMP/cyc/.claude/bin/docs-check' --report | grep -qE '^  .claude/rules/a.md +12 +2\$'"
 tree capzero "$SCRIPT" 'short' 'readme'; cap capzero 0
 check "--report honours a cap of 0 through the shared reader" bash -c "bash '$TMP/capzero/.claude/bin/docs-check' --report | grep -qF '(Codex reads 0)'"
 tree cap19 "$SCRIPT" 'short' 'readme'; cap cap19 9223372036854775807
