@@ -52,11 +52,12 @@ prose on stderr, never into the problem: they are the implementer's text (or
 the config's), and the problem reaches the issue.
 """
 import hashlib
+import importlib.machinery
+import importlib.util
 import os
 import re
 import subprocess
 import sys
-import unicodedata
 from collections import namedtuple
 
 CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-migrations")
@@ -104,7 +105,7 @@ P_LIST_APPEND = ("a migration directory's append-only list changes other than by
 P_LIST_LINES = ("a line appended to a migration directory's append-only list is not a lowercase "
                 "identifier, or is one the list already holds, so nothing is published")
 P_FOLD = ("the patch adds or changes a path that spells a configured migration directory another "
-          "way — in another case, or in a form NFKC and Unicode casefold make the same — which a "
+          "way — in another case, or in a form invisible characters, NFKC and Unicode casefold make the same — which a "
           "case-insensitive clone opens as that directory, so nothing is published")
 P_MODE = ("a migration directory's checksum file or append-only list changes mode, so nothing is "
           "published — only lines appended to it are allowed")
@@ -122,9 +123,26 @@ class Refusal(Exception):
     pass
 
 
+_boundary = None
+
+
 def fold(path):
-    """As .github/agent-write-boundary's fold_path: NFKC, then Unicode casefold."""
-    return unicodedata.normalize("NFKC", path).casefold()
+    """The write boundary's comparison key: its own fold(), loaded by path from beside this script on
+    first use, so invisible code points (Default_Ignorable, Cf) are dropped as the boundary drops them
+    and the two cannot drift. The boundary imports nothing from here."""
+    global _boundary
+    if _boundary is None:
+        keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+        try:
+            # co_filename, not __file__: a module run by exec_module() on a bare module object has no __file__.
+            here = os.path.dirname(os.path.abspath(fold.__code__.co_filename))
+            loader = importlib.machinery.SourceFileLoader("agent_write_boundary", os.path.join(here, "agent-write-boundary"))
+            module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+            loader.exec_module(module)
+        finally:
+            sys.dont_write_bytecode = keep
+        _boundary = module
+    return _boundary.fold(path)
 
 
 def refuse(problem, detail):

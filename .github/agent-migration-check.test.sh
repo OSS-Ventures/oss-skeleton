@@ -29,6 +29,7 @@ check() {  # <label> <command...>
 configured() {
     mkdir -p "$1"
     cp "$SCRIPT" "$1/agent-migration-check" 2>/dev/null || : > "$1/agent-migration-check"
+    cp "$HERE/agent-write-boundary" "$1/agent-write-boundary"
     printf '%s' "$2" > "$1/agent-migrations"
 }
 
@@ -112,7 +113,7 @@ echo "agent-migration-check — inert until configured"
 # The skeleton's pristine template, never the project's seeded copy beside the
 # script: a project that configured its directories has edited that one.
 PRISTINE="$HERE/../.skeleton/seeded/agent-migrations"
-mkdir -p "$TMP/shipped-cfg" && cp "$SCRIPT" "$PRISTINE" "$TMP/shipped-cfg/"
+mkdir -p "$TMP/shipped-cfg" && cp "$SCRIPT" "$PRISTINE" "$HERE/agent-write-boundary" "$TMP/shipped-cfg/"
 SUT="$TMP/shipped-cfg/agent-migration-check"
 case_ shipped "printf 'more\n' >> \"\$M/000001_first.up.sql\""
 check "the shipped config configures nothing: an edit to a migration passes" passes shipped
@@ -187,9 +188,13 @@ case_staged fold_upper "back-end/Migrations/000001_x.up.sql"
 check "back-end/Migrations/, the directory in another case, is refused" refused fold_upper "$FOLD"
 case_staged fold_long_s "back-end/migration$(printf '\xc5\xbf')/000001_x.up.sql"
 check "back-end/migrationſ/, the directory under Unicode casefold, is refused" refused fold_long_s "$FOLD"
+case_staged fold_zwsp "back-end/mig$(printf '\xe2\x80\x8b')rations/000001_x.up.sql"
+check "back-end/mig<U+200B>rations/, the directory with an invisible character inside, is refused" refused fold_zwsp "$FOLD"
 case_staged fold_parent "Back-End/migrations/000001_x.up.sql"
 check "Back-End/migrations/, a parent in another case, is refused" refused fold_parent "$FOLD"
 check "…with a fixed problem that names no path" bash -c "! grep -q 'Migrations' '$TMP/fold_upper.out'"
+case_staged fold_plain "back-end/migrations/000004_plain.up.sql"
+check "the plain spelling is not refused as another spelling (must remain allowed)" bash -c "! grep -q '$FOLD' '$TMP/fold_plain.out'"
 case_staged fold_archive "back-end/migrations_archive/x.sql"
 check "a sibling sharing the directory's prefix, migrations_archive/, passes" passes fold_archive
 case_staged fold_src "src/a.py"
@@ -329,7 +334,7 @@ bad_config slashfile "$M/ width=6 suffix=.up.sql checksums=sub/sums.txt
 " "a checksum file that is not a plain name"
 bad_config inline "$M/ width=6 suffix=.up.sql # trailing
 " "an inline comment"
-mkdir -p "$TMP/cfg_missing"; cp "$SCRIPT" "$TMP/cfg_missing/agent-migration-check"
+mkdir -p "$TMP/cfg_missing"; cp "$SCRIPT" "$TMP/cfg_missing/agent-migration-check"; cp "$HERE/agent-write-boundary" "$TMP/cfg_missing/"
 SUT="$TMP/cfg_missing/agent-migration-check" case_ cfg_missing 'add src/a.ts y'
 check "a missing config is refused (exit 1)" refused cfg_missing "$MALFORMED"
 check "…naming the bad line in the log only" grep -q "refuse=.go" "$TMP/cfg_unknown.err"

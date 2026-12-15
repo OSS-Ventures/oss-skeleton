@@ -88,6 +88,21 @@ for case in 'src/AGENT\u034fS.md' 'src/AGENT\U000E0100S.md' 'src/AGENT\u017f.md'
     check "fold agrees with the boundary on $case" \
         eq "$(call "b.fold(\"$case\")")" "$(bcall "w.fold(\"$case\")")"
 done
+MIGRATION_CHECK=$HERE/agent-migration-check
+mcall() {  # <python expression over `m`, the migration check module>
+    (cd "$TMP" && python3 -I -c '
+import sys
+from importlib.machinery import SourceFileLoader
+sys.dont_write_bytecode = True
+m = type(sys)("m")
+m.__file__ = sys.argv[1]  # the script reads its config from beside itself at import
+SourceFileLoader("m", sys.argv[1]).exec_module(m)
+print(eval(sys.argv[2]))' "$MIGRATION_CHECK" "$1")
+}
+for case in 'src/AGENT\u034fS.md' 'back-end/mig\u200brations/x.sql' 'src/\u017f.md' 'src/\uff21.md'; do
+    check "the migration check's fold agrees with the boundary on $case" \
+        eq "$(mcall "m.fold(\"$case\")")" "$(bcall "w.fold(\"$case\")")"
+done
 check "fold drops an invisible character, so an owned AGENTS.md overlaps its spelling" \
     eq "$(call 'b.overlap("src/AGENT\u034fS.md", "src/agents.md")')" "True"
 
