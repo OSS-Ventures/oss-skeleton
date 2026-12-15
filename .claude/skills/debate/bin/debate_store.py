@@ -81,8 +81,10 @@ def load_plan(run_dir):
 def require_vendor_allowed(run_dir, vendor, what):
     """The one predicate for a vendor on a run: Codex is refused wherever the plan says it may not be dispatched, so a
     Claude-only run can never record a Codex participant (proposal, revision or judge)."""
-    plan = read_json(run_dir / "plan.json") or {}
-    if vendor == "codex" and (plan.get("codex") or {}).get("available") is False:
+    if vendor != "codex":
+        return
+    plan = load_plan(run_dir)  # no plan yet is no knowledge of Codex: refuse rather than record a voice the plan may bar
+    if (plan.get("codex") or {}).get("available") is False:
         raise DebateError(f"{what}: vendor codex is refused on this run: Codex is unavailable "
                           f"({plan['codex'].get('reason')}) and the plan is Claude-only")
 

@@ -41,8 +41,8 @@ user's topic text into a shell command**: write it verbatim to a file in the scr
   never substitute `general-purpose` agents. Record the run as aborted:
   `python3 $HELPER finish --run <id> --aborted agents_unavailable`.
 - **Codex is dispatched only when the plan says it may be** (`plan.json` `codex.available`). The helper decides
-  it, from the project's module selection (`.skeleton/features selected` names `codex`) **and** the `codex` CLI
-  on `PATH`: a project that turned the module off still carries the launcher file, and an installed CLI is not
+  it, from the project's module selection (`.skeleton/features selected` names `codex`) **and** the `codex` CLI:
+  on `PATH`, accepted by `.claude/bin/codex-run check` (version floor, git checkout) and with the launcher executable: a project that turned the module off still carries the launcher file, and an installed CLI is not
   the project's wish. When it is `false`: never call `codex-run`, never name a Codex participant. At `low` and
   `medium` the run is **Claude-only** (the plan's roster has no Codex proposer) and finishes `degraded` with
   `codex_unavailable_<reason>`; at `high` and `max` `init` refuses to start (Codex is required there: their judging
@@ -214,7 +214,7 @@ packet of any role.
 **No winner** (`decision.json` has `winner: null`: `unresolved` by a tie, an order split, judge disagreement or a
 cycle, or an `insufficient` run with fewer than two valid proposals): skip the pre-mortem, since there is no winner
 to assume failed. The writer still reports: include `decision.json`, the tallies, `decisive.json` and `flips.jsonl` and
-the competing positions, and say what would settle them; then `finish`. With a winner:
+the competing positions, and say what would settle them (`tally.json` only if it exists); then `finish`. With a winner:
 
 A reasoner of the other vendor (a Claude reasoner of the other model when `codex.available` is `false`) assumes the winner failed and lists causes under the
 user's control ([the pre-mortem role](references/roles.md)). One writer produces
@@ -223,7 +223,8 @@ user's control ([the pre-mortem role](references/roles.md)). One writer produces
 alternative's text (`proposals/<winner>.json proposals/<strongest alternative>.json`): the helper rewrites the
 proposal ids in the summaries to the packet's position labels, so the winner can be identified without an id.
 `init` creates `flips.jsonl` and `decisive.json` empty, so a run with no flips still has every summary;
-`tally_final.json` exists only after a second tally, so include it only then.
+`tally.json` exists only once a tally ran (a run with no valid proposal has none) and `tally_final.json` only
+after a second tally: include each only when it exists, since a packet refuses a missing include.
 The writer's packet also carries a `participation` item (requested and observed roster, failures,
 state so far) in aggregate: models and vendors appear there and never beside a position. Then `finish --run <id>`
 (add `--aborted "<reason>"` to stop on refused input, a suspected injection, or

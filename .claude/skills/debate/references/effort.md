@@ -56,9 +56,11 @@ thread id as the **requested** and **observed** participation; never claim a Cod
 
 ## Without Codex
 
-Codex is dispatched only when the codex module is on and the `codex` CLI is installed (`plan.json` `codex`).
+Codex is dispatched only when the codex module is on and the `codex` CLI is installed and usable, that is on `PATH`,
+accepted by `codex-run check` and with an executable launcher (`plan.json` `codex`).
 Otherwise: `low` and `medium` run Claude-only, with the Claude roster below, and finish `degraded`
-(`codex_unavailable_module_off`, `codex_unavailable_cli_absent` or `codex_unavailable_module_selection_unreadable`);
+(`codex_unavailable_module_off`, `codex_unavailable_cli_absent`, `codex_unavailable_cli_unusable` or
+`codex_unavailable_module_selection_unreadable`);
 `high` and `max` refuse to start, because their contested pairs need a Codex judge on every order.
 
 | Effort | Claude-only proposals | Judges | Pre-mortem |

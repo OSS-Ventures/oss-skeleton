@@ -1,4 +1,5 @@
 """Whether Codex may be dispatched at all: the project's module selection and the CLI, never one without the other."""
+import os
 import shutil
 import subprocess
 import sys
@@ -39,7 +40,7 @@ def launcher_accepts_cli(root, run):
     """`codex-run check` exits 0 only when the CLI is on PATH, meets the launcher's version floor and the checkout is a
     git repository: the one definition of usable, never re-implemented here (a version compare would drift)."""
     launcher = root / ".claude" / "bin" / "codex-run"
-    if not launcher.is_file():
+    if not (launcher.is_file() and os.access(launcher, os.X_OK)):  # the skill runs it as a command, not through bash
         return False
     try:
         done = run(["bash", str(launcher), "check"], cwd=root, capture_output=True, text=True,

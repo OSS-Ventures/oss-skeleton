@@ -9,6 +9,8 @@ SUMMARIES = ("decision.json", "tally.json", "decisive.json", "flips.jsonl")  # S
 
 
 class TestMediumFlowWithoutFlips(Fifth):
+    seed_cited_facts = False  # the documented flow cites only facts it ingested: a typo must not be seeded away
+
     def reply(self, name, obj, *argv):
         return self.cli(0, "ingest", "--run", self.run_id, "--file", self.write(name, fenced(obj)), *argv)
 

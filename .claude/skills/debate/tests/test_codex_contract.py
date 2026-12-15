@@ -43,6 +43,7 @@ class TestProbe(unittest.TestCase):
         launcher = self.root / ".claude" / "bin" / "codex-run"
         launcher.parent.mkdir(parents=True, exist_ok=True)
         launcher.write_text("#!/bin/sh\n")
+        launcher.chmod(0o755)
         return debate_codex.codex_unavailable(self.root, which=lambda name: cli if name == "codex" else None, run=run)
 
     def test_a_project_without_a_module_selection_has_every_module_on(self):
@@ -78,6 +79,7 @@ class TestProbe(unittest.TestCase):
             return completed("core codex\n")  # the launcher's check, too, exits 0
         (self.root / ".claude" / "bin").mkdir(parents=True)
         (self.root / ".claude" / "bin" / "codex-run").write_text("#!/bin/sh\n")
+        (self.root / ".claude" / "bin" / "codex-run").chmod(0o755)
         self.features("print('unused')")
         got = debate_codex.codex_unavailable(self.root, which=lambda _: "/x/codex", run=run)
         self.assertIsNone(got)

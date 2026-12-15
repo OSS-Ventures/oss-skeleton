@@ -17,6 +17,7 @@ RESERVED_PROPOSAL_IDS = ("ledger",)  # packets read any file named ledger.json a
 PROPOSAL_KEYS = ("position", "claims", "assumptions", "risks", "confidence")
 CLAIM_KEYS = ("text", "fact_ids", "reasoning")
 FLIP_FIELDS = ("kind", "detail")
+UNKNOWN_SHOWN = 3  # ids named in the one-line error of an unknown citation
 
 FENCE_RE = re.compile(r"```json[ \t]*\r?\n(.*?)\r?\n[ \t]*```", re.DOTALL)
 
@@ -44,6 +45,8 @@ def validate_claim(claim, index):
         errors.append(f"claims[{index}].text must be a non-empty string")
     if not is_str_list(claim.get("fact_ids")):
         errors.append(f"claims[{index}].fact_ids must be a list of strings")
+    elif not all(NAME_RE.match(fid) for fid in claim["fact_ids"]):  # bounded: a citation is a short name, never prose
+        errors.append(f"claims[{index}].fact_ids must hold short fact ids ({NAME_RE.pattern})")
     if not isinstance(claim.get("reasoning"), str):
         errors.append(f"claims[{index}].reasoning must be a string")
     return errors
@@ -478,21 +481,27 @@ def record_proposal(run_dir, text, args, parse):
     authors = read_json(run_dir / "authors.json", {})
     write_json(run_dir / "authors.json", {**authors, pid: {
         "author": args.author, "model": args.model, "vendor": args.vendor}})
-    errors, parsed, flip = [], None, None
+    errors, parsed, flip, unknown = [], None, None, []
     try:
         parsed, flip = parse(text)
         errors = validate_proposal(parsed) + validate_flip(flip)
         if not errors:
             parsed = canonical_proposal(parsed)
             flip = None if flip is None else {k: flip[k] for k in FLIP_FIELDS}
-            errors = [f"fact id {fid!r} is not in the ledger" for fid in unknown_fact_ids(parsed, run_dir)]
+            unknown = unknown_fact_ids(parsed, run_dir)
+            if unknown:  # one bounded line; the full list is kept beside it in ingest.json, never in a packet
+                shown = ", ".join(unknown[:UNKNOWN_SHOWN])
+                errors = [f"{len(unknown)} cited fact id(s) are not in the ledger (first: {shown})"]
     except DebateError as exc:
         errors = [str(exc)]
     if not errors:  # the proposal and its flip are persisted together or not at all
         write_json(run_dir / "proposals" / f"{pid}.json", {**parsed, "id": pid})
         if flip is not None:
             append_flip(run_dir, {**flip, "proposal": pid, "author": args.author})
-    write_json(run_dir / "ingest.json", {**status, pid: {"valid": not errors, "errors": errors}})
+    entry = {"valid": not errors, "errors": errors}
+    if unknown:
+        entry["unknown_fact_ids"] = unknown
+    write_json(run_dir / "ingest.json", {**status, pid: entry})
     if revision and not errors:  # a valid revision answers the participant's oldest outstanding round
         key = participant_key({"author": args.author, "vendor": args.vendor})
         note_round(run_dir, key, "completed", pending_rounds(run_dir, key)[0])
