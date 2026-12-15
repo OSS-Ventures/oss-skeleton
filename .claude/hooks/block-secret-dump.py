@@ -748,7 +748,9 @@ def assigned_home(segment, current):
     stands (a prefix, an export or declare, an env wrapper). A value the guard cannot
     read as an absolute path stands for the root, which any `~/dev/x` is a device from."""
     for tok in segment:
-        if tok.startswith("HOME="):
+        if tok.startswith("HOME+="):
+            current = "/"
+        elif tok.startswith("HOME="):
             value = tok[len("HOME="):]
             plain = value.startswith("/") and not re.search(r"[$`~*?\[]", value)
             current = posixpath.normpath(value) if plain else "/"

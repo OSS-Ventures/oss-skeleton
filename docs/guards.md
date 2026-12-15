@@ -865,14 +865,14 @@ message that spells `--upload-pack=...` is refused like the SQL patterns are, an
   count. What `npm exec`/`x`, `pnpm exec`/`dlx` and `npx` run is read too: a
   publisher word followed anywhere by its verb is refused (`npm exec -- npm publish`,
   `npx npm publish`, `npx npm@10 publish`, `bunx npm publish`, `npx -c "npm publish"`,
-  `npx sh -c "npm publish"`): the program word (the first non-option word after the runner, the
-  second, or the one after a `--`) is checked as a command of its own, with an `@version`
+  `npx sh -c "npm publish"`): the program word (found by the start rule below, or the one after a `--`) is checked as a command of its own, with an `@version`
   suffix removed (`@scope/npm@1` is `@scope/npm`), and its later words are arguments, so
-  `npx tsx s.ts pkill node` passes. A runner reads only its first two non-option words and
-  option values count as words, so the whole tail is also scanned for a publish form alone: a
-  publisher word (`npm`, `pnpm`, `yarn`, `cargo`, `twine`, `gem`, `@version` removed) followed anywhere
-  later by its verb is refused (`npx --registry r --cache c npm publish`, `npx -p a -p b npm
-  publish`); no other command is read past the second word. A `-c` or
+  `npx tsx s.ts pkill node` passes. Option values count as words, so the start rule is: the
+  first non-option word, then each non-option word that follows an option without `=` (it may be
+  that option's value), stopping at the first whose predecessor is no such option
+  (`npx --registry r --cache c rm -rf /` and `npx -p a -p b npm publish` are refused). The
+  residual: after a boolean flag it keeps reading, so a later argument that is itself a
+  dangerous command name is checked (`npx --quiet tsx rm -rf /` is refused). A `-c` or
   `--call` command line is read too; `npm exec -- eslint .` passes. For `pnpm` and
   `yarn`, which take a bare script name, a flag that takes no value (`-r`, `-s`,
   `--silent`, `--recursive`, `--parallel`, `-w`) leaves the script as the next word,

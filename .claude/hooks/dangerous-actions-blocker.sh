@@ -455,9 +455,10 @@ def unversioned(word):
 def runner_commands(word, rest):
     """The commands `npx`, `bunx`, `npm exec`, `pnpm exec|dlx` and `bun x` run, as
     segments to check in their own right: the one starting at the program word, which
-    is the first non-option word after the runner (or the second, past the value of an
-    option such as `-p <pkg>`, or the one after a `--`), and every `-c` or `--call`
-    command line. Later words are arguments of that program, not commands."""
+    is the first non-option word after the runner, every non-option word that follows an
+    option without `=` (it may be that option value, so the program can be later), the
+    first whose predecessor is no such option being the last, the one after a `--`, and
+    every `-c` or `--call` command line. Later words are arguments of that program."""
     if word in RUNNER_WORDS:
         tail = rest
     elif word in RUNNER_HOSTS:
@@ -467,7 +468,7 @@ def runner_commands(word, rest):
         tail = rest[at + 1:]
     else:
         return []
-    found, starts = [], []
+    found, starts, done = [], [], False
     for k, t in enumerate(tail):
         if t in CALL_OPTIONS and k + 1 < len(tail):
             found.extend(relex(tail[k + 1], strict=False))
@@ -475,26 +476,13 @@ def runner_commands(word, rest):
             found.extend(relex(t[len("--call="):], strict=False))
         if t == "--" and k + 1 < len(tail):
             starts.append(k + 1)
-        elif t and not t.startswith("-") and len(starts) < 2:
+        elif t and not t.startswith("-") and not done:
             starts.append(k)
+            prev = tail[k - 1] if k else ""
+            done = not (prev.startswith("-") and "=" not in prev)
     for k in sorted(set(starts)):
         found.append([unversioned(tail[k])] + tail[k + 1:])
-    found.extend(publish_forms(tail))
     return found
-
-def publish_forms(tail):
-    """The publish commands a runner tail names: a publisher word (`npm`, `npm@10`,
-    `@scope/npm`) followed anywhere later by its verb. A runner reads only its first
-    two non-option words and option values count as words, so `npx --registry r
-    --cache c npm publish` hides the program past the start scan; only publish forms
-    are refused here, so `npx tsx s.ts pkill node` stays allowed."""
-    forms = []
-    for k, t in enumerate(tail):
-        word = unversioned(t).rsplit("/", 1)[-1]
-        for verb in sorted({v for w, v in PUBLISH if w == word}):
-            if verb in tail[k + 1:]:
-                forms.append([word, verb])
-    return forms
 
 def publishes(word, rest):
     """True when a word of `rest` that is not an option, before `--`, is the verb
