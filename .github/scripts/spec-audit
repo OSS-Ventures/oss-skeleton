@@ -153,8 +153,9 @@ def load_config_check():
     path = str(HERE / "maestro-config-check")
     if not os.path.isfile(path):
         raise brief.EnvError("config-invalid", "%s lists integrator paths but .github/scripts/maestro-config-check is not here to "
-                             "validate them: a project with the maestro module off does not receive it (audit a commit where the module is on, "
-                             "or turn it on)" % MAESTRO_CONFIG)
+                             "validate them: the checker is read from this checkout, not from the audited commit, and a checkout with the "
+                             "maestro module off does not receive it (turn the module on here, or run from a checkout that holds it)"
+                             % MAESTRO_CONFIG)
     loader = importlib.machinery.SourceFileLoader("maestro_config_check", path)
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(module)
