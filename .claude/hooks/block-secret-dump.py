@@ -18,6 +18,7 @@ through, because a crashing guard must not brick a session. Run as
 """
 import json
 import os
+import posixpath
 import re
 import shlex
 import sys
@@ -103,8 +104,9 @@ DECLARERS = {"export", "declare", "local", "readonly", "typeset"}
 # Verbs that copy a file somewhere; a destination under /dev/ is the terminal.
 COPIERS = {"cp", "mv"}
 HARMLESS_DEVICE = "/dev/null"
-# /proc/self/fd/1 is the terminal as much as /dev/stdout is.
-PROC_FD = re.compile(r"/proc/(self|thread-self|[0-9]+)/fd/")
+# Anything under /proc/ can alias the terminal (/proc/self/fd/1, /proc/$$/fd/1,
+# /proc/self/root/dev/stdout), so the whole tree counts as a device.
+DEVICE_TREES = ("/dev/", "/proc/")
 
 # Words standing in front of the real verb.
 PREFIXES = {"sudo", "env", "command", "exec", "nohup", "time", "nice", "stdbuf",
@@ -268,17 +270,52 @@ def is_print_flag(tok):
     return False
 
 
-def reads_file_value(args, n):
-    """True when args[n] is `-F`/`--file` (or its attached / `=` form) whose value
-    names a credential file: git prints that file's first line as the subject."""
-    tok = args[n]
-    if tok in ("-F", "--file"):
-        return n + 1 < len(args) and bool(SECRET.search(args[n + 1]))
-    if tok.startswith("--file="):
-        return bool(SECRET.search(tok[len("--file="):]))
-    if tok.startswith("-F") and not tok.startswith("--"):
-        return bool(SECRET.search(tok[2:]))
-    return False
+def abbreviates(name, full, floor):
+    """True when `name` is `full` or an abbreviation of it git accepts (`floor` chars)."""
+    return len(name) >= floor and full.startswith(name)
+
+
+def file_option_values(args, sub):
+    """The value of each option of an allowlisted git subcommand that names a file
+    git reads and then quotes in its output: commit's `-F`/`--file` (the message,
+    printed as the subject), `-t`/`--template`, and `--pathspec-from-file` (every
+    line shows in an error). `F` and `t` count inside a cluster (`-aF x`, `-aFx`)."""
+    n = 0
+    while n < len(args):
+        tok = args[n]
+        n += 1
+        if tok == "--":
+            return
+        if tok.startswith("--"):
+            name, eq, val = tok[2:].partition("=")
+            takes = (abbreviates(name, "pathspec-from-file", 13)
+                     or (sub == "commit" and (abbreviates(name, "file", 3)
+                                              or abbreviates(name, "template", 3))))
+            if takes and (eq or n < len(args)):
+                yield val if eq else args[n]
+            if takes and not eq:
+                n += 1
+            elif not eq and tok in GIT_SUB_VALUES:
+                n += 1
+        elif tok.startswith("-") and len(tok) > 1:
+            letters = tok[1:]
+            for k, ch in enumerate(letters):
+                if ch not in GIT_CLUSTER_VALUE_LETTERS:
+                    continue
+                rest = letters[k + 1:]
+                val = rest or (args[n] if n < len(args) else None)
+                n += 0 if rest else 1
+                if ch in "Ft" and sub == "commit" and val is not None:
+                    yield val
+                break
+
+
+def reads_secret_file(segment, start, is_secret):
+    """True when an allowlisted git subcommand is handed a credential file through
+    an option that makes git print part of it."""
+    sub_i = git_subcommand_at(segment, start)
+    return any(is_secret(v) for v in
+               file_option_values(segment[sub_i + 1:], segment[sub_i].lower()))
 
 
 def git_prints(segment, start):
@@ -288,11 +325,9 @@ def git_prints(segment, start):
     if segment[sub_i].lower() == "stash" and args and args[0].lower() in GIT_STASH_PRINTS:
         return True
     skip = False
-    for n, tok in enumerate(args):
+    for tok in args:
         if skip:
             skip = False
-        elif reads_file_value(args, n):
-            return True
         elif tok == "--":
             return False
         elif tok in GIT_SUB_VALUES:
@@ -616,8 +651,12 @@ def names_secret(exposed, tainted, environ=frozenset()):
     interpreter reads it from its environment by bare name."""
     if any(SECRET.search(tok) for tok in exposed):
         return True
-    # An attached short-option value (`-F.env`) has a letter, not a boundary, before the name.
-    if any(re.match(r"-[A-Za-z]", tok) and SECRET.search(tok[2:]) for tok in exposed):
+    # An attached short-option value (`-Fid_rsa`, `-T<name>.json`, `-F.env.local`) has a
+    # letter, not a boundary, before the name, so the left boundary misses it. Only
+    # the bare `-F.env` is caught without this, by the `<name>.env` alternative.
+    # A cluster (`-aF.env.local`) puts it after any of its letters.
+    if any(re.match(r"-[A-Za-z]", tok) and any(SECRET.search(tok[k:]) for k in range(2, len(tok)))
+           for tok in exposed):
         return True
     if tainted and any(referenced(tok) & tainted for tok in exposed):
         return True
@@ -683,8 +722,10 @@ def writes_to_device(segment, start):
     prev = ""
     for tok in segment[start + 1:]:
         value = tok.split("=", 1)[1] if tok.startswith("--") and "=" in tok else tok
-        if not REDIRECT.fullmatch(prev) and value != HARMLESS_DEVICE \
-                and (value.startswith("/dev/") or PROC_FD.match(value)):
+        # `//dev/stdout`, `/dev/./stdout` and `/tmp/../dev/stdout` are the same file.
+        path = posixpath.normpath(re.sub(r"/+", "/", value)) if value.startswith("/") else value
+        if not REDIRECT.fullmatch(prev) and path != HARMLESS_DEVICE \
+                and path.startswith(DEVICE_TREES):
             return True
         prev = tok
     return False
@@ -702,8 +743,9 @@ def exec_commands(segment):
     return found
 
 
-def refused_verb(segment, verb, i):
-    """The verb label to report when an allowlisted segment still prints, or None."""
+def refused_verb(segment, verb, i, tainted=frozenset(), environ=frozenset()):
+    """The verb label to report when an allowlisted segment still prints, or None.
+    `tainted` and `environ` are the variables holding a credential path."""
     if verb not in ALLOWED:
         return verb or "?"
     if verb == "git":
@@ -712,12 +754,14 @@ def refused_verb(segment, verb, i):
             return f"git {sub}".strip()
         if git_prints(segment, i):
             return f"git {sub} with an output mode"
+        if reads_secret_file(segment, i, lambda v: names_secret([v], tainted, environ)):
+            return f"git {sub} reading a credential file"
     if verb in COPIERS and writes_to_device(segment, i):
         return f"{verb} to a device"
     if verb == "find":
         for command in exec_commands(segment):
             j = verb_index(command)
-            label = refused_verb(command, verb_at(command, j), j)
+            label = refused_verb(command, verb_at(command, j), j, tainted, environ)
             if label:
                 return f"find -exec {label}"
     return None
@@ -738,7 +782,7 @@ def check_segments(command, state):
             continue
         if state.xtrace and verb in (".", "source"):
             return "set -x then source", " ".join(segment)[:SNIPPET]
-        label = refused_verb(segment, verb, i)
+        label = refused_verb(segment, verb, i, state.tainted | environ, environ)
         if label:
             return label, " ".join(segment)[:SNIPPET]
     return None

@@ -839,11 +839,25 @@ message that spells `--upload-pack=...` is refused like the SQL patterns are, an
   the suite pins a prose mention of it, the way it pins one for the SQL
   patterns. An invocation would block under a prefix match as well and pin
   nothing.
-- **`eval`** is not inspected. `sh -c` (also a cluster such as `bash -lc`) and `env -S`
-  (also `--split-string=<cmd>` and `-S<cmd>`) are, by name, so a shell this
-  repo has not listed carries a command string past the checks. The suite pins
+- **`eval`** is not inspected. A command string is re-lexed and checked in its own
+  right for exactly these shapes: a listed shell (`sh`, `bash`, `zsh`, `dash`,
+  `ksh`) with `c` anywhere in a short-option cluster (`-c`, `-lc`, `-euo pipefail -c`,
+  `+x -c`, `-c -x`), the string being the first word that is not an option, with
+  the values of `-o` and `-O` skipped; and `env` with `-S` alone or inside a
+  cluster (`-iS`), `-S<cmd>`, or any prefix of `--split-string` of three or more
+  characters, with or without `=`. A shell this repo has not listed, `eval`, and a
+  string built by the shell carry a command past the checks. The suite pins
   `eval npm publish` as allowed, beside the same payload under `sh -c` and
-  `timeout`, which the guard does resolve.
+  `timeout`, which the guard does resolve. A wrapper option that takes a value is
+  skipped whether it stands alone or ends a cluster (`env -iu FOO rm -rf /`,
+  `sudo -Hu root rm -rf /x`), for the single-letter options each wrapper's table lists.
+- **Publishing** (`npm`, `pnpm`, `yarn`, `cargo` `publish`, `twine upload`,
+  `gem push`) is refused when the verb appears as any word that is not an option,
+  before `--`, wherever the options put it (`npm --registry <url> publish`,
+  `cargo +nightly publish`, `pnpm -w publish`, `yarn workspace a publish`). No
+  option table decides it, because one missing option swallows the verb. The price
+  is a false positive on `npm run publish`, which is refused too, and accepted:
+  an agent that needs it asks.
 - **Branch names are not parsed here.** Shell syntax makes that incomplete by
   construction, which is why that guard lives in Git: `.githooks/protected-branches`
   reads the resolved remote ref off `pre-push`'s stdin, where the remote name and
