@@ -5,7 +5,7 @@ The rules are in `AGENTS.md` § Setup (the code index), § LLM Docs, § Pipeline
 has its shape, the measured figures, and the full gate target table. The
 headings below mirror those sections, so a rule and its reason are found under
 the same name. The procedure of steps 7 to 10 is the `land` skill
-(`.claude/skills/land/SKILL.md`), and what `AGENTS.md` keeps of steps 0 to 6 is one line
+(shipped with the `pipeline` module; where it is absent these steps are to be followed by hand), and what `AGENTS.md` keeps of steps 0 to 6 is one line
 each, with the detail under the same step's heading here.
 
 ## The code index
@@ -51,7 +51,7 @@ decisions or rejected objections worth reading later, or when it changes a conve
 interface or infrastructure, decided at plan time, before a diff exists. Otherwise skip it and say
 so in the PR. Create it with `gh issue create --title "<what is being built>" --body-file <file>`:
 `--body-file`, never inline `--body`, and the body opens with the issue's French recap, then its
-detail in English (`.claude/skills/land/SKILL.md` § The recap).
+detail in English (the `land` skill, § The recap).
 
 **The issue body carries an ordered task checklist.**
 
@@ -142,13 +142,13 @@ is checked against X before it is written.
 
 ## 7 to 9. Commit, push, PR
 
-The procedure is `.claude/skills/land/SKILL.md`; these are the reasons.
+The procedure is the `land` skill's, when installed; these are the reasons.
 
 **The issue link goes in the PR body, never the commit message.** Commits describe a change, the PR
 the work, the issue the plan, so a commit can be cherry-picked or reverted without a stale issue
 number.
 
-**`Closes` or `Refs`, and the task line**: the rules are in `.claude/skills/land/SKILL.md` § Linking the issue;
+**`Closes` or `Refs`, and the task line**: the rules are in the `land` skill, § Linking the issue;
 the reason is that a closed issue is the record later PRs hang off, and step 10 ticks from that line.
 
 **The PR opens as a draft, and `land` marks it ready once.** Every
@@ -156,7 +156,7 @@ push of the review cycle and any fix goes to the draft, where a project
 with `skip_draft_gate` runs none of the gate's jobs; marking it ready runs the gate once.
 Just before, for a project that reads it, `gate-attest post` publishes the local verdict,
 and only when a `local-gate run` on that very head recorded one
-(`.claude/skills/land/SKILL.md` § Ready for review). Mark it ready
+(the `land` skill, § Ready for review). Mark it ready
 only after the draft-era run of the last push has appeared: a ready run that
 starts first can be masked by a later draft-era one. The wait covers `gate.yml`
 and every project workflow that triggers on `pull_request` or `pull_request_target`
@@ -169,7 +169,7 @@ the pull request itself adds, edits or deletes (GitHub runs the base branch's co
 **The recap is for a human who reads no code**: it is what they decide on, so it never needs the
 English to be understood. A project that sets `overrides.recap` to `off` writes none
 (`docs/project-json.md` § The overrides block). What happens to a body in the old bilingual format is in
-`.claude/skills/land/SKILL.md` § The recap.
+the `land` skill, § The recap.
 
 **"None" is a valid answer in the three required sections, and it is written out**: an absent
 heading is ambiguous between "nothing to say" and "forgot". The optional `## How to test` is the
@@ -202,7 +202,7 @@ twice is safe and how to roll it back does not run; a failed check stops the run
 and is reported. A step is a data operation against the deployed app. `none`, a
 missing field or a placeholder means nothing runs, and a Terraform-managed
 resource is never a step. The cleanup above does not wait for a deploy
-(`.claude/skills/land/SKILL.md` § After a deploy).
+(the `land` skill, § After a deploy).
 
 ## Gate
 

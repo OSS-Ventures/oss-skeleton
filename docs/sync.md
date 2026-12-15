@@ -468,7 +468,7 @@ breaks the projects that answered it.
 
 **An off module's other files still ship.** Only its active files are withheld.
 The scripts nothing always-on loads are active: `agents-eval`'s launcher, package and
-scenarios, `lots`' `.claude/bin/lot`, `terraform`'s `.claude/bin/tf-apply` and `maestro`'s `.github/agent-migration-renumber`, which only Maestro's publisher runs (`agent-write-boundary` and `agent-migration-check` stay shipped: `specify` loads them with `maestro` off), and its `.github/scripts/maestro-config-check` with `.skeleton/maestro/schema.json`, which only a Maestro project's `make harness` runs (`spec-audit` then validates no integrator path and fails with a message naming the checker when it meets a non-empty `epic.integrator_paths` without it, e.g. `--ref` on an older commit where the module was on). `.skeleton/maestro/codes.json` and `.skeleton/maestro/SOURCE`, read only by skeleton suites, are skeleton-only and never ship under either selection; a clean copy a project holds goes with the old-lock walk, an edited one stays. A project
+scenarios, `lots`' `.claude/bin/lot`, `terraform`'s `.claude/bin/tf-apply` and `maestro`'s `.github/agent-migration-renumber`, which only Maestro's publisher runs (`agent-write-boundary` and `agent-migration-check` stay shipped: `spec-audit` and `spec-check` read the migration config (`migration_dirs()`) only when the audited commit has `maestro` on, but a checkout with `maestro` off can audit an older commit where it was on), and its `.github/scripts/maestro-config-check` with `.skeleton/maestro/schema.json`, which only a Maestro project's `make harness` runs (`spec-audit` then validates no integrator path and fails with a message naming the checker when it meets a non-empty `epic.integrator_paths` without it, e.g. `--ref` on an older commit where the module was on). `.skeleton/maestro/codes.json` and `.skeleton/maestro/SOURCE`, read only by skeleton suites, are skeleton-only and never ship under either selection; a clean copy a project holds goes with the old-lock walk, an edited one stays. A project
 that already holds one for an off module is refused once until `--retire module-<slug>`,
 and refused outright when it edited one; the empty `.claude/bin/agents_eval/` and `.skeleton/eval/` directories can remain (git ignores them). The hooks of `codex` and `guards` stay shipped:
 `settings-merge` removes a registration only when it is a clean copy, so an edited one would
@@ -552,6 +552,15 @@ is the skeleton's own, and the sync composes only the block. It never writes
 block, with its line: delete each tag, and the whole field where its module is
 off.
 
+**A § Project field the skeleton fills in for itself does not travel with its value.** The
+skeleton's own `AGENTS.md` may end such a field with `<!-- template: TEXT -->`, before its
+module tag if it has one (`.skeleton/agents-block`'s header has the grammar): a fresh
+project's § Project, built by `agents-block project-template` with modules and by
+`agents-block fill-templates` without, gets TEXT, a placeholder, in place of the value; the
+skeleton keeps its own. `project-fields` lists a missing field the same way. An existing
+project's § Project is never rewritten, and a template copy keeps the marker like its module
+tags. `check` refuses a marker outside a § Project field before the block.
+
 **A change to the catalogue, the module markers or this sync** needs a green
 `make catalogue-profiles` run. It syncs a fresh project for each tested
 profile, one after another, and runs its harness and doctor: every module on,
@@ -559,6 +568,13 @@ the defaults, core alone, each module with what it requires, and the defaults
 again synced into a template copy of the checkout, answering `--retire` for
 each module they turn off, and `tags-only`: the defaults plus `release-tags`, the
 project then setting `release_tags.skip_pull_requests` and rendering before its harness runs.
+
+Each profile but the template copy then checks, right after its sync, that no file it ships
+names a tracked path of this checkout that the profile does not ship: a failure names
+`file:line` and the path. A line qualified as upstream (naming `OSS-Ventures/oss-skeleton`)
+passes, and `DANGLING_ALLOW` in `.github/scripts/catalogue-profiles` holds the intentional
+mentions, each with its reason. `catalogue-profiles --dangling <dir>` runs the check on one
+synced project.
 
 ## The `.gitignore` block
 

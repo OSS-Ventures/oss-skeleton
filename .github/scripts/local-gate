@@ -410,7 +410,7 @@ flake_gate() {
     fi
     now=$(bash "$HERE/gate-attest" tree 2>/dev/null)
     if [ "$plain" = 0 ] || [ "$now" != "$TREE" ] || [ "$(git rev-parse HEAD 2>/dev/null)" != "$HEADSHA" ]; then
-        refuse unrecorded "local-gate: the flake check passed but nothing is recorded (a variable or -i reached make, or the tree or HEAD changed while it ran): post nothing and report the on-demand run (.claude/skills/land/SKILL.md § Ready for review)"
+        refuse unrecorded "local-gate: the flake check passed but nothing is recorded (a variable or -i reached make, or the tree or HEAD changed while it ran): post nothing and report the on-demand run (the land skill, § Ready for review)"
         return 4
     fi
     if ! { mkdir -p "$COMMON/$FLAKE_DIR" && tmp=$(mktemp "$COMMON/$FLAKE_DIR/.tmp.XXXXXX") \
@@ -422,7 +422,7 @@ flake_gate() {
 
 # The three-line block every passing run ends on; $1 is its introduction.
 print_next() {
-    echo "next (.claude/skills/land/SKILL.md § Ready for review): $1"
+    echo "next (the land skill, § Ready for review): $1"
     echo "  bash .github/scripts/gate-attest post $HEADSHA"
     echo "  gh pr ready <n>"
 }
@@ -459,7 +459,7 @@ cmd_run() {
     fi
     if [ "$(git rev-parse HEAD 2>/dev/null)" != "$before_head" ] || [ ! -f "$COMMON/$RECORD_DIR/$TREE" ]; then
         if [ "$MODE" = on ]; then
-            refuse unrecorded "local-gate: make all passed but recorded nothing for this tree (gate-attest said why above): post nothing and report the on-demand run (.claude/skills/land/SKILL.md § Ready for review)"
+            refuse unrecorded "local-gate: make all passed but recorded nothing for this tree (gate-attest said why above): post nothing and report the on-demand run (the land skill, § Ready for review)"
         else
             echo "local-gate: make all passed but recorded nothing for this tree (gate-attest said why above): post nothing; CI runs everything at ready"
         fi

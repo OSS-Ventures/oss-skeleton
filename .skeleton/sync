@@ -1536,6 +1536,18 @@ for f in $CODEX; do note_owned "$UPSTREAM/$f" "$TREE/$f" "$f"; done
 # The block and § Project template this project gets: the skeleton's own,
 # or, with modules, what agents-block composes for the on ones (module
 # markers stripped). Every write of AGENTS.md below and the edit test read these.
+# <src> <dst>: src as it is, but a § Project field the skeleton fills for itself
+# (agents-block's `<!-- template: -->` marker) holds its template text; a plain copy
+# when the src has no marker, so a skeleton without agents-block needs none.
+fill_templates() {
+    if grep -q '<!-- template:' "$1" && [ -f "$TREE/.skeleton/agents-block" ]; then
+        python3 -I "$TREE/.skeleton/agents-block" fill-templates "$1" >"$2" 2>"$GEN/err" \
+            || die "AGENTS.md: the § Project template could not be filled — nothing was written:
+$(cat "$GEN/err")"
+    else
+        cp "$1" "$2"
+    fi
+}
 BLOCK_FILE=$GEN/agents.block TEMPLATE_FILE=$GEN/agents.template
 DROP_RULES=(); [ -z "$OVERRIDE_IDS" ] || DROP_RULES=(--drop-rules "$(printf '%s' "$OVERRIDE_IDS" | paste -sd, -)")
 if [ -n "$HAS_FEATURES" ]; then
@@ -1556,8 +1568,9 @@ $(cat "$GEN/err")"
     else
         block "$TREE/AGENTS.md" >"$BLOCK_FILE"
     fi
-    # Every line after the title, up to the begin marker.
+    # Every line after the title, up to the begin marker, a templated field as its template text.
     awk -v b="$BEGIN" 'index($0, b) == 1 { exit } NR > 1 { print }' "$TREE/AGENTS.md" >"$TEMPLATE_FILE"
+    fill_templates "$TEMPLATE_FILE" "$TEMPLATE_FILE.filled" && mv "$TEMPLATE_FILE.filled" "$TEMPLATE_FILE"
 fi
 BLOCK_EDITED=""
 was=$(lock_stamp_of "AGENTS.md#skeleton")
@@ -1900,7 +1913,7 @@ done
 
 if [ ! -f "$DST/AGENTS.md" ]; then
     if [ -z "$HAS_FEATURES" ]; then
-        cp "$TREE/AGENTS.md" "$DST/AGENTS.md"
+        fill_templates "$TREE/AGENTS.md" "$DST/AGENTS.md"
     else
         # The title, the § Project template, the block, and whatever follows it.
         { awk -v b="$BEGIN" 'NR == 1 && index($0, b) != 1 { print } { exit }' "$TREE/AGENTS.md"

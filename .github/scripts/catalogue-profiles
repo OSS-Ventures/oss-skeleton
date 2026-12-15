@@ -7,6 +7,7 @@
                                             the modules it turns on
     catalogue-profiles --one <name> <answers> <dir>
                                             one profile; what the run launches
+    catalogue-profiles --dangling <dir>     the dangling-reference check on one synced project
 
 The profiles are read off .skeleton/catalogue.json: every module on (`all`),
 the catalogue's defaults (`defaults`), core alone (`core`), and each optional
@@ -19,6 +20,12 @@ After its sync, `template-copy` also checks the seed: the copy holds this checko
 .skeleton/project.json, which the first sync replaces, so the project must hold the seed
 (.skeleton/seeded/project.json, bar the `features` key), no `release_tags` block, and
 a gate.yml with a pull request trigger and no `tag verdict` job.
+
+Each profile's synced project is also checked for dangling references (every profile but
+`template-copy`, which holds this checkout's own files): a line of a file it ships that names a
+path this checkout tracks and the project does not hold fails the profile, as `file:line: path`.
+A line naming "OSS-Ventures/oss-skeleton" is upstream-qualified and passes; DANGLING_ALLOW
+holds the few intentional mentions, each with its reason.
 
 Each profile is a fresh git project the real .skeleton/sync fills from this
 checkout with `--features-from <answers>`, then that project's own
@@ -34,6 +41,7 @@ per profile. Exit 0 when every profile passed, 1 when one failed, 2 on a
 refusal.
 """
 
+import fnmatch
 import json
 import os
 import re
@@ -65,6 +73,67 @@ TAGS_ONLY_BLOCK = {"workflow": ".github/workflows/gate.yml", "kinds": ["staging"
                    "skip_default_branch_push": True, "skip_pull_requests": True}
 GIT_QUIET = ["-c", "user.name=catalogue-profiles", "-c", "user.email=catalogue-profiles@invalid",
              "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"]
+
+
+# Intentional mentions of a path the project does not hold: (shipped file glob, named path glob, why).
+# A new entry needs a reason a reader can check; prefer rewording the shipped text.
+# Both globs are fnmatch, `*` crossing `/`. Beyond these, a file a module lists (catalogue `files` and `active`)
+# may name another path that module lists: its own dormant files naming its own withheld ones (same_module).
+DANGLING_ALLOW = [
+    # What the adopting project owns or creates, never the skeleton's to ship.
+    ("*", ".maestro.yml", "the project's own Maestro configuration, made from .skeleton/seeded/maestro.yml"),
+    ("*", "README.md", "the adopting project's own README, not the skeleton's"),
+    ("*", "LICENSE", "the adopting project's own licence file, not the skeleton's"),
+    ("*", "CONTRIBUTING.md", "the adopting project's own, not the skeleton's"),
+    ("*", "SECURITY.md", "the adopting project's own, not the skeleton's"),
+    # What stays in the skeleton.
+    ("*", "*.test.*", "upstream test, not shipped: the skeleton's suites stay in the skeleton"),
+    ("*", ".skeleton/render-fixtures/*", "upstream test data, not shipped"),
+    ("*", "docs/decisions*", "the skeleton's own decision records, not shipped; a project keeps its own history"),
+    ("*", ".skeleton/self.mk", "skeleton-only make fragment, included only where present"),
+    ("*", ".skeleton/harness-suites.mk", "skeleton-only make fragment, included only where present"),
+    ("*", ".github/scripts/catalogue-profiles", "skeleton-only: the profiles are built from the skeleton checkout"),
+    # Files that list paths by design.
+    (".skeleton/catalogue.json", "*", "the module catalogue: each row names the paths of its module, on or off"),
+    (".skeleton/manifest", "*", "the shipping manifest names every owned path"),
+    (".skeleton/rules.tsv", "*", "the rule ledger names the files that mirror each rule, shipped or not"),
+    (".skeleton/features", "*", "the catalogue CLI names module files in its messages"),
+    (".skeleton/render*", "*", "the renderer and its tables name the files of the modules they render for"),
+    (".skeleton/templates/*", "*", "gate templates: the rendered gate.yml and its comments"),
+    (".skeleton/upstream/*", "*", "upstream copy of a file the project holds elsewhere"),
+    (".github/workflows/gate*.yml", ".skeleton/harness-suites.mk", "guarded by a file test: the step runs only where the file exists"),
+    (".github/workflows/gate*.yml", "docs/release-tags.md", "a comment citing the release-tags module's own doc"),
+    ("skeleton.mk", "*", "each target is guarded by need_module or a file test and says so when the module is off"),
+    # Permission patterns and test inputs for a command: they name it, they send a reader nowhere.
+    (".claude/settings.json", ".claude/bin/tf-apply", "a permission pattern for a command; it grants nothing where the command is absent"),
+    (".skeleton/required-settings.json", ".claude/bin/tf-apply", "a permission pattern for a command; it grants nothing where the command is absent"),
+    (".codex/rules/default.rules", ".claude/bin/tf-apply", "a Codex permission rule for a command; it grants nothing where the command is absent"),
+    (".claude/bin/allowlist-reach", ".claude/*", "test inputs and a comment naming the guarded commands of other modules"),
+    (".claude/hooks/dangerous-actions-blocker.sh", ".claude/bin/lot", "a comment naming a sibling script of the lots module"),
+    (".claude/bin/docs-check", ".claude/bin/agents-eval", "a list of candidate files to lint; an absent one is skipped"),
+    # Intentional mentions: the text says the file is absent, or the file is named only conditionally.
+    (".github/scripts/spec-audit", ".github/scripts/maestro-config-check", "says the checker is loaded by path and is absent with maestro off"),
+    (".github/scripts/maestro-config-check", "docs/release-tags.md", "a message citing the release-tags module's doc, which maestro does not require"),
+    (".claude/skills/full-review/SKILL.md", ".claude/skills/land/SKILL.md", "worded `where the project has it`: land marks the PR ready only where installed"),
+    (".claude/skills/full-review/SKILL.md", ".claude/agents/oss-reviewer.md", "names the file to say it is absent when the review module is off"),
+    (".github/agent-issue-brief", ".github/agent-close-done-issues", "a docstring listing sibling readers of this module; the pipeline module ships that one"),
+    (".github/agent-migrations", ".github/agent-migration-renumber", "worded `when the maestro module is on`"),
+    (".skeleton/seeded/agent-migrations", ".github/agent-migration-renumber", "worded `when the maestro module is on`"),
+    (".claude/bin/agents_eval/*", "*", "eval scenarios and comments name the modules they exercise"),
+    (".skeleton/eval/*", "*", "eval scenarios name the files they exercise"),
+    # Reference docs that cover several modules and name an optional module's files where they explain it.
+    ("docs/sync.md", "*", "describes what each module ships and withholds, so it names the withheld files"),
+    ("docs/agent-loop.md", "*", "Maestro's reference, read by /specify with maestro off: it names Maestro's own files and neighbours"),
+    ("docs/agents-eval.md", "*", "the eval's reference: names the modules whose rules it exercises"),
+    ("docs/guards.md", "*", "reference for the guards: names the commands and rules of other modules it guards"),
+    ("docs/secret-dump-guard.md", "*", "reference for the secret-dump guard: names the eval fixtures that exercise it"),
+    ("docs/pipeline.md", "*", "reference page over every module: names an optional module's files where it explains its step"),
+    ("docs/project-json.md", "*", "reference page over every module's settings: names an optional module's files"),
+    ("docs/release-tags.md", ".claude/skills/land/SKILL.md", "tells a reader to run `land`, which the pipeline module ships"),
+]
+# A line naming this repo's upstream says where the path lives, so the project need not hold it.
+UPSTREAM = re.compile(r"OSS-Ventures/oss-skeleton|oss-skeleton:")
+MAX_SCANNED_BYTES = 2_000_000
 
 
 def refuse(message):
@@ -183,6 +252,78 @@ def check_seed(project):
     return (1, "\n".join(problems)) if problems else (0, "the project.json is the seed, and gate.yml is not tags-only")
 
 
+def tracked_paths():
+    """This checkout's tracked files, bar a name holding whitespace (it cannot be told from prose)."""
+    proc = subprocess.run(["git", "-C", ROOT, "ls-files", "-z"], stdout=subprocess.PIPE)
+    if proc.returncode != 0:
+        refuse("git ls-files failed in this checkout")
+    names = proc.stdout.decode("utf-8", "replace").split("\0")
+    return {n for n in names if n and not re.search(r"\s", n)}
+
+
+def project_files(project):
+    found = set()
+    for base, dirs, files in os.walk(project):
+        dirs[:] = [d for d in dirs if d != ".git"]
+        found.update(os.path.relpath(os.path.join(base, f), project) for f in files)
+    return found
+
+
+def owners(path, modules):
+    """The modules whose catalogue `files` or `active` lists name the path (a trailing `/` is a prefix, `*` a glob)."""
+    found = set()
+    for slug, module in modules.items():
+        for pattern in module.get("files", []) + module.get("active", []):
+            if pattern.endswith("/"):
+                hit = path.startswith(pattern)
+            else:
+                hit = fnmatch.fnmatchcase(path, pattern)
+            if hit:
+                found.add(slug)
+    return found
+
+
+def allowed(path, named, modules):
+    if any(fnmatch.fnmatchcase(path, f) and fnmatch.fnmatchcase(named, n) for f, n, _ in DANGLING_ALLOW):
+        return True
+    return bool(owners(path, modules) & owners(named, modules))
+
+
+def dangling_hits(project, tracked=None, modules=None):
+    """['file:line: path'], sorted: shipped lines naming a tracked path the project does not hold."""
+    tracked = tracked_paths() if tracked is None else tracked
+    modules = load_modules(CATALOGUE) if modules is None and os.path.isfile(CATALOGUE) else (modules or {})
+    shipped = project_files(project)
+    missing = sorted(tracked - shipped, key=lambda n: (-len(n), n))
+    if not missing:
+        return []
+    pattern = re.compile(r"(?<![\w./-])(?:" + "|".join(re.escape(n) for n in missing) + r")(?![\w-])")
+    hits = []
+    for rel in sorted(shipped):
+        full = os.path.join(project, rel)
+        if os.path.islink(full) or os.path.getsize(full) > MAX_SCANNED_BYTES:
+            continue
+        with open(full, "rb") as f:
+            raw = f.read()
+        if b"\0" in raw:
+            continue
+        for number, line in enumerate(raw.decode("utf-8", "replace").split("\n"), 1):
+            if UPSTREAM.search(line):
+                continue
+            for match in pattern.finditer(line):
+                if not allowed(rel, match.group(0), modules):
+                    hits.append(f"{rel}:{number}: {match.group(0)}")
+    return sorted(set(hits))
+
+
+def check_dangling(project):
+    """(exit code, output): the project's shipped files naming a tracked path it does not hold."""
+    hits = dangling_hits(project)
+    if not hits:
+        return 0, "no shipped file names a tracked path this profile does not ship"
+    return 1, "\n".join(hits + [f"{len(hits)} dangling reference(s): a path this checkout tracks and the project does not hold"])
+
+
 def review_lines(agents, off):
     """Lines of the composed AGENTS.md naming an off module, stubs left out."""
     if not off or not os.path.isfile(agents):
@@ -212,6 +353,7 @@ def one(name, answers_path, project):
     steps += [
         ("sync", [SYNC, "--features-from", answers_path, *retire, project]),
         *([("seed check", check_seed)] if name == TEMPLATE and os.path.isfile(SEED) else []),
+        *([] if name == TEMPLATE else [("dangling references", check_dangling)]),
         ("commit the sync", ["sh", "-c", "git " + " ".join(GIT_QUIET) + " add -A && git "
                              + " ".join(GIT_QUIET) + " commit -qm sync"]),
     ]
@@ -291,6 +433,13 @@ def main(argv):
         if len(argv) != 4:
             refuse("usage: --one <name> <answers> <dir>")
         return one(*argv[1:])
+    if argv[:1] == ["--dangling"]:
+        if len(argv) != 2 or not os.path.isdir(argv[1]):
+            refuse("usage: --dangling <dir>")
+        rc, out = check_dangling(argv[1])
+        if rc:
+            print(out)
+        return rc
     if argv[:1] == ["--list"]:
         rest = argv[1:]
         path = CATALOGUE

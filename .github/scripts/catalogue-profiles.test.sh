@@ -57,6 +57,7 @@ if grep -q '"release-tags": true' "$answers" && ! grep -q '"no-project-json": tr
     printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "unrelated": "kept", "gate": {"skip_tested_tree": true, "cancel_superseded_pr_runs": true}}\n' > "$target/.skeleton/project.json"
 fi
 printf '## Codex\nUse codex here.\nOff in this project: module `codex` is deselected.\nA codexish word.\n' > "$target/AGENTS.md"
+grep -q '"plant-dangling": true' "$answers" && printf 'See .github/scripts/run-parallel for it.\n' >> "$target/AGENTS.md"
 exit 0
 SYNC
 chmod +x "$SK/.skeleton/sync"
@@ -177,6 +178,26 @@ printf '{"agents-eval": true}\n' > "$TMP/b.json"
 out=$(python3 -I "$CP" --one agents-eval "$TMP/b.json" "$TMP/p-ae" 2>&1); rc=$?
 check "a failing make doctor fails the profile, naming the step" \
     '[ "$rc" = 1 ] && grep -q "profile agents-eval failed: make doctor" <<<"$out"'
+
+# --- dangling references: a shipped file naming a tracked path the profile does not ship ---------
+# The stub skeleton tracks .github/scripts/run-parallel, which no stub project holds.
+mkdir -p "$TMP/d-bad" "$TMP/d-up" "$TMP/d-ok"
+printf 'one\nSee .github/scripts/run-parallel for it.\n' > "$TMP/d-bad/AGENTS.md"
+printf 'See .github/scripts/run-parallel in OSS-Ventures/oss-skeleton.\n' > "$TMP/d-up/AGENTS.md"
+printf 'Nothing is named here but .skeleton/catalogue-ish words.\n' > "$TMP/d-ok/AGENTS.md"
+out=$(python3 -I "$CP" --dangling "$TMP/d-bad" 2>&1); rc=$?
+check "a planted reference to a tracked path the project does not hold fails, naming file:line and the path" \
+    '[ "$rc" = 1 ] && grep -q "^AGENTS.md:2: .github/scripts/run-parallel" <<<"$out"'
+out=$(python3 -I "$CP" --dangling "$TMP/d-up" 2>&1); rc=$?
+check "…while the same reference qualified as upstream passes (must remain allowed)" '[ "$rc" = 0 ] && [ -z "$out" ]'
+out=$(python3 -I "$CP" --dangling "$TMP/d-ok" 2>&1); rc=$?
+check "…and so does a file naming no tracked path, a longer word included (must remain allowed)" '[ "$rc" = 0 ]'
+cp "$TMP/d-bad/AGENTS.md" "$TMP/d-ok/AGENTS.md"; mkdir -p "$TMP/d-ok/.github/scripts"; touch "$TMP/d-ok/.github/scripts/run-parallel"
+check "…and a reference to a path the project does ship (must remain allowed)" 'python3 -I "$CP" --dangling "$TMP/d-ok" >/dev/null 2>&1'
+printf '{"agents-eval": false, "codex": false, "maestro": true, "pipeline": true, "plant-dangling": true}\n' > "$TMP/pd.json"
+out=$(python3 -I "$CP" --one maestro "$TMP/pd.json" "$TMP/p-pd" 2>&1); rc=$?
+check "a profile whose sync ships such a reference fails, naming the step and the line" \
+    '[ "$rc" = 1 ] && grep -q "profile maestro failed: dangling references" <<<"$out" && grep -q "AGENTS.md:5: .github/scripts/run-parallel" <<<"$out"'
 
 # --- a whole run ---------------------------------------------------------------
 out=$(python3 -I "$CP" maestro core 2>&1); rc=$?
