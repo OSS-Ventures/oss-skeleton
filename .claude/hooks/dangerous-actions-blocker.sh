@@ -428,32 +428,53 @@ def command_at(seg, nested):
             break                    # a bare `sh script.sh` is not ours to read
     return i, privileged
 
+# Subcommands that run another program: what they run is a command in its own right.
 RUNNERS = {"exec", "x", "dlx"}
+RUNNER_WORDS = {"npx", "bunx"}
+RUNNER_HOSTS = {"npm", "pnpm", "yarn", "bun"}
+CALL_OPTIONS = {"-c", "--call"}
 # Subcommands that take a script name or a command line after them, so a `--` after
 # one passes the rest on instead of naming a verb.
 PASS_ON_SUBS = {"run", "run-script", "test", "start", "install", "exec", "dlx"}
+# pnpm and yarn take a bare script name, and these flags take no value (for npm, -w
+# names a workspace), so the word after one is the script, not the value of the flag.
+BARE_SCRIPT_FLAGS = {"-r", "--recursive", "--silent", "-s", "--parallel", "-w",
+                     "--workspace-root", "--if-present", "--stream", "--no-bail"}
+BARE_SCRIPT_HOSTS = {"pnpm", "yarn"}
 
-def runs_publish(tail):
-    """True when a publisher word in `tail` is followed anywhere by its publish verb:
-    `npm exec -- npm publish` runs it as a nested command, and the options and `--`
-    before it are not worth parsing."""
+def unversioned(word):
+    """`npm@10` is npm: the program a runner fetches may carry a version suffix."""
+    return word.split("@", 1)[0] if "@" in word[1:] and not word.startswith("@") else word
+
+def runner_commands(word, rest):
+    """The commands `npx`, `bunx`, `npm exec`, `pnpm exec|dlx` and `bun x` run, as
+    segments to check in their own right: every suffix of the words after the runner
+    that starts at a non-option word (the options before the program are not worth
+    parsing), and every `-c` or `--call` command line."""
+    if word in RUNNER_WORDS:
+        tail = rest
+    elif word in RUNNER_HOSTS:
+        at = next((k for k, t in enumerate(rest) if t in RUNNERS), None)
+        if at is None:
+            return []
+        tail = rest[at + 1:]
+    else:
+        return []
+    found = []
     for k, t in enumerate(tail):
-        verbs = {v for w, v in PUBLISH if w == t.rsplit("/", 1)[-1]}
-        if verbs & set(tail[k + 1:]):
-            return True
-    return False
+        if t in CALL_OPTIONS and k + 1 < len(tail):
+            found.extend(relex(tail[k + 1], strict=False))
+        elif t.startswith("--call="):
+            found.extend(relex(t[len("--call="):], strict=False))
+        if t and not t.startswith("-") and t != "--":
+            found.append([unversioned(t)] + tail[k + 1:])
+    return found
 
 def publishes(word, rest):
     """True when a word of `rest` that is not an option, before `--`, is the verb
     PUBLISH pairs with `word`: finding the subcommand by skipping option values
     misses every option this list does not know (`npm --registry <url> publish`)."""
     verbs = {v for w, v in PUBLISH if w == word}
-    if word == "npx" and runs_publish(rest):
-        return True
-    if word in ("npm", "pnpm", "yarn"):
-        runner = next((k for k, t in enumerate(rest) if t in RUNNERS), None)
-        if runner is not None and runs_publish(rest[runner + 1:]):
-            return True
     seen, after_option = False, False
     for t in rest:
         # `npm -- publish` still runs publish, so `--` ends the scan only once a
@@ -466,7 +487,8 @@ def publishes(word, rest):
                 return True
             if not after_option or t in PASS_ON_SUBS:
                 seen = True
-        after_option = t.startswith("-") and t != "--" and "=" not in t
+        after_option = (t.startswith("-") and t != "--" and "=" not in t
+                        and not (word in BARE_SCRIPT_HOSTS and t in BARE_SCRIPT_FLAGS))
     return False
 
 def bundles_n(sub, t):
@@ -556,6 +578,7 @@ while queue:
     # Publishing is outward-facing and hard to reverse — human-only.
     if publishes(word, rest):
         block("%s publishes a package. Ask the human; do not run it." % word)
+    queue.extend(runner_commands(word, rest))
 
     # ripgrep runs a program too, and `Bash(rg:*)` (since removed from the
     # Claude allowlist, kept here as defence in depth) auto-approved every form of
