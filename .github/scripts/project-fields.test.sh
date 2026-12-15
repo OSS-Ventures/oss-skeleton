@@ -211,5 +211,16 @@ sys.exit(0 if ("b", "Kept") in keys and ("b", "Dropped") not in keys else 1)
 PY
 check "a 3-backtick block inside a 4-backtick fence does not end it, so its heading does not end § Project" '[ $? -eq 0 ]'
 
+# A fence opened on a list-marker line hides the field it holds; the field after it is read.
+printf '## Project\n\n- ```md\n  - **Fake**: x\n  ```\n- 1. ```md\n     - **Fake2**: y\n     ```\n- **Real**: z\n\n## Other\n' > "$TMP/mfence"
+python3 - "$HERE" "$TMP/mfence" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("pf", sys.argv[1] + "/project-fields")
+mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("pf", loader)); loader.exec_module(mod)
+keys = [k for k, *_ in mod.fields(open(sys.argv[2]).read())]
+sys.exit(0 if ("b", "Real") in keys and ("b", "Fake") not in keys and ("b", "Fake2") not in keys else 1)
+PY
+check "a fence opened on a list-marker line holds its example field; the real field after it is read" '[ $? -eq 0 ]'
+
 echo "project-fields: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

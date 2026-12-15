@@ -617,6 +617,70 @@ for fence in '    ```sh' '  ```sh'; do
         '[ $rc -eq 2 ] && grep -qF -- "locked-one: locked" "$TMP/err"'
 done
 
+# A lazy continuation does not end the field; a field-shaped line the grammar cannot read is refused.
+ov_refuses o-lz-H4 locked locked-one '- **Rule overrides**: this project replaces one rule,' 'see docs/x.md for why.' '  - `explicit-staging`: mine' '  - `locked-one`: mine too'
+ov o-lz-ok '- **Rule overrides**: this project replaces one rule,' 'see docs/x.md for why.' '  - `explicit-staging`: mine'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-lz-ok"
+check "a head hard-wrapped onto column 0 keeps its indented entries (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+ov o-lz-H13b '- **Rule overrides**:' '  - `explicit-staging`: a' 'wrapped tail of the entry above' '- `locked-one`: b'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-lz-H13b"
+check "an entry-shaped line after a column-0 wrapped tail is refused, never unexamined" \
+    '[ $rc -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF -- "$TMP/o-lz-H13b: 9: malformed" "$TMP/err"'
+ov o-lz-tail '- **Rule overrides**:' '  - `explicit-staging`: a' 'wrapped tail of the entry above' '    and more'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-lz-tail"
+check "a wrapped tail on column 0 with no entry after it stays allowed (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+ov o-lz-back '- **Rule overrides**:' '  - `explicit-staging`: a' '' 'Some prose.' '  - `locked-one`: b'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-lz-back"
+check "after a real dedent an entry-shaped line is refused even at the entries' indent" \
+    '[ $rc -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF -- "$TMP/o-lz-back: 10: malformed" "$TMP/err"'
+ov o-lz-next '- **Rule overrides**:' '  - `explicit-staging`: a' '' 'Some prose.' '- **Next**: field' '  - `locked-one`: its own list'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-lz-next"
+check "a peer field after the dedent ends the scan and keeps its own list (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+ov o-lz-head '- **Rule overrides**:' '  - `explicit-staging`: a' '' '### Notes' '  - `locked-one`: b'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-lz-head"
+check "a heading ends the scan (must remain allowed)" '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+
+# A fence opened on a list-marker line is a fence.
+for opener in '- ```md' '1. ```md' '- - ```md' '- ~~~md'; do
+    close=${opener##* }; close=${close%%md}
+    pad=$(printf '%*s' $(( ${#opener} - ${#close} - 2 )) '')  # the item's content column
+    ov o-mf '- **Setup**: see the example' "$opener" "$pad- **Rule overrides**:" "$pad  - \`locked-one\`: example" "$pad$close" '- **Rule overrides**:' '  - `explicit-staging`: real'
+    run overrides --ledger "$TMP/led.tsv" "$TMP/o-mf"
+    check "an example inside '$opener' counts for nothing; the real field after it is read" \
+        '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+done
+ov o-mf2 '- **Setup**: see the example' '- ```md' '  - **Rule overrides**:' '    - `locked-one`: example' '- **Rule overrides**:' '  - `explicit-staging`: real'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-mf2"
+check "a list-marker fence with no close ends with its item: the real field after it is read" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+ov o-mf3 '- `code`: not a fence ```x```' '- **Rule overrides**:' '  - `explicit-staging`: real'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-mf3"
+check "an inline backtick run on a list line opens no fence (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+
+# A Rule overrides head the field grammar does not read is refused, never silently no field.
+for head in '1. **Rule overrides**:' '+ **Rule overrides**:' '1) **Rule overrides**:'; do
+    ov o-bh '' "$head" '   - `locked-one`: b'
+    run overrides --ledger "$TMP/led.tsv" "$TMP/o-bh"
+    check "a '$head' head is malformed, never silently no field" \
+        '[ $rc -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF -- "$TMP/o-bh: 7: malformed" "$TMP/err"'
+done
+ov o-bh2 '- **Rule overrides**:' '  - `explicit-staging`: a' '' '+ **Rule overrides**:' '  - `explicit-staging`: b'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-bh2"
+check "a misshapen head beside a valid head is refused too" \
+    '[ $rc -eq 2 ] && grep -qF -- "$TMP/o-bh2: 9: malformed" "$TMP/err"'
+for head in '- **Rule overrides**:' '* **Rule overrides**:'; do
+    ov o-bh3 '' "$head" '  - `explicit-staging`: a'
+    run overrides --ledger "$TMP/led.tsv" "$TMP/o-bh3"
+    check "a '$head' head stays read (must remain allowed)" '[ $rc -eq 0 ] && [ "$(cat "$TMP/out")" = "explicit-staging" ]'
+done
+ov o-bh4 '```md' '1. **Rule overrides**:' '```' '1. **Other**: x'
+run overrides --ledger "$TMP/led.tsv" "$TMP/o-bh4"
+check "a misshapen head in a fence, or another ordered field, is not refused (must remain allowed)" '[ $rc -eq 0 ] && [ ! -s "$TMP/out" ]'
+
 run check --catalogue "$ROOT/.skeleton/catalogue.json" --ledger "$ROOT/.skeleton/rules.tsv" "$ROOT/AGENTS.md"
 check "the skeleton's own AGENTS.md checks clean against the ledger (must remain allowed)" '[ $rc -eq 0 ]'
 run overrides --ledger "$ROOT/.skeleton/rules.tsv" "$ROOT/AGENTS.md"

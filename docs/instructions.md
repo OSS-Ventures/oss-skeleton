@@ -164,9 +164,13 @@ leaving the agent two rules that contradict each other. The field is
 `- **Rule overrides**:`, then one indented bullet per rule, each
 `` - `<rule-id>`: <the project's rule> ``; a line indented deeper, or one that is no
 bullet, belongs to the entry above (a tab counts as four spaces); a blank line does
-not end the field, which ends at the first non-blank line not indented under it. An
-example in a fence (backticks or tildes) is not the field, and a second field is
-refused as a `duplicate field`. The field's own
+not end the field. A line on column 0 right after the head or an entry (a hard-wrapped
+head, a wrapped tail) is a lazy continuation and the field goes on; any other line not
+indented under the head dedents, and from there every entry-shaped line is `malformed`,
+at any indent, until the next field head or heading. An example in a fence (backticks
+or tildes, also one opened on a list-marker line such as `` - ```md ``) is not the
+field, and a second field is refused as a `duplicate field`. A `Rule overrides` head
+written `+`, `1.` or `1)` is no field the tools read, so it is refused as `malformed`. The field's own
 text (`none`, a placeholder) is ignored. `.skeleton/agents-block overrides` reads
 it and prints the ids; composition then drops each rule's extent, from the line
 carrying its marker to the next `<!-- /rule -->` line, which is never printed.

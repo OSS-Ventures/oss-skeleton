@@ -110,6 +110,9 @@ OVERRIDE_ENTRY = re.compile(r"^\s*-\s+`([^`\s]+)`:\s*(.*)$")
 # The first backtick of the head line, if it opens an id followed by a colon.
 INLINE_ENTRY = re.compile(r"\*\*[^`]*?(?:(?:[-*+]|\d+[.)])\s+)?`[^`\s]+`:(?:\s|$)")
 # Any list marker, a backticked id, a colon: an entry's shape, whatever its marker or indent.
+FIELD_HEAD = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\*\*.+?\*\*")  # a peer field's head ends a scan
+HEADING = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
+MISSHAPEN_HEAD = re.compile(r"^\s*(?:[+]|\d+[.)])\s+\*\*Rule overrides\*\*")  # a head project-fields' BULLET does not read
 ENTRY_SHAPE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+`[^`\s]+`:")
 FENCE_SLACK = 3  # a fence sits up to this many columns past its container's content column
 ITEM_CONTENT_MAX = 4  # more spaces than this after a list marker and the content starts one column past it
@@ -208,11 +211,22 @@ def region_marker(text, number, inside, region, error):
 
 def item_content_column(text, indent):
     """The content column of the list item `text` opens, or None when it opens none."""
-    match = ITEM_MARKER.match(text.expandtabs(TAB_WIDTH).lstrip())
+    opened = item_opening(text, indent)
+    return opened[0] if opened else None
+
+
+def item_opening(text, indent):
+    """(content column, rest of the line, its indent) for the list item `text` opens,
+    or None when it opens none: the rest starts at the content column."""
+    stripped = text.expandtabs(TAB_WIDTH).lstrip()
+    match = ITEM_MARKER.match(stripped)
     if not match:
         return None
     spaces = len(match.group(1))
-    return indent + len(match.group(0)) - spaces + (spaces if 0 < spaces <= ITEM_CONTENT_MAX else 1)
+    used = spaces if 0 < spaces <= ITEM_CONTENT_MAX else 1
+    column = indent + len(match.group(0)) - spaces + used
+    rest = stripped[len(match.group(0)) - spaces + used:]
+    return column, rest, column + len(rest) - len(rest.lstrip())
 
 
 def fence_opener(text, indent, column):
@@ -266,10 +280,15 @@ def fence_states(texts):
             fence = (opener, column)
             states.append("open")
             continue
-        states.append(None)
-        content = item_content_column(text, indent)
-        if content:
-            items.append(content)
+        state, opened = None, item_opening(text, indent)
+        while opened:  # `- ```md`, `1. ```` and `- - ```` hold a fence from their content column
+            items.append(opened[0])
+            opener = fence_opener(opened[1], opened[2], opened[0])
+            if opener:
+                fence, state = (opener, opened[0]), "open"
+                break
+            opened = item_opening(opened[1], opened[2])
+        states.append(state)
     return states
 
 
@@ -491,18 +510,36 @@ def field_lines(following, states, base):
     """(line, kind) for each live line of a field headed at indent `base`, with
     the fence state of each (fence_states over the whole § Project): kind "flat"
     for an entry-shaped line at or below the head's indent, else "body". Fenced
-    lines are skipped. A line at or below the head's indent ends the field, a
-    fence opening there included, and is first checked against ENTRY_SHAPE."""
+    lines are skipped. A non-blank line at or below the head's indent right after
+    a line of the field is that paragraph's lazy continuation and keeps it going.
+    Any other line there (after a blank line, a list item, a fence opening)
+    dedents: from there every entry-shaped line is "flat", whatever its indent,
+    until a peer field head or a heading, where the scan stops."""
+    dedented, previous = False, True  # previous: the last line was a live, non-blank line of the field
     for text, state in zip(following, states):
-        if not text.strip() or state in ("in", "close"):
+        if not text.strip():
+            previous = False
             continue
-        if indent_of(text) > base:
+        if state in ("in", "close"):
+            previous = False
+            continue
+        indent = indent_of(text)
+        if indent <= base and (FIELD_HEAD.match(text) or HEADING.match(text)) and state is None:
+            return
+        shaped = state is None and ENTRY_SHAPE.match(text)
+        if dedented:
+            if shaped:
+                yield text, "flat"
+        elif indent > base:
             if state is None:
                 yield text, "body"
-        elif state is None and ENTRY_SHAPE.match(text):
+        elif shaped:
             yield text, "flat"
+        elif state is None and previous and not LIST_ITEM.match(text):
+            yield text, "body"
         else:
-            return
+            dedented = True
+        previous = state is None
 
 
 def override_entries(lines, path):
@@ -529,6 +566,8 @@ def override_entries(lines, path):
              and (m := fields.BULLET.match(text)) and m.group(1) == OVERRIDES_FIELD]
     entries = []
     faults = [f"{path}: {project[i].number}: duplicate field" for i in heads[1:]]
+    faults += [f"{path}: {text.number}: malformed" for text, state in zip(project, states)
+               if state is None and MISSHAPEN_HEAD.match(text)]  # a head BULLET does not read is no field: refuse it
     if not heads:
         return entries, faults
     base, first = indent_of(project[heads[0]]), None
