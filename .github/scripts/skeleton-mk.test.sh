@@ -1273,6 +1273,7 @@ AP_DIR="$TMP/features/.claude/skills/artifact-port/extract"
 mkdir -p "$AP_DIR"
 printf '#!/bin/sh\necho ran-artifact-port-browser "$PLAYWRIGHT_DIR"\n' > "$AP_DIR/collect.test.sh"
 printf '#!/bin/sh\necho ran-bundle-suite\n' > "$AP_DIR/bundle.test.sh"
+printf '#!/bin/sh\necho ran-session-suite\n' > "$AP_DIR/session.test.sh"
 select_modules "$TMP/features" "$(off_list artifact-port)"
 inner "$TMP/features" -s artifact-port-browser
 check "artifact-port off: make artifact-port-browser says the module is off, exits 0 and runs nothing" \
@@ -1280,7 +1281,7 @@ check "artifact-port off: make artifact-port-browser says the module is off, exi
 select_modules "$TMP/features" "$ALL_ON"
 inner "$TMP/features" -s artifact-port-browser PLAYWRIGHT_DIR=/pw
 check "artifact-port on: make artifact-port-browser runs the collect suite with PLAYWRIGHT_DIR (must remain allowed)" \
-    '[ "$rc" = 0 ] && grep -qx "ran-artifact-port-browser /pw" <<<"$out" && grep -qx "ran-bundle-suite" <<<"$out"'
+    '[ "$rc" = 0 ] && grep -qx "ran-artifact-port-browser /pw" <<<"$out" && grep -qx "ran-bundle-suite" <<<"$out" && grep -qx "ran-session-suite" <<<"$out"'
 printf '#!/bin/sh\nexit 3\n' > "$AP_DIR/collect.test.sh"
 inner "$TMP/features" -s artifact-port-browser
 check "artifact-port on: a failing collect suite fails the target, never silently" '[ "$rc" != 0 ] && [ "$rc" != 124 ]'
@@ -1304,6 +1305,8 @@ check "the browser suite is in no gate list: not HARNESS_SUITES (must remain all
     '! grep -q "collect.test.sh" <<<"$SUITES_BLOCK"'
 check "the bundle intake suite needs node, which the harness image lacks: not in HARNESS_SUITES" \
     '! grep -q "bundle.test.sh" <<<"$SUITES_BLOCK"'
+check "…nor is the session suite, which needs node too" \
+    '! grep -q "session.test.sh" <<<"$SUITES_BLOCK"'
 # Only here: artifact-port.yml is the skeleton's own, a project never receives it.
 if bash "$HERE/is-skeleton" "$ROOT"; then
     # artifact-port.yml's triggers: the browser suite is the repository's largest CI cost, so a merge to

@@ -303,7 +303,7 @@ memory, any other path of that origin is answered 404 and listed in
 handler had a bug: `offline`, WebRTC limited to proxied UDP, every scheme sent to a
 dead SOCKS5 proxy, `routeWebSocket`, `serviceWorkers: 'block'`. What the page can
 read widens from one file to the files of `bundle.json`, and only to them.
-The bundle intake suite (`bundle.test.sh`) runs in `make artifact-port-browser`
+The bundle intake suite (`bundle.test.sh`) and the session suite (`session.test.sh`, a fake page) run in `make artifact-port-browser`
 with the browser suite, not in `make harness`: it needs node. Measured on Chromium
 under Playwright: listeners on 127.0.0.1, `::1` and the machine's own non-loopback
 address (no remote host) saw zero hits from `fetch`,

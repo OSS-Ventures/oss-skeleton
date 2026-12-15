@@ -330,5 +330,6 @@ export function createSession({ browser, opts, snapshot }) {
     return { nodes, domUnchanged: before === after, docClick };
   };
 
-  return { docUrl, rec, openPage, firstRender, clickFrom, readScripts, settleCostMs, checkReadiness };
+  // harvest and visibleEffects are here for session.test.sh, which drives them with a fake page.
+  return { docUrl, rec, openPage, firstRender, clickFrom, readScripts, settleCostMs, checkReadiness, harvest, visibleEffects };
 }
