@@ -294,7 +294,9 @@ rm -f "$TMP/collect-args"
 rm -f "$TMP/collect-args"
 rc=0; PATH="$TMP/binargs:$PATH" sh "$EXTRACT" "$TMP/b/solo.html" --out "$TMP/to.json" --load-timeout 4000 >/dev/null 2>&1 || rc=$?
 check "extract: --load-timeout 4000 reaches collect.mjs" grep -q -- "--load-timeout 4000" "$TMP/collect-args"
+rm -f "$TMP/collect-args"
 rc=0; PATH="$TMP/binargs:$PATH" sh "$EXTRACT" "$TMP/b/solo.html" --out "$TMP/to.json" >/dev/null 2>&1 || rc=$?
+check "extract: the stub collector was reached (its args file exists), so the negated checks below read this run" test -f "$TMP/collect-args"
 check "extract: without --timeout none is passed (the collector's default of 600 s applies)" bash -c '! grep -q -- "--timeout" "$0"' "$TMP/collect-args"
 check "extract: without --no-sandbox none is passed (the collector's sandbox default applies)" bash -c '! grep -q -- "--no-sandbox" "$0"' "$TMP/collect-args"
 rc=0; PATH="$TMP/binargs:$PATH" sh "$EXTRACT" "$TMP/b/solo.html" --out "$TMP/to.json" --no-sandbox >/dev/null 2>&1 || rc=$?
