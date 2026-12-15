@@ -110,6 +110,18 @@ check "…and stops the commands it started" '[ ! -e "$tmp/late" ]'
 check "…and what those commands started in turn" '[ ! -e "$tmp/late-child" ]'
 rm -rf "$tmp"
 
+# An interrupt that lands before the first launch finds no pid: the handler expands an empty array under
+# set -u, an error on bash < 4.4 (macOS /bin/bash 3.2) instead of exit 130. The real handler's text is run on its
+# own, since no signal can be timed to arrive before the first launch without a sleep.
+handler=$(sed -n '/^interrupt()/,/^}/p' "$RUN")
+pre_launch_interrupt() {  # <bash> <pids initialisation>
+    "$1" -c 'set -u; '"$2"'; logs=/nonexistent; ppid_=; '"$handler"'; interrupt' >/dev/null 2>&1
+}
+pre_launch_interrupt /bin/bash 'pids=()'; rc=$?
+check "an interrupt before the first launch exits 130 on /bin/bash" '[ $rc = 130 ]'
+pre_launch_interrupt /bin/bash 'pids=(999999)'; rc=$?
+check "…and with a launched pid it still exits 130 (must remain allowed)" '[ $rc = 130 ]'
+
 # A hang-up is an interrupt too: a closed terminal must not orphan the suites.
 tmp=$(mktemp -d)
 bash "$RUN" "touch '$tmp/a'; sleep 3; touch '$tmp/late'" >/dev/null 2>&1 &
