@@ -136,8 +136,6 @@ check "the filed auditor refuses a behaviour or bug-fix lot filed with no Tests 
     <<<"$(flat "$AGENTS/oss-spec-filed-auditor.md")"
 check "agent-loop.md says Maestro checks Reproduction at admission, not every section of the brief" \
     none "$(grep -o 'as `/specify` writes them and Maestro checks at admission' <<<"$(flat "$ROOT/docs/agent-loop.md")")"
-check "agent-loop.md says the Reproduction heading is one Maestro checks at admission" \
-    grep -q 'when the change fixes a bug\*\*, which Maestro checks at admission' <<<"$(flat "$ROOT/docs/agent-loop.md")"
 check "docs/agent-loop.md holds no \"Every issue carries a non-empty\"" \
     none "$(grep -n 'Every issue carries a non-empty' "$ROOT/docs/agent-loop.md")"
 check "docs/agent-loop.md no longer says Maestro refuses an issue with no Tests to land" \

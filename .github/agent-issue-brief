@@ -17,7 +17,6 @@ rather than each other. Stdlib only. The only I/O is fold() loading
   warning(code, message)          a warning as (code, message); an unknown code is a KeyError
   overlap(a, b)                   two owned entries claim a common file
   reviewer_tier(body)             (Sonnet | Opus | None, why the line is malformed or None)
-  epic_tier_problem(tier)         the refusal message when an epic's tier is read and is not Opus, else None
   expected_size(body)             ((minutes, lines), None) from the `Expected size` line, or (None, (code, message))
   size_findings(...)              the size line's refusals and warnings for one body, against the project's limits
   delivery_limits(ref)            (limits, warning or None) read at a commit; I/O: git, python3
@@ -311,14 +310,6 @@ def reviewer_tier(body):
     if not match:
         return None, "`%s` is not `%s: Sonnet|Opus — <reason>`" % (claims[0].strip()[:80], TIER_LABEL)
     return match.group(1), None
-
-
-def epic_tier_problem(tier):
-    """The message for an epic whose read tier is not Opus (an epic describes the assembled diff); None for Opus and
-    for a tier not read (None), whose absence each caller judges by its own policy."""
-    if tier in (None, "Opus"):
-        return None
-    return "an epic describes the assembled diff, so its tier is Opus, not %s" % tier
 
 
 # One line in the English detail: `Expected size: ~45 implement minutes, ~300 production lines`.

@@ -647,8 +647,8 @@ def tier_problems(row):
         return [brief.problem("tier-malformed", why)]
     if tier is None:
         return [brief.problem("tier-missing", "no `%s: Sonnet|Opus — <reason>` line in the English detail" % brief.TIER_LABEL)]
-    if row["kind"] == "epic" and brief.epic_tier_problem(tier):
-        return [brief.problem("tier-malformed", brief.epic_tier_problem(tier))]
+    if row["kind"] == "epic" and tier != "Opus":
+        return [brief.problem("tier-malformed", "an epic describes the assembled diff, so its tier is Opus, not %s" % tier)]
     return []
 
 

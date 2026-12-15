@@ -423,8 +423,9 @@ def tier_checks(number, body, lots):
         tier, why = brief.reviewer_tier(text)
         if why:
             found.append((where, *brief.problem("tier-malformed", why)))
-        elif where == number and number not in lots and brief.epic_tier_problem(tier):
-            found.append((where, *brief.problem("tier-malformed", brief.epic_tier_problem(tier))))
+        elif where == number and number not in lots and tier not in (None, "Opus"):
+            found.append((where, *brief.problem("tier-malformed", "an epic describes the assembled diff, so its tier is Opus, "
+                                                "not %s" % tier)))
     return found
 
 

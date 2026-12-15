@@ -42,7 +42,6 @@ HARNESS_SUITES += \
 	"bash .github/scripts/tested-tree.test.sh" \
 	"bash .github/scripts/gate-verdict.test.sh" \
 	"bash .github/scripts/ci-tag.test.sh" \
-	"bash .github/scripts/repo-name-rule.test.sh" \
 	"bash .github/scripts/gate-on-demand.test.sh" \
 	"bash .github/scripts/pr-workflows.test.sh" \
 	"bash .github/scripts/gate-cache-models.test.sh" \

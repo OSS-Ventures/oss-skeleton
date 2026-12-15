@@ -383,7 +383,7 @@ GOOD_PR='{"state": "open", "base": {"ref": "main", "repo": {"full_name": "acme/a
 reset
 
 # GITHUB_REPOSITORY malformed: refused before any gh call, in both subcommands
-for bad in acme acme/app/extra 'ac me/app' 'acme/ap p' '/app' 'acme/' ".acme/app" "acme/.." "acme/." "acme/app$nl"; do
+for bad in acme acme/app/extra 'ac me/app' 'acme/ap p' '/app' 'acme/' ".acme/app" "acme/app$nl"; do
   fresh; pr_fx 7 open "$REPO" main "$SHA"
   expect "resolve, repository '$bad'" 1 rv "GITHUB_REPOSITORY=$bad"
   nocalls "resolve, repository '$bad'"

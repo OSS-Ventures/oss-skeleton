@@ -95,7 +95,6 @@ LC_ALL=C   # byte ranges in every bracket expression below
 CONTEXT='skeleton/local-gate'   # the status `gate-attest post` writes (its own copy of this string, gate-attest:31): move both together
 HEX40='^[0-9a-f]{40}$'
 REF_RE='^[A-Za-z0-9._][A-Za-z0-9._/-]*$'   # a branch name, nothing to encode, no leading - or /
-# The repository-name rule (owner/name, no `.` or `..` name part, no leading `.` owner) is spelled again in ci-tag, gate-on-demand and tested-tree; move all four together, repo-name-rule.test.sh pins them equal.
 REPO_RE='^[A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$'
 APP_ID_RE='^[1-9][0-9]{0,9}$'
 APP_ID_MAX=2147483647

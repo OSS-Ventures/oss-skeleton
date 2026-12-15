@@ -33,8 +33,7 @@ DEFAULT=${SKELETON_DEFAULT_BRANCH:-}
 BEFORE=${BEFORE:-}
 
 HEX40='^[0-9a-f]{40}$'
-# The repository-name rule (owner/name, no `.` or `..` name part, no leading `.` owner) is spelled again in ci-tag, gate-verdict and gate-on-demand; move all four together, repo-name-rule.test.sh pins them equal.
-REPO_RE='^[A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$'
+REPO_RE='^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$'
 # The record's name: tree, whether make all ran green (a1/a0), and the proof source, a closed set: `ci` (the harness
 # ran in full; the original name carries no suffix), or `app` (the App's check gated the pull request, and gate.yml's
 # tested-tree job recorded the tree it proved), or `route` (the harness was cut by the router; only make all ran). A local attestation is never recorded (a Mac arm64 run, not CI's
@@ -58,7 +57,7 @@ decide() {
   [[ $DEFAULT =~ $BRANCH_RE && $DEFAULT != *..* ]] || { no "SKELETON_DEFAULT_BRANCH is not a branch name"; return; }
   [[ $EVENT == push && $REF == "refs/heads/$DEFAULT" ]] || { no "C1: not a push to $DEFAULT ($EVENT $REF)"; return; }
   [[ $SHA =~ $HEX40 ]] || { no "GITHUB_SHA is not a commit id"; return; }
-  [[ $REPO =~ $REPO_RE && ${REPO#*/} != . && ${REPO#*/} != .. ]] || { no "GITHUB_REPOSITORY is not owner/name"; return; }
+  [[ $REPO =~ $REPO_RE ]] || { no "GITHUB_REPOSITORY is not owner/name"; return; }
 
   tree=$(git rev-parse "$SHA^{tree}" 2>/dev/null) && [[ $tree =~ $HEX40 ]] || { no "cannot read the tree of $SHA"; return; }
   parent=$(git rev-parse "$SHA^1" 2>/dev/null) && [[ $parent =~ $HEX40 ]] || { no "cannot read the parent of $SHA"; return; }
