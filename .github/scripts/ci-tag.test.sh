@@ -707,6 +707,8 @@ green_cases() {
   g remote set-url origin "$origin"
   gno "GITHUB_RUN_ID is not digits" production "$c3" GITHUB_RUN_ID=12x
   gno "GITHUB_REPOSITORY is not owner/name" production "$c3" GITHUB_REPOSITORY=acme
+  gno "GITHUB_REPOSITORY name is ." production "$c3" GITHUB_REPOSITORY=acme/.
+  gno "GITHUB_REPOSITORY name is .." production "$c3" GITHUB_REPOSITORY=acme/..
   reset
 }
 
