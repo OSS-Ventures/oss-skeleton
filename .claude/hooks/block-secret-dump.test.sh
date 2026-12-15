@@ -449,6 +449,23 @@ for c in "cd /tmp && cp .env ../dev/stdout" "cd .. && cp .env ../../../dev/stdou
          "cp .env \${HOME:-x}/../../dev/stdout" "for d in a; do cp .env ../dev/x; cd /tmp; done"; do
     chk block "$c"
 done
+# git -C moves the directory a relative file option resolves from; HOME assigned
+# earlier, or on the segment, is not the real HOME any more.
+for c in "git -C sub commit -F ../../dev/stdin < $E" "git -C /x commit -F ${UPS}dev/stdin < $E" \
+         "git -C / commit -F dev/stdin < $E" "git --work-tree=/ commit -F dev/stdin < $E" \
+         "git -C /tmp/x commit -F ../../dev/stdin < $E" "git -C /dev commit -F stdin < $E" \
+         "git --work-tree=w commit -F ../../dev/stdin < $E" \
+         "HOME=/; cp .env ~/dev/stdout" "export HOME=/dev; cp .env ~/stdout" \
+         "HOME=/ cp .env ~/dev/stdout" "env HOME=/ cp .env \$HOME/dev/stdout" \
+         "declare -x HOME=/dev; cp .env \${HOME}/stdout" "HOME=\$X; cp .env ~/dev/stdout" \
+         "HOME=/dev; (cp .env ~/stdout)"; do chk block "$c"; done
+chk allow "git -C sub commit -F msg.txt"
+chk allow "git -C /tmp/x commit -F ../dev/stdin < $E"
+chk allow "git -C /tmp/x commit -F msg.txt < $E"
+chk allow "git --git-dir=g commit -F ../../dev/stdin < $E"
+chk allow "HOME=/tmp/x cp notes.txt ~/backup/"
+chk allow "HOME=/tmp/x; cp notes.txt ~/backup/"
+chk allow "export HOME=/tmp/x; cp notes.txt \$HOME/backup/"
 # A removed working directory cannot be read: the guard falls back, never fails open.
 GONE="$(mktemp -d)/gone"; mkdir -p "$GONE"
 gone_hook() {
