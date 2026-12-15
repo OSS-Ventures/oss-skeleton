@@ -299,6 +299,14 @@ for c in "git commit -F //dev/stdin < $E" "git commit -F /proc/thread-self/fd/0 
          "git commit -F /proc/\$\$/fd/0 < $E" "git commit -F /dev/./stdin < $E" \
          "git commit -F /proc/4242/fd/0 < $E"; do chk block "$c"; done
 chk allow "git commit -F //dev/stdin < msg.txt"
+# Any descriptor, opened by any input redirect, reads the file behind it.
+for c in "git commit -F /dev/fd/3 3< $E" "git commit -F /proc/self/fd/3 3< $E" \
+         "git commit -F /dev/stdin <> $E" "git commit -F /dev/fd/00 < $E" \
+         "git commit -F /dev/fd/3 3<> $E"; do chk block "$c"; done
+chk allow "git commit -F /dev/fd/3 3< msg.txt"
+chk allow "git commit -F /dev/fd/3 3<<'EOF'
+fix: a message
+EOF"
 chk allow "git commit -F /proc/thread-self/fd/0 < msg.txt"
 chk allow "git commit -F - <<'EOF'
 fix: a message
@@ -433,6 +441,47 @@ for c in "cp .env ${UPS}dev/stdout" "cp .env ~/../../dev/stdout" \
 # A single `..` from a directory whose parent is not / is no climb to the root.
 for c in "cp .env ../dev/.env" "cp .env.local ../proc/x" "cp .env ../../dev/stdout.bak" \
          "cp .env ~/dev/stdout" "cp .env ../backup/.env"; do chk allow "$c"; done
+# Any other spelling of a directory, or a cd first, falls back to the stand-in that
+# any run of `..` carries to the root.
+for c in "cd /tmp && cp .env ../dev/stdout" "cd .. && cp .env ../../../dev/stdout" \
+         "pushd /tmp; cp .env ../dev/stdout" "cp .env \$PWD/../../../../dev/stdout" \
+         "cp .env ~joyd/../../dev/stdout" "cp .env ~+/../../../../dev/stdout" \
+         "cp .env \${HOME:-x}/../../dev/stdout" "for d in a; do cp .env ../dev/x; cd /tmp; done"; do
+    chk block "$c"
+done
+# A removed working directory cannot be read: the guard falls back, never fails open.
+GONE="$(mktemp -d)/gone"; mkdir -p "$GONE"
+gone_hook() {
+    jq -n --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}}' \
+        | (cd "$GONE" && rmdir "$GONE" && python3 -I "$HOOK" 2>&1)
+}
+for c in "cp .env /dev/stdout" "cp .env ../../dev/stdout"; do
+    mkdir -p "$GONE"
+    if grep -q '"deny"' <<<"$(gone_hook "$c")"; then
+        echo "  ok   block from a removed directory: $c"; PASS=$((PASS + 1))
+    else
+        echo "  FAIL want block from a removed directory: $c"; FAIL=$((FAIL + 1))
+    fi
+done
+mkdir -p "$GONE"
+if grep -q 'guard failed' <<<"$(gone_hook "cp .env backup/.env")"; then
+    echo "  FAIL a removed directory made the guard fail"; FAIL=$((FAIL + 1))
+else
+    echo "  ok   a removed directory does not fail the guard: cp .env backup/.env"; PASS=$((PASS + 1))
+fi
+rmdir "$(dirname "$GONE")" 2>/dev/null
+# The payload names the directory the call runs in, and wins over the hook's own.
+payload_chk() {
+    local want="$1" out got
+    out=$(jq -n --arg c "$2" --arg d "$3" '{tool_name:"Bash", cwd:$d, tool_input:{command:$c}}' \
+        | python3 -I "$HOOK" 2>&1)
+    if grep -q '"deny"' <<<"$out"; then got=block; else got=allow; fi
+    if [ "$got" = "$want" ]; then echo "  ok   $want with payload cwd $3: $2"; PASS=$((PASS + 1))
+    else echo "  FAIL want $want with payload cwd $3, got $got: $2"; FAIL=$((FAIL + 1)); fi
+}
+payload_chk block "cp .env stdout" /dev
+payload_chk block "cp .env ../dev/stdout" /tmp
+payload_chk allow "cp .env ../dev/x" /tmp/a/b
 # A destination that really resolves under /dev or /proc is refused, from here too.
 HOOK_CWD=/dev; chk block "cp .env stdout"
 [ -d /proc/self ] && { HOOK_CWD=/proc/self; chk block "cp .env fd/1"; }

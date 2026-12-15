@@ -313,23 +313,24 @@ def file_option_values(args, sub):
 
 
 # Values of a file option that mean "read standard input".
-STDIN_FILES = {"/dev/stdin", "/dev/fd/0"}
+STDIN_FILES = {"/dev/stdin"}
 
 
-def stdin_sources(segment):
-    """The operand of each `<` input redirection in `segment`."""
-    return [segment[j + 1] for j, tok in enumerate(segment[:-1]) if re.fullmatch(r"0?<", tok)]
+def input_sources(segment):
+    """The operand of each input redirection in `segment`: `<`, `N<`, `<>` and `N<>`."""
+    return [segment[j + 1] for j, tok in enumerate(segment[:-1]) if re.fullmatch(r"[0-9]*<>?", tok)]
 
 
-def reads_secret_file(segment, start, is_secret):
+def reads_secret_file(segment, start, is_secret, moved=False):
     """True when an allowlisted git subcommand is handed a credential file through
-    an option that makes git print part of it, directly or as standard input
-    (`git commit -F - < <file>`)."""
+    an option that makes git print part of it, directly or through a descriptor
+    (`git commit -F - < <file>`, `-F /dev/fd/3 3< <file>`)."""
     sub_i = git_subcommand_at(segment, start)
     values = list(file_option_values(segment[sub_i + 1:], segment[sub_i].lower()))
     if any(is_secret(v) for v in values):
         return True
-    return any(reads_standard_input(v) for v in values) and any(is_secret(t) for t in stdin_sources(segment))
+    return any(reads_descriptor(v, moved) for v in values) \
+        and any(is_secret(t) for t in input_sources(segment))
 
 
 def git_prints(segment, start):
@@ -639,6 +640,7 @@ class Shell:
     tainted: frozenset = frozenset()
     exported: frozenset = frozenset()
     in_order: bool = True
+    moved: bool = False     # a cd, pushd or popd ran: a relative path is no longer the payload cwd
 
 
 def referenced(text):
@@ -717,6 +719,8 @@ def nonlinear(command):
 def step(state, segment, verb_i):
     """`state` after `segment` has run: its options, assignments and exports."""
     verb, args = verb_at(segment, verb_i), segment[verb_i + 1:]
+    if verb in CD_VERBS:
+        return replace(state, moved=True)
     if verb == "set" and state.in_order:
         return replace(state, xtrace=option_after(args, state.xtrace, "xtrace"),
                        allexport=option_after(args, state.allexport, "allexport"))
@@ -735,34 +739,57 @@ def step(state, segment, verb_i):
 # --- the decision ---------------------------------------------------------------
 
 HOME_PREFIX = re.compile(r"^(~|\$HOME|\$\{HOME\})(?=/|$)")
+# What stands in for a directory the hook cannot name: deep enough that no `..` count
+# is safe to trust, so enough of them climb to the root.
+STAND_IN = "/cwd/"
+CD_VERBS = {"cd", "pushd", "popd"}
+# The directory the tool call runs in, when its payload says (set by main).
+PAYLOAD_CWD = None
 
 
-def resolve_path(value):
-    """`value` as an absolute, normalised path: `~`, `$HOME` and `${HOME}` against the
-    real HOME and a relative path against the hook's own working directory, so
-    `//dev/stdout`, `/dev/./stdout` and `/tmp/../dev/stdout` are one file, and a `..`
-    climbs only as far as the directory really is deep."""
+def real_workdir():
+    """The working directory, or None when it cannot be read (a removed directory)."""
+    if PAYLOAD_CWD and PAYLOAD_CWD.startswith("/"):
+        return PAYLOAD_CWD
+    try:
+        return os.getcwd()
+    except OSError:
+        return None
+
+
+def resolve_path(value, moved=False):
+    """`value` as an absolute, normalised path, so `//dev/stdout`, `/dev/./stdout` and
+    `/tmp/../dev/stdout` are one file. Bare `~`, `$HOME` and `${HOME}` resolve against
+    the real HOME. A plain relative path resolves against the real working directory,
+    unless a `cd` ran first, the directory is unreadable, or the path starts with
+    anything else the shell expands (`~user`, `~+`, `$PWD`, `${HOME:-x}`): those fall
+    back to the stand-in, which any run of `..` carries to the root."""
     path = HOME_PREFIX.sub(lambda _: os.environ.get("HOME") or os.path.expanduser("~"), value)
     if not path.startswith("/"):
-        path = os.path.join(os.getcwd(), path)
+        plain = not (moved or path.startswith("~") or "$" in path or "`" in path)
+        path = posixpath.join((plain and real_workdir()) or STAND_IN, path)
     return posixpath.normpath(re.sub(r"/+", "/", path))
 
 
-def reads_standard_input(value):
-    """True when a file option's value names standard input: `-`, `/dev/stdin`,
-    `/dev/fd/0`, or `/proc/<anything>/fd/0` (`self`, `thread-self`, a pid, `$$`)."""
+FD_PATH = re.compile(r"^/(?:dev|proc/[^/]+)/fd/0*[0-9]+$")
+
+
+def reads_descriptor(value, moved=False):
+    """True when a file option's value reads a file descriptor, whichever fd it is: `-`,
+    `/dev/stdin`, `/dev/fd/N`, `/proc/<anything>/fd/N` (`self`, `thread-self`, a pid,
+    `$$`; N may carry leading zeros). Which file the descriptor holds is the shell's."""
     if value == "-":
         return True
-    path = resolve_path(value)
-    return path in STDIN_FILES or (path.startswith("/proc/") and path.endswith("/fd/0"))
+    path = resolve_path(value, moved)
+    return path in STDIN_FILES or bool(FD_PATH.match(path))
 
 
-def writes_to_device(segment, start):
+def writes_to_device(segment, start, moved=False):
     """True when a copy names a /dev/ or /proc fd path, other than a redirection's operand."""
     prev = ""
     for tok in segment[start + 1:]:
         value = tok.split("=", 1)[1] if tok.startswith("--") and "=" in tok else tok
-        path = value if value.startswith("-") else resolve_path(value)
+        path = value if value.startswith("-") else resolve_path(value, moved)
         if not REDIRECT.fullmatch(prev) and path != HARMLESS_DEVICE \
                 and path.startswith(DEVICE_TREES):
             return True
@@ -782,7 +809,7 @@ def exec_commands(segment):
     return found
 
 
-def refused_verb(segment, verb, i, tainted=frozenset(), environ=frozenset()):
+def refused_verb(segment, verb, i, tainted=frozenset(), environ=frozenset(), moved=False):
     """The verb label to report when an allowlisted segment still prints, or None.
     `tainted` and `environ` are the variables holding a credential path."""
     if verb not in ALLOWED:
@@ -793,14 +820,14 @@ def refused_verb(segment, verb, i, tainted=frozenset(), environ=frozenset()):
             return f"git {sub}".strip()
         if git_prints(segment, i):
             return f"git {sub} with an output mode"
-        if reads_secret_file(segment, i, lambda v: names_secret([v], tainted, environ)):
+        if reads_secret_file(segment, i, lambda v: names_secret([v], tainted, environ), moved):
             return f"git {sub} reading a credential file"
-    if verb in COPIERS and writes_to_device(segment, i):
+    if verb in COPIERS and writes_to_device(segment, i, moved):
         return f"{verb} to a device"
     if verb == "find":
         for command in exec_commands(segment):
             j = verb_index(command)
-            label = refused_verb(command, verb_at(command, j), j, tainted, environ)
+            label = refused_verb(command, verb_at(command, j), j, tainted, environ, moved)
             if label:
                 return f"find -exec {label}"
     return None
@@ -818,6 +845,8 @@ def git_value_names_secret(segment, i, verb, tainted, environ):
 
 
 def check_segments(command, state):
+    if not state.in_order and whole(command, state).moved:
+        state = replace(state, moved=True)      # a loop body may cd before an earlier cp
     for segment in segments(tokenize(normalise(command))):
         i = verb_index(segment)
         verb = verb_at(segment, i)
@@ -834,7 +863,7 @@ def check_segments(command, state):
             continue
         if state.xtrace and verb in (".", "source"):
             return "set -x then source", " ".join(segment)[:SNIPPET]
-        label = refused_verb(segment, verb, i, state.tainted | environ, environ)
+        label = refused_verb(segment, verb, i, state.tainted | environ, environ, state.moved)
         if label:
             return label, " ".join(segment)[:SNIPPET]
     return None
@@ -927,8 +956,11 @@ def decide(command):
 
 
 def main():
+    global PAYLOAD_CWD
     try:
         payload = json.load(sys.stdin)
+        cwd = payload.get("cwd")
+        PAYLOAD_CWD = cwd if isinstance(cwd, str) else None
         reason = decide((payload.get("tool_input") or {}).get("command") or "")
     except UnicodeDecodeError:  # a legacy multibyte locale (issue #270): refuse, never fail open
         print(json.dumps(deny("the command cannot be decoded in this locale and is refused: "
