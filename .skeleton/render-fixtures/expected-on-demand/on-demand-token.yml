@@ -4,7 +4,7 @@
 # on GitHub's website, a machine with no Docker), and hands the results to .github/scripts/gate-on-demand, which posts the
 # status that lets it merge (that script's header is the reference). With `shards`, each leg first compares every shard's targets with
 # the candidate's own and fails when they differ, and the first leg alone runs the flake check: a pull request that changes the
-# gate's targets, or this file, needs the local gate. This template, its rendered copy and .skeleton/render_on_demand.py stay at or under 400 lines together.
+# gate's targets, or this file, needs the local gate.
 # Start it by hand, on the default branch, for one pull request: gh workflow run gate-on-demand.yml --ref <default branch> -f pull_request=<n>
 # The guard below catches a mistaken dispatch only: anyone with write access can post the status by hand.
 # No secret, no `id-token`, no cache or artifact step, no packages permission: only with `release_tags.on_demand_packages_token`
