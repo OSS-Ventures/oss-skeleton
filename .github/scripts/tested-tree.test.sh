@@ -265,6 +265,12 @@ reset; check "empty GITHUB_SHA" false false "not a commit id" GITHUB_SHA=
 reset; check "uppercase GITHUB_SHA" false false "not a commit id" GITHUB_SHA="$(tr a-f A-F <<<"$S")"
 reset; check "a sha git does not know" false false "cannot read" GITHUB_SHA=0000000000000000000000000000000000000001
 reset; check "malformed repository" false false "not owner/name" "GITHUB_REPOSITORY=a b/c;d"
+for bad in acme/.. acme/. ../app .acme/app; do
+  reset; check "repository '$bad' names a dot part" false false "not owner/name" "GITHUB_REPOSITORY=$bad"
+done
+OLDREPO=$REPO; REPO=acme/repo.name
+reset; check "a repository name with an inner dot is allowed (must remain allowed)" true true "tested green by run $RUN_ID of PR #235"
+REPO=$OLDREPO
 # 27. The first commit has no parent.
 root=$(git -C "$repo" rev-list --max-parents=0 HEAD)
 reset "$root"; check "root commit" false false "cannot read the parent" GITHUB_SHA="$root"

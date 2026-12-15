@@ -59,6 +59,8 @@ SHA_RE='^[0-9a-f]{40}$'
 WORKFLOW=.github/workflows/gate-on-demand.yml
 REPO_RE='^[A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$'
 RUN_ID_RE='^[0-9]+$'
+# As ci-tag's and gate-verdict's: a dot-only name part would walk out of the repository's path.
+repo_ok() { [[ $1 =~ $REPO_RE && ${1#*/} != . && ${1#*/} != .. ]]; }
 SERVER_RE='^https://[A-Za-z0-9.-]+(:[0-9]+)?$'
 DESCRIPTION='make all passed in GitHub Actions (gate on demand)'
 SUB=""
@@ -174,7 +176,7 @@ cmd_resolve() {
   local sha
   [[ $# -eq 0 ]] || { echo "gate-on-demand: $USAGE" >&2; return 2; }
   need GH_TOKEN GITHUB_OUTPUT GITHUB_REPOSITORY DEFAULT_BRANCH GITHUB_REF GITHUB_SHA || return 2
-  [[ $GITHUB_REPOSITORY =~ $REPO_RE ]] || { refuse "GITHUB_REPOSITORY is not owner/name"; return 1; }
+  repo_ok "$GITHUB_REPOSITORY" || { refuse "GITHUB_REPOSITORY is not owner/name"; return 1; }
   [[ $GITHUB_SHA =~ $SHA_RE ]] || { refuse "GITHUB_SHA is not a full commit id"; return 1; }
   [[ $GITHUB_REF == "refs/heads/$DEFAULT_BRANCH" ]] || { refuse "not run from the default branch"; return 1; }
   [[ ${GATE_ON_DEMAND_PR:-} =~ $PR_RE ]] || { refuse "the pull request number is not a plain number"; return 1; }
@@ -202,7 +204,7 @@ cmd_post() {
     }
   done
 
-  [[ $GITHUB_REPOSITORY =~ $REPO_RE ]] || { refuse "GITHUB_REPOSITORY is not owner/name"; return 1; }
+  repo_ok "$GITHUB_REPOSITORY" || { refuse "GITHUB_REPOSITORY is not owner/name"; return 1; }
   [[ ${PR_NUMBER:-} =~ $PR_RE ]] || { refuse "PR_NUMBER is not a plain number"; return 1; }
   [[ ${TESTED_SHA:-} =~ $SHA_RE ]] || { refuse "TESTED_SHA is not a full commit id"; return 1; }
   [[ $GITHUB_RUN_ID =~ $RUN_ID_RE ]] || { refuse "GITHUB_RUN_ID is not a run id"; return 1; }
