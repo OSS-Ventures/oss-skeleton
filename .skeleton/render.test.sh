@@ -547,6 +547,23 @@ fb $'# project_doc_fallback_filenames = ["X.md"]\nproject_doc_fallback_filenames
 check "render_docs --codex-fallbacks: a # inside a string is not a comment, a commented key is not read" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "Y#.md" ]'
 fb ''
 check "render_docs --codex-fallbacks: no key prints nothing, exit 0" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ]'
+fb $'x = [\n  [1],\n]\nproject_doc_fallback_filenames = ["Z.md"]\n'
+check "render_docs --codex-fallbacks: a row of an earlier multi-line array is not a table header" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "Z.md" ]'
+fb $'x = [\n  [1],\n]\n[t]\nproject_doc_fallback_filenames = ["Z.md"]\n'
+check "render_docs --codex-fallbacks: …and a real table header after it still stops the scan" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ]'
+if [ "$(id -u)" -eq 0 ]; then
+    echo "  skip the unreadable fallbacks config: root reads through mode 000"
+else
+    printf 'project_doc_fallback_filenames = ["A.md"]\n' > "$TMP/fb-locked.toml"; chmod 000 "$TMP/fb-locked.toml"
+    python3 -I "$DOCS" --codex-fallbacks "$TMP/fb-locked.toml" >"$TMP/out" 2>"$TMP/err"; rc=$?
+    chmod 644 "$TMP/fb-locked.toml"
+    check "render_docs --codex-fallbacks: an unreadable config exits 2 naming it, never an empty list" \
+        '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "fb-locked.toml: cannot read" "$TMP/err"'
+fi
+printf '\xff\xfe = 1\n' > "$TMP/fb-bad.toml"
+python3 -I "$DOCS" --codex-fallbacks "$TMP/fb-bad.toml" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_docs --codex-fallbacks: a config that is not UTF-8 exits 2, never an empty list" \
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "cannot read" "$TMP/err"'
 # The outside budget is the root budget minus the block's, spelled as two named
 # mirrors, one per consumer: render_docs.py's (the sync reads it) and docs-check's
 # own over its literals (it applies it on every run): the three literals mirror,
@@ -572,6 +589,12 @@ codex_cap ''
 check "render_docs --codex-cap: no config.toml prints Codex's default" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = 32768 ]'
 codex_cap $'model = "m"\nproject_doc_max_bytes = 65_536  # raised\n[t]\nproject_doc_max_bytes = 1\n'
 check "render_docs --codex-cap: a top-level value, digit separators and comment, before any table" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = 65536 ]'
+codex_cap $'x = [\n  [1],\n]\nproject_doc_max_bytes = 16384\n'
+check "render_docs --codex-cap: a row of an earlier multi-line array is not a table header" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = 16384 ]'
+codex_cap $'x = """\n[t]\n"""\nproject_doc_max_bytes = 16384\n'
+check "render_docs --codex-cap: a line inside a multi-line string is not a table header" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = 16384 ]'
+codex_cap $'x = [\n  1,\n]\n[t]\nproject_doc_max_bytes = 16384\n'
+check "render_docs --codex-cap: …and a real table header after a multi-line array still stops the scan" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = 32768 ]'
 codex_cap $'[t]\nproject_doc_max_bytes = 65536\n'
 check "render_docs --codex-cap: a value inside a table is not Codex's" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = 32768 ]'
 codex_cap $'project_doc_max_bytes = 9223372036854775807\n'
@@ -1305,8 +1328,10 @@ for name in ("node", "shards-two", "gate-skip-paths", "shards-profiles"):
     expect(not any("actions/cache" in str(s.get("uses", "")).lower() for job in j.values() for s in job["steps"]),
            "%s, no gate.cache: no cache step anywhere" % name)
 PY
+    shape_rc=$?
+    [ "$shape_rc" -eq 0 ] || nok "the gate shape check exited $shape_rc, so the checks after the failure did not run"
     while IFS= read -r line; do
-        case "$line" in "ok   "*) ok "${line#ok   }" ;; "FAIL "*) nok "${line#FAIL }" ;; esac
+        case "$line" in "ok   "*) ok "${line#ok   }" ;; "FAIL "*) nok "${line#FAIL }" ;; *) nok "gate shape: $line" ;; esac
     done < "$TMP/shape.out"
 else
     nok "the gate shape check needs PyYAML, as make harness does (python3 -m pip install pyyaml)"
