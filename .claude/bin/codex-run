@@ -99,7 +99,7 @@ esac
 [ -z "${CODEX_RUN_ACTIVE:-}" ] \
     || die "CODEX_RUN_ACTIVE is set: this is already a Codex run launched by codex-run, and one never launches another"
 
-CHALLENGE_MODEL="gpt-6.2-astra"
+CHALLENGE_MODEL="gpt-6.3-astra"
 
 # Build the invocation. Nothing here is reachable from a permission prefix, which
 # is the point: the allowlist trusts this file, and this file pins the flags.
