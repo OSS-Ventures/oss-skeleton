@@ -1,5 +1,5 @@
-# The artifact-port extractor's browser suite and its bundle intake suite
-# (`make artifact-port-browser`; the intake suite needs node, which the harness image
+# The artifact-port extractor's browser suite, its bundle intake suite and its session suite
+# (`make artifact-port-browser`; the two node suites need node, which the harness image
 # lacks): needs node, Playwright and Chromium, so it is in neither `make all` nor
 # `make harness` (docs/pipeline.md § Gate). Skeleton-only: .skeleton/manifest
 # never ships it.
