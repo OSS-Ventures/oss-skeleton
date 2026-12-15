@@ -40,6 +40,13 @@ user's topic text into a shell command**: write it verbatim to a file in the scr
   `plan`** (the abort needs only the run, not a plan). If they are missing, stop and say so:
   never substitute `general-purpose` agents. Record the run as aborted:
   `python3 $HELPER finish --run <id> --aborted agents_unavailable`.
+- **Codex is dispatched only when the plan says it may be** (`plan.json` `codex.available`). The helper decides
+  it, from the project's module selection (`.skeleton/features selected` names `codex`) **and** the `codex` CLI
+  on `PATH`: a project that turned the module off still carries the launcher file, and an installed CLI is not
+  the project's wish. When it is `false`: never call `codex-run`, never name a Codex participant. At `low` and
+  `medium` the run is **Claude-only** (the plan's roster has no Codex proposer) and finishes `degraded` with
+  `codex_unavailable_<reason>`; at `high` and `max` `init` refuses to start (Codex is required there: their judging
+  needs a Codex judge on every order) and nothing is created. Relay the message and stop.
 - **Codex only through `.claude/bin/codex-run ask`**, never `codex exec`, never a
   sub-agent's own Codex turn. Run it **in the background** with `CODEX_RUNS_DIR`
   set to the run dir, and give it a **short fixed prompt that names its packet
@@ -200,7 +207,7 @@ packet of any role.
 
 ### 8. Pre-mortem and report
 
-A reasoner of the other vendor assumes the winner failed and lists causes under the
+A reasoner of the other vendor (a Claude reasoner of the other model when `codex.available` is `false`) assumes the winner failed and lists causes under the
 user's control ([the pre-mortem role](references/roles.md)). One writer produces
 `report.md` ([the writer role](references/roles.md)). Include `decision.json`, the tallies,
 `decisive.json` and `flips.jsonl` as `--include` items of both packets, with the winner's and the strongest
@@ -232,7 +239,7 @@ tally and every one was disqualified). `finish` re-derives the decision and refu
 | State | Meaning |
 | ----- | ------- |
 | `complete` | at least 2 valid proposals from at least 2 vendors, verification ran, judging ran or was legitimately skipped |
-| `degraded` | a vendor missing, or a phase short of its roster; the report says which, for example "single_vendor", `exploration_missing` (explorers planned, empty ledger) or `ledger_verification_missing` (no fact has a verifier); `terminal.json` records participation per phase |
+| `degraded` | a vendor missing, or a phase short of its roster; the report says which, for example "single_vendor", `codex_unavailable_module_off` or `codex_unavailable_cli_absent` (a Claude-only run), `exploration_missing` (explorers planned, empty ledger) or `ledger_verification_missing` (no fact has a verifier); `terminal.json` records participation per phase |
 | `insufficient` | fewer than 2 valid proposals: no debate, the report shows what exists |
 | `aborted` | input refused or a suspected injection in the ledger: stop and report |
 
@@ -261,6 +268,13 @@ names from proposals' free text and flips, but **not** model or vendor names fro
 texts shown to verifiers: a fact like "Opus scores higher than Codex" is evidence and stays readable. So a topic
 that mentions the participating models makes a model name in a proposal ambiguous: it may be the topic's
 subject or a leak of its author, and the reader cannot tell which.
+
+Three more limits, stated plainly. The skill's two agents load only when the Claude Code session starts in a
+checkout that has them: a session started elsewhere, or before the module was taken, does not see them (the
+`agents_unavailable` abort above). Taking the skill is a choice the project makes per module, and a Claude-only
+run (Codex module off, or no CLI) is weaker than a cross-vendor one by construction. No evaluation compares this
+skill with sampling and voting at an equal budget yet, so the claim that it beats them rests on the published
+research, not on a measurement here.
 
 ## Retention
 

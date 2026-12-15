@@ -2,14 +2,30 @@
 import secrets
 
 from debate_args import parse_invocation
-from debate_core import (ADVISORY_NOTE, ADVISORY_TOKENS_PER_CALL, DebateError, EFFORTS, FIXED_TAIL_CALLS,
-                         MAX_PACKET_BYTES)
+import debate_codex
+from debate_core import (ADVISORY_NOTE, ADVISORY_TOKENS_PER_CALL, CODEX_REQUIRED_EFFORTS, DebateError, EFFORTS,
+                         FIXED_TAIL_CALLS, MAX_PACKET_BYTES)
 from debate_store import emit, read_json, require_open, run_lock, run_path, runs_root, write_json
 
 
-def build_plan(effort):
+def require_codex_where_owed(effort, reason):
+    """High and max judge in both vendors on every order, so without Codex they cannot finish: refuse up front."""
+    if reason and effort in CODEX_REQUIRED_EFFORTS:
+        raise DebateError(f"Codex is required at effort {effort} and is unavailable ({reason}: "
+                          + {"module_off": "the project turned the codex module off",
+                             "cli_absent": "the codex CLI is not installed",
+                             "module_selection_unreadable": "the module selection could not be read"}.get(reason, reason)
+                          + "). Nothing was started. Use --effort low or medium for a Claude-only run, or turn the "
+                            "codex module on and install the CLI.")
+
+
+def build_plan(effort, codex_reason=None):
+    """The run's ceilings and roster. A Codex that may not be dispatched (`codex_reason`) leaves the Claude-only
+    roster of low and medium; an effort with no such roster never gets here (require_codex_where_owed)."""
     cfg = EFFORTS[effort]
-    proposers = [{"vendor": v, "model": m, "persona": p} for v, m, p in cfg["proposers"]]
+    claude_only = bool(codex_reason)
+    roster = cfg["claude_only"] if claude_only else cfg["proposers"]
+    proposers = [{"vendor": v, "model": m, "persona": p} for v, m, p in roster]
     judges = 2 * cfg["judges_per_order"]
     expected = (cfg["explorers"] * 2 + len(proposers) * (1 + cfg["contest_rounds"])
                 + judges + FIXED_TAIL_CALLS)
@@ -18,6 +34,7 @@ def build_plan(effort):
         "contest_rounds": cfg["contest_rounds"], "judges_per_order": cfg["judges_per_order"],
         "verification": cfg["verification"], "second_verifier": cfg["second_verifier"],
         "max_calls": cfg["max_calls"], "max_packet_bytes": MAX_PACKET_BYTES,
+        "codex": {"available": not claude_only, "reason": codex_reason}, "claude_only": claude_only,
         "advisory_calls": expected, "advisory_tokens": expected * ADVISORY_TOKENS_PER_CALL,
         "advisory_note": ADVISORY_NOTE,
     }
@@ -25,6 +42,7 @@ def build_plan(effort):
 
 def cmd_init(rest):
     parsed = parse_invocation(rest)
+    require_codex_where_owed(parsed["effort"], debate_codex.codex_unavailable())
     run_id = secrets.token_hex(8)
     run_dir = runs_root() / run_id
     run_dir.mkdir(parents=True)
@@ -41,7 +59,9 @@ def cmd_plan(args):
     with run_lock(run_dir):  # plan.json is the run's ceiling: nothing may replace it under a finished run
         require_open(run_dir)
         effort = read_json(run_dir / "manifest.json")["effort"]
-        plan = build_plan(effort)
+        reason = debate_codex.codex_unavailable()
+        require_codex_where_owed(effort, reason)
+        plan = build_plan(effort, reason)
         if effort == "max" and not args.confirm:
             emit({**plan, "confirmation_required": True})  # the preview the human confirms; nothing is written
             raise DebateError("max effort needs the human's explicit confirmation of the plan above: rerun with "

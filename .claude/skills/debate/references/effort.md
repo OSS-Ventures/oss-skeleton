@@ -49,7 +49,19 @@ measurement. The report states real usage only where the tools returned it, and
 | pre-mortem | debate-reasoner | the vendor that did not win | high | when the winner is Claude |
 | writer | debate-reasoner | opus | medium | not used |
 
-Codex runs the model its configuration names, at its configured effort, in a fresh
-thread per call: `codex-run` takes no per-call model or effort. Record the Claude
-model asked for and the Codex run's thread id as the **requested** and **observed**
-participation; never claim a Codex model the run did not report.
+Codex runs the model the project's `.codex/config.toml` names, at reasoning effort `high` (which `codex-run
+ask` sets), in a fresh thread per call: `codex-run` takes no per-call model. The roster therefore names the Codex
+model by a designation (`codex-config`), never by an id. Record the Claude model asked for and the Codex run's
+thread id as the **requested** and **observed** participation; never claim a Codex model the run did not report.
+
+## Without Codex
+
+Codex is dispatched only when the codex module is on and the `codex` CLI is installed (`plan.json` `codex`).
+Otherwise: `low` and `medium` run Claude-only, with the Claude roster below, and finish `degraded`
+(`codex_unavailable_module_off`, `codex_unavailable_cli_absent` or `codex_unavailable_module_selection_unreadable`);
+`high` and `max` refuse to start, because their contested pairs need a Codex judge on every order.
+
+| Effort | Claude-only proposals | Judges | Pre-mortem |
+| ------ | --------------------- | ------ | ---------- |
+| low | 2 (Opus, Sonnet) | 1 per order, Claude | a Claude reasoner of the other model |
+| medium | 2 (Fable, Opus) | 1 per order, Claude | a Claude reasoner of the other model |

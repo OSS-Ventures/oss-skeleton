@@ -66,6 +66,9 @@ def terminal_state(run_dir, plan, aborted):
         return "insufficient", ["fewer_than_two_valid_proposals"], observed
     part = participation(run_dir, plan, active)
     reasons = phase_reasons(part)
+    codex = (plan.get("codex") or {})
+    if codex.get("available") is False:  # a Claude-only run by contract: degraded, and the reason says why
+        reasons.append(f"codex_unavailable_{codex['reason']}")
     if len(vendors) < 2:
         reasons.append("single_vendor")
     if len(active) < len(plan["proposers"]):

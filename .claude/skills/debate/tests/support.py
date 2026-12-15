@@ -7,12 +7,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 BIN = Path(__file__).resolve().parents[1] / "bin"
 sys.path.insert(0, str(BIN))
 
 import debate  # noqa: E402,F401
 import debate_args  # noqa: E402,F401
+import debate_codex  # noqa: E402,F401
 import debate_core  # noqa: E402,F401
 import debate_store  # noqa: E402,F401
 
@@ -53,6 +55,11 @@ class Base(unittest.TestCase):
         self.old_env = os.environ.get(debate_core.RUNS_ENV)
         os.environ[debate_core.RUNS_ENV] = str(self.root / "runs")
         self.addCleanup(self.restore_env)
+        # Hermetic: no test depends on the machine having the Codex CLI or the codex module on; the
+        # Codex-off contract's tests (test_codex_contract) patch this probe themselves.
+        probe = mock.patch.object(debate_codex, "codex_unavailable", return_value=None)
+        probe.start()
+        self.addCleanup(probe.stop)
 
     def restore_env(self):
         if self.old_env is None:
