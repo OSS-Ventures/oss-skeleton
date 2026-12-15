@@ -15,8 +15,9 @@ def require_codex_where_owed(effort, reason, run_id=None):
                           + {"module_off": "the project turned the codex module off",
                              "cli_absent": "the codex CLI is not installed",
                              "module_selection_unreadable": "the module selection could not be read",
-                             "cli_unusable": "the codex CLI is below the launcher's version floor or the launcher "
-                                             "is missing"}.get(reason, reason)
+                             "cli_unusable": "the codex CLI is below the launcher's version floor, or "
+                                             ".claude/bin/codex-run is missing or not executable; run "
+                                             "`.claude/bin/codex-run check` to see which"}.get(reason, reason)
                           + "). " + (f"The run {run_id} exists: close it with `finish --run {run_id} --aborted "
                                      f"codex_unavailable_{reason}`. " if run_id else "Nothing was started. ")
                           + "Use --effort low or medium for a Claude-only run, or turn the codex module on and "

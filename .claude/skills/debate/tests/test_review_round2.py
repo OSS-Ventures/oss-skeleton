@@ -65,12 +65,39 @@ class TestBoundedCitationErrors(Run):  # 2
         self.assertFalse(entry["valid"])
         self.assertLess(len(json.dumps(entry)), 1000)
 
+    def test_many_claims_with_malformed_ids_give_one_bounded_error(self):
+        many = proposal()
+        many["claims"] = [{"text": f"claim {i}", "fact_ids": ["?"], "reasoning": "r"} for i in range(1500)]
+        self.ingest_raw("p3", many, "claude")
+        entry = json.loads((self.run_dir / "ingest.json").read_text())["p3"]
+        self.assertFalse(entry["valid"])
+        self.assertEqual(len(entry["errors"]), 1)
+        self.assertIn("1500", entry["errors"][0])
+        code, _, err = self.writer_packet()
+        self.assertEqual(code, 0, err)
+        self.assertLess(len((self.run_dir / "packets" / "wri-1.md").read_text()), 20_000)
+
+    def test_a_single_malformed_id_still_names_itself(self):
+        self.ingest_raw("p3", proposal(fact_ids=("bad id",)), "claude")
+        entry = json.loads((self.run_dir / "ingest.json").read_text())["p3"]
+        self.assertFalse(entry["valid"])
+        self.assertIn("bad id", entry["errors"][0])
+
     def test_a_few_unknown_ids_still_name_themselves_and_the_packet_builds(self):
         self.ingest_raw("p3", proposal(fact_ids=self.unknown(3)), "claude")
         entry = json.loads((self.run_dir / "ingest.json").read_text())["p3"]
         self.assertFalse(entry["valid"])
         self.assertIn("x00000", entry["errors"][0])
         self.assertEqual(self.writer_packet()[0], 0)
+
+
+class TestRefusalNamesTheLauncher(Run):
+    def test_the_cli_unusable_refusal_names_a_non_executable_launcher_and_the_check(self):
+        with mock.patch.object(debate_codex, "codex_unavailable", return_value="cli_unusable"):
+            code, _, err = self.run_cli("init", "--effort", "high", "--", "topic")
+        self.assertEqual(code, 2)
+        self.assertIn("not executable", err)
+        self.assertIn(".claude/bin/codex-run check", err)
 
 
 class TestLauncherMustBeExecutable(unittest.TestCase):  # 4
