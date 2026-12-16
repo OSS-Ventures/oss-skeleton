@@ -288,7 +288,7 @@ def _hook_commands(project):
     commands = []
     for groups in hooks.values() if isinstance(hooks, dict) else ():
         for group in groups if isinstance(groups, list) else ():
-            for hook in group.get("hooks", []) if isinstance(group, dict) else ():
+            for hook in (group.get("hooks") or []) if isinstance(group, dict) else ():
                 if isinstance(hook, dict) and isinstance(hook.get("command"), str):
                     commands.append(hook["command"])
     return commands

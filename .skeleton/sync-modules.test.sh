@@ -63,7 +63,8 @@ elif cmd == "apply":
 elif cmd == "withheld":
     for p in sys.stdin.read().splitlines():
         for s in slugs:
-            if not on(s) and any(p.startswith(a) if a.endswith("/") else fnmatch.fnmatchcase(p, a) for a in cat[s].get("active", [])):
+            kept = lambda a: any(on(r) for r in cat[s].get("needed_by", {}).get(a, []))
+            if not on(s) and any(p.startswith(a) if a.endswith("/") else fnmatch.fnmatchcase(p, a) for a in cat[s].get("active", []) if not kept(a)):
                 print(p)
 elif cmd == "compose-doc":
     if os.environ.get("STUB_COMPOSE_FAIL"):
@@ -432,6 +433,22 @@ check "…project-fields is told which modules are off" 'grep -q "^project-field
 CHECK; rc=$?
 check "--check is green after turning a module off, its dormant file present" '[ $rc -eq 0 ]'
 commit_all "$TMP/proj"
+
+# needed_by: the owner (codex) is off; its file ships while the reader (lots) is on, and is retired
+# under the owner when the last reader goes off.
+python3 -I -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c["modules"]["codex"]["needed_by"]={"tools/codex/skill.md": ["lots"]}; json.dump(c,open(p,"w"))' "$TMP/skel/.skeleton/catalogue.json"
+commit_all "$TMP/skel"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "a needed_by file of an off owner ships while its reader is on, not counted as withheld" \
+    '[ $rc -eq 0 ] && [ -f "$TMP/proj/tools/codex/skill.md" ] && ! grep -q "would withhold\|withheld: tools/codex/skill.md" "$TMP/out"'
+commit_all "$TMP/proj"
+LOTS_OFF=$TMP/lots-off.json; answers "$LOTS_OFF" false true false
+"$TMP/skel/.skeleton/sync" --features-from "$LOTS_OFF" --retire module-codex "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "turning off the last reader, the owner already off, retires the file under the owner" \
+    '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/tools/codex/skill.md" ] && ! lock_has tools/codex/skill.md && grep -q "retired with module codex, which is off: tools/codex/skill.md" "$TMP/out"'
+commit_all "$TMP/proj"
+python3 -I -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); del c["modules"]["codex"]["needed_by"]; json.dump(c,open(p,"w"))' "$TMP/skel/.skeleton/catalogue.json"
+commit_all "$TMP/skel"
 
 # --check: a hand edit of features, and a withheld file put back.
 python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c["features"]["codex"]["on"]=True; open(p,"w").write(json.dumps(c))' "$TMP/proj/.skeleton/project.json"

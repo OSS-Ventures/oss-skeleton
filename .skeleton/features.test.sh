@@ -367,6 +367,27 @@ with_features '"alpha": [false, 1], "beta": [true, 1], "gamma": [true, 1]'
 printf 'g <!-- module:gamma -->\n' > "$DOC"; compose
 check "compose-doc on an invalid selection prints nothing and refuses" '[ "$rc" -eq 1 ] && [ ! -s "$TMP/out" ] && grep -qF "requires" "$TMP/err"'
 
+# --- needed_by: an off module's active file ships while a reader is on -----------------------
+write_catalogue "$TMP/cat-nb.json" 'c["modules"]["alpha"]["needed_by"] = {"a/alpha/": ["gamma"]}'
+with_features '"alpha": [false, 1], "beta": [false, 1], "gamma": [true, 1]'
+printf 'a/alpha/SKILL.md\n' | python3 -I "$FEATURES" withheld --config "$CFG" --catalogue "$TMP/cat-nb.json" >"$TMP/out" 2>&1; rc=$?
+check "withheld spares a needed_by path while one of its readers is on" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ]'
+feat_c suites "$TMP/cat-nb.json" --config "$CFG" -- "bash a/alpha/x.test.sh"
+check "suites keeps the suite of a needed_by path, from the same selection" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "'"'"'bash a/alpha/x.test.sh'"'"'" ]'
+with_features '"alpha": [false, 1], "beta": [false, 1], "gamma": [false, 1]'
+printf 'a/alpha/SKILL.md\n' | python3 -I "$FEATURES" withheld --config "$CFG" --catalogue "$TMP/cat-nb.json" >"$TMP/out" 2>&1; rc=$?
+check "…and withholds it again once the last reader is off (must remain refused)" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "a/alpha/SKILL.md" ]'
+feat_c suites "$TMP/cat-nb.json" --config "$CFG" -- "bash a/alpha/x.test.sh"
+check "…and suites drops the suite again" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ]'
+config '{"version": 3, "toolchain": {"profiles": {"base": []}}}'
+
+# --- a settings.json group with "hooks": null is no hook, never a crash ----------------------
+mkdir -p "$TMP/hn/.claude"
+printf '{"hooks": {"PreToolUse": [{"hooks": null}, {"hooks": [{"command": "x blocker"}]}]}}\n' > "$TMP/hn/.claude/settings.json"
+write_catalogue "$TMP/cat-hn.json" 'c["modules"]["alpha"]["prefill"]["strong"].append({"kind": "settings-hook", "commands": ["blocker"], "signal_fr": "s"})'
+python3 -I "$FEATURES" questions --project "$TMP/hn" --catalogue "$TMP/cat-hn.json" --format json >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "a null hooks group is skipped, the next group still read" '[ "$rc" -eq 0 ] && ! grep -q Traceback "$TMP/err"'
+
 # --- verify: the catalogue against the manifest's expanded paths -----------------------
 feat verify
 check "verify accepts the fixture catalogue" '[ "$rc" -eq 0 ]'
@@ -390,6 +411,14 @@ check "verify refuses a path claimed by two modules" \
     '[ "$rc" -eq 1 ] && grep -qF "a/alpha/x.test.sh" "$TMP/err" && grep -qF "alpha" "$TMP/err" && grep -qF "gamma" "$TMP/err"'
 verify_with 'c["modules"]["gamma"]["files"] = ["a/core.sh"]'
 check "verify accepts a path only one module claims" '[ "$rc" -eq 0 ]'
+verify_with 'c["modules"]["alpha"]["needed_by"] = {"a/alpha/": ["beta"]}'
+check "verify accepts a needed_by naming an own active path and a real other module" '[ "$rc" -eq 0 ]'
+verify_with 'c["modules"]["alpha"]["needed_by"] = {"a/core.sh": ["beta"]}'
+check "verify refuses a needed_by key that is not in the module's own active list" '[ "$rc" -eq 1 ] && grep -qF "alpha.needed_by: \`a/core.sh\`" "$TMP/err"'
+verify_with 'c["modules"]["alpha"]["needed_by"] = {"a/alpha/": ["nope"]}'
+check "verify refuses a needed_by reader that is no module" '[ "$rc" -eq 1 ] && grep -qF "\`nope\` is not another module" "$TMP/err"'
+verify_with 'c["modules"]["alpha"]["needed_by"] = {"a/alpha/": ["alpha"]}'
+check "verify refuses a module that reads its own file" '[ "$rc" -eq 1 ] && grep -qF "\`alpha\` is not another module" "$TMP/err"'
 verify_with 'c["modules"]["gamma"]["files"] = ["s/seeded.txt"]; c["modules"]["gamma"]["active"] = ["s/seeded.txt"]'
 check "verify refuses an active path that is not owned" '[ "$rc" -eq 1 ] && grep -qF "s/seeded.txt is seeded" "$TMP/err"'
 verify_with 'c["modules"]["gamma"]["active"] = ["a/core.sh"]'
