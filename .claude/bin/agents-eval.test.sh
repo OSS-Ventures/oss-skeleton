@@ -490,6 +490,13 @@ try:
 except ae.SetupError as e:
     check("preflight refuses a model that is not the clone's", "not loaded" in str(e))
 check("codex version floor parses", ae.version_tuple("codex-cli 0.146.0") == (0, 146, 0) and ae.version_tuple("codex-cli 0.145.9") < ae.CODEX_FLOOR)
+# The floor is spelled in codex-run and in run.py; a copy that moves alone is silent in the other.
+def sh_floor(text):
+    m = re.search(r'^CODEX_MIN_VERSION="([^"]+)"', text, re.M)
+    return ae.version_tuple(m.group(1)) if m else None
+real_cr = open(os.path.join(os.environ["DIR"], "codex-run")).read()
+check("codex floor: codex-run and run.py spell the same floor", sh_floor(real_cr) == ae.CODEX_FLOOR)
+check("codex floor: a codex-run that moved alone is told apart", sh_floor(real_cr.replace('CODEX_MIN_VERSION="0.146.0"', 'CODEX_MIN_VERSION="0.147.0"')) != ae.CODEX_FLOOR)
 
 # --- killpg
 ae.KILL_GRACE = 1
