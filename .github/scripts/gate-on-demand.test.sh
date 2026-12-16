@@ -70,7 +70,7 @@ WF_GRANT=$'name: gate on demand\njobs:\n  gate:\n    permissions:\n      content
 BASEWF=$WF_PLAIN
 fx_path() { printf %s "repos/$REPO/contents/$WF?ref=$1" | tr -c A-Za-z0-9 _; }
 # blob_fx <ref> <answer>: for the head, what the contents API's `--jq .sha` prints for the on-demand workflow at <ref>
-# (the fake gh ignores --jq, so the fixture is the printed answer). For the default branch's commit the run reads the
+# (the fake gh applies --jq to a JSON object fixture, so a bare printed answer is stored as it is). For the default branch's commit the run reads the
 # whole answer, so the fixture is {"sha": <answer>, "content": <base64 of $BASEWF>}; basefx_raw writes any answer.
 # A ref with no fixture is a failed read (exit 1).
 blob_fx() {

@@ -407,7 +407,7 @@ An option of the same block: `"skip_on_demand_flake_check": true`, a boolean, de
   - whether the token also reads organisation packages of internal visibility that were never granted;
   - that the pulls API gives a null head repository for a deleted fork (the refusal fails closed either way).
 - Maestro's direct merge mode is in this skeleton's contract (`.skeleton/maestro`); that its publisher posts the status is what Maestro's session reported, not observed from here.
-- `gate.yml`'s fixed header still describes pull request runs, and nothing checks that the GitHub lock is set.
+- Nothing checks that the GitHub lock is set.
 
 ## Moving from a hand-built form
 

@@ -44,6 +44,8 @@ check "…a pipe continued on the next line, at the reader's line" "refused \$'c
 check "…a leading pipe on a continuation line, at the reader's line" "refused \$'cat f \\\\\\n    | grep -q x' 4"
 check "…under set -o pipefail and set -uo pipefail alike" \
     "printf '#!/bin/bash\nset -o pipefail\ncat f | head -1\n' > \"\$TMP/o\" && run \"\$TMP/o\" && [ \$rc = 1 ]"
+check "…a script that turns pipefail on inside an if, then a later pipe" \
+    "printf '#!/bin/bash\nif [ -n \"\$CI\" ]; then set -o pipefail; fi\ncat f | head -1\n' > \"\$TMP/ifpf\" && run \"\$TMP/ifpf\" && [ \$rc = 1 ] && grep -qF \"\$TMP/ifpf:3:\" <<<\"\$out\""
 check "…the refusal names the remedies" \
     "refused 'cat f | head -1' && grep -qF 'here-string' <<<\"\$out\" && grep -qF 'pipefail-ok' <<<\"\$out\""
 
@@ -65,6 +67,9 @@ check "…but a marker with no reason is not one" "refused 'yes | head -1  # pip
 printf '#!/usr/bin/env bash\nset -u\ncat f | head -1\n' > "$TMP/nopf"
 run "$TMP/nopf"
 check "…a script that never turns pipefail on" '[ "$rc" = 0 ]'
+printf '#!/bin/bash\nif [ -n "$CI" ]; then echo set; fi\ncat f | head -1\n' > "$TMP/ifnopf"
+run "$TMP/ifnopf"
+check "…and an if whose body does not turn pipefail on stays out of scope" '[ "$rc" = 0 ]'
 printf 'cat f | head -1\n' > "$TMP/text"
 run "$TMP/text"
 check "…a file that is not a shell script" '[ "$rc" = 0 ]'

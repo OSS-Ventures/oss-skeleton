@@ -54,7 +54,7 @@ stop_progress() {
 interrupt() {
     local pid
     stop_progress
-    for pid in "${pids[@]}"; do kill -TERM -- "-$pid" 2>/dev/null; done
+    for pid in ${pids[@]+"${pids[@]}"}; do kill -TERM -- "-$pid" 2>/dev/null; done
     echo "run-parallel: interrupted; logs kept in $logs"
     exit 130
 }
