@@ -3,6 +3,7 @@
 
     agents-block compose --features "<on slugs>" [--drop-rules "<ids>"] <AGENTS.md>
     agents-block project-template --features "<on slugs>" <AGENTS.md>
+    agents-block fill-templates <AGENTS.md>
     agents-block check [--catalogue <catalogue.json>] [--ledger <rules.tsv>] <AGENTS.md>
     agents-block overrides --ledger <rules.tsv> <AGENTS.md>
 
@@ -47,6 +48,14 @@ with no module marker composes to exactly what block() prints.
 project-template prints § Project's template as the sync's first-sync path
 appends it: every line after the title, up to the begin marker, minus the lines
 tagged with a false EXPR, tags stripped.
+
+A § Project field the skeleton fills in for itself ends with `<!-- template: TEXT -->`
+(before its module tag, if any): a fresh project's § Project gets TEXT, a placeholder,
+in place of everything after the field's head (`- **Name** (note):`), so the skeleton's
+own value never travels. project-template does it; fill-templates does it alone, on
+a file read as it is (module tags kept, the block and the rest untouched), for a sync
+without modules. The marker is allowed only on a field line before the block; `check`
+refuses it elsewhere. An existing project's § Project is never rewritten.
 
 check validates the grammar of the whole file and prints nothing. Slugs come
 from --catalogue's `modules` keys, plus `core`, when it is given; otherwise any
@@ -99,6 +108,9 @@ LITERAL = rf"!?{SLUG}"
 EXPR = rf"{LITERAL}(?:\+{LITERAL})*"
 REGION_OPEN = re.compile(rf"<!-- module:({EXPR}) -->")
 REGION_CLOSE = "<!-- /module -->"
+TEMPLATE_HINT = "<!-- template:"
+TEMPLATE_MARKER = re.compile(r" <!-- template: (.+?) -->")
+TEMPLATE_HEAD = re.compile(r"^(\s*[-*+]\s+\*\*[^*]+\*\*(?: \([^)]*\))?:)\s")
 LINE_TAG = re.compile(rf"^(.*\S) <!-- module:({EXPR}) -->$")
 ANY_MARKER = re.compile(r"<!-- */?module\b")
 RULE_MARKER = re.compile(r"<!-- rule:")
@@ -172,6 +184,18 @@ def line_tag(text):
     if not match:
         return text, None
     return match.group(1), parse_expr(match.group(2))
+
+
+def fill_template(text):
+    """The line with its template marker applied: the field's head, then TEXT, then
+    what followed the marker (a module tag). A line with no marker is returned as it is."""
+    match = TEMPLATE_MARKER.search(text)
+    if not match:
+        return text
+    head = TEMPLATE_HEAD.match(text[: match.start()] + " ")
+    if not head:
+        raise Refused("a template marker needs a `- **Field**:` line")
+    return head.group(1) + " " + match.group(1) + text[match.end():]
 
 
 def rule_marker_allowed(literals):
@@ -377,6 +401,14 @@ def parse(lines, path, slugs=None):
         if ANY_MARKER.search(body):
             error(number, "a stray module marker: a region takes a whole line, a tag ends one, "
                   f"and its expr is {EXPR}")
+        if TEMPLATE_HINT in body and index not in fence:
+            if index >= begin:
+                error(number, "a template marker outside § Project: only a field before the block carries one")
+            else:
+                try:
+                    fill_template(body)
+                except Refused as err:
+                    error(number, str(err))
         if tag is not None and index > end:
             error(number, "a module tag after the skeleton block")
         if tag is not None:
@@ -441,7 +473,20 @@ def compose(parsed, begin, end, on, path, drop=frozenset()):
 
 
 def project_template(parsed, begin, on):
-    return [line.text + line.ending for line in parsed if 1 < line.number <= begin and holds(line.literals, on)]
+    return [fill_template(line.text) + line.ending for line in parsed if 1 < line.number <= begin and holds(line.literals, on)]
+
+
+def fill_templates(lines, path):
+    """Every line before the begin marker (all of them when there is none) with its template marker applied."""
+    begin = next((i for i, line in enumerate(lines) if line.startswith(BEGIN)), len(lines))
+    out = []
+    for index, raw in enumerate(lines):
+        text, ending = split_ending(raw)
+        try:
+            out.append((fill_template(text) if index < begin else text) + ending)
+        except Refused as err:
+            raise Refused(f"{path}:{index + 1}: {err}") from err
+    return out
 
 
 def parse_on(value):
@@ -702,6 +747,9 @@ def run(argv):
         lines = read_lines(path)
         block_bounds(lines, path)
         return overrides(lines, path, opts["--ledger"])
+    if command == "fill-templates":
+        _, path = options(args, set())
+        return fill_templates(read_lines(path), path)
     if command not in ("compose", "project-template"):
         raise Refused(f"unknown subcommand {command!r}\n{__doc__.split(chr(10) * 2)[1]}")
     opts, path = options(args, {"--features", "--drop-rules"})

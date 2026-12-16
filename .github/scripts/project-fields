@@ -45,6 +45,7 @@ AGENTS_BLOCK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".
 
 
 MODULE_TAG = "<!-- module:"
+TEMPLATE_HINT = "<!-- template:"
 _agents_block = []
 
 
@@ -186,7 +187,7 @@ def main(argv):
         return 2
     previous = read(args[2]) if len(args) == 3 else None
     for line in missing(read(args[0]), read(args[1]), previous, off):
-        print(line)
+        print(agents_block().fill_template(line) if TEMPLATE_HINT in line else line)
     return 0
 
 

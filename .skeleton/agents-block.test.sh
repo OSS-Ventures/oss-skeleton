@@ -209,6 +209,39 @@ run project-template --features "" "$TMP/plain"
 check "project-template of an untagged file is its lines between title and block (must remain allowed)" \
     '[ $rc -eq 0 ] && sed -n "2,6p" "$TMP/plain" | cmp -s - "$TMP/out"'
 
+# A field the skeleton fills for itself declares its template text with a trailing
+# `<!-- template: TEXT -->`: a fresh project's § Project gets TEXT in place of the value.
+cat > "$TMP/tpl" <<'EOF2'
+# AGENTS.md
+
+## Project
+
+- **Stack**: `<language>`
+- **What CI gates** (pipeline step 3): the skeleton's own value <!-- template: `<which workflow, which trigger>` -->
+- **Lots**: own <!-- template: `<lot value>` --> <!-- module:x -->
+
+<!-- skeleton:begin -->
+## Rules
+<!-- skeleton:end -->
+EOF2
+run project-template --features "x" "$TMP/tpl"
+check "project-template puts a field's template text in place of the skeleton's own value, head kept" \
+    '[ $rc -eq 0 ] && has "- **What CI gates** (pipeline step 3): \`<which workflow, which trigger>\`" && lacks "skeleton'"'"'s own value" && lacks "template:"'
+check "…and a field that also carries a module tag gets it, the tag stripped" 'has "- **Lots**: \`<lot value>\`"'
+run project-template --features "" "$TMP/tpl"
+check "…an off module's templated field is dropped, not filled" 'lacks "Lots" && has "- **Stack**: \`<language>\`"'
+run fill-templates "$TMP/tpl"
+check "fill-templates fills the field and keeps a module tag, the block and everything else as they are" \
+    '[ $rc -eq 0 ] && has "- **Lots**: \`<lot value>\` <!-- module:x -->" && has "<!-- skeleton:begin -->" && has "# AGENTS.md" && lacks "template:"'
+run check "$TMP/tpl"
+check "check accepts a template marker in § Project (must remain allowed)" '[ $rc -eq 0 ]'
+{ cat "$TMP/tpl"; printf 'late <!-- template: `<x>` -->\n'; } > "$TMP/tpl-late"
+run check "$TMP/tpl-late"
+check "check refuses a template marker after the block, naming the line" '[ $rc -eq 2 ] && grep -q "tpl-late:12: .*template" "$TMP/err"'
+printf '# T\n\n## Project\n\nfree text <!-- template: `<x>` -->\n\n<!-- skeleton:begin -->\n<!-- skeleton:end -->\n' > "$TMP/tpl-nofield"
+run check "$TMP/tpl-nofield"
+check "check refuses a template marker on a line that is no field, naming the line" '[ $rc -eq 2 ] && grep -q "tpl-nofield:5: .*template" "$TMP/err"'
+
 # check: the grammar.
 run check "$TMP/alt"
 check "check accepts alternates, a+!b, line tags and a rule marker in a single-slug region" '[ $rc -eq 0 ]'

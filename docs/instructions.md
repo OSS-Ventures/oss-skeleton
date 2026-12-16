@@ -7,9 +7,9 @@ decision is made against.
 
 ## Loader matrix
 
-Floors: Claude Code 2.1.277 or later, which can read `AGENTS.md` natively, but only when no `CLAUDE.md` exists, so this repo keeps the `@AGENTS.md` pointer in `CLAUDE.md` and the root is loaded through it; Codex CLI as
-`.claude/bin/codex-run` pins it (`docs/codex.md` § The launcher), measured here
+Floors: Claude Code 2.1.277 or later, which can read `AGENTS.md` natively, but only when no `CLAUDE.md` exists, so this repo keeps the `@AGENTS.md` pointer in `CLAUDE.md` and the root is loaded through it; Codex CLI, measured here
 on 0.160.1.
+Codex's floor is pinned by `.claude/bin/codex-run` (`docs/codex.md` § The launcher). <!-- module:codex -->
 
 ### Claude Code
 

@@ -1,7 +1,8 @@
 # Migration directories a Maestro run may only ADD to, read by
-# .github/agent-migration-check and .github/agent-migration-renumber, which
-# .maestro.yml `publish_checks` runs (docs/agent-loop.md § Append-only
-# migration directories).
+# .github/agent-migration-check and, when the maestro module is on, by
+# .github/agent-migration-renumber and the `publish_checks` of the project's
+# Maestro configuration (docs/agent-loop.md § Append-only migration
+# directories).
 #
 # Why this file exists: `write_paths` grants a directory, and a directory grant
 # cannot say "new files only". A migration that has run is never edited, and a
@@ -10,7 +11,8 @@
 # next, append their checksum lines, and append to one list file — nothing
 # else. A directory not named here is judged by `write_paths` and `deny_paths`
 # alone. Each directory named here is also one `<dir>*<suffix>` glob in
-# `add_only_paths`, and maestro-config-check holds the two equal.
+# `add_only_paths`, and, with the maestro module on, maestro-config-check
+# holds the two equal.
 #
 # The number is checked against main as fetched when the run publishes, and
 # that is the whole bound: two runs started on one main that both publish

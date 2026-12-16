@@ -374,4 +374,29 @@ tags_project "$PH_JSON"
 SYNC --features-from "$TMP/tags-off.json" --retire module-release-tags "$TMP/proj"; rc=$?
 check "release-tags answered off with no release_tags block goes through (must remain allowed)" '[ $rc -eq 0 ]'
 
+# A field the skeleton fills for itself reaches a fresh project, through the composed § Project template, as its
+# template text; the skeleton's own value never travels.
+make_features_skeleton; make_project
+SK_VALUE="the skeleton's own gate claim"
+cat > "$TMP/skel/AGENTS.md" <<EOF2
+# AGENTS.md
+
+## Project
+
+- **Stack**: \`<stack>\`
+- **What CI gates** (pipeline step 3): $SK_VALUE <!-- template: \`<which workflow, which trigger, what it skips>\` -->
+
+<!-- skeleton:begin -->
+## Rules
+
+Kept line.
+<!-- skeleton:end -->
+EOF2
+commit_all "$TMP/skel"
+SYNC --features-from "$TMP/all-answers.json" "$TMP/proj"; rc=$?
+check "a first sync with modules gives a fresh project the field's template text, not the skeleton's value" \
+    '[ $rc -eq 0 ] && grep -qF -- "- **What CI gates** (pipeline step 3): \`<which workflow, which trigger, what it skips>\`" "$TMP/proj/AGENTS.md" && ! grep -qF "$SK_VALUE" "$TMP/proj/AGENTS.md" && ! grep -q "template:" "$TMP/proj/AGENTS.md"'
+check "…the other fields and the block come as the skeleton's (must remain allowed)" \
+    'grep -qF -- "- **Stack**: \`<stack>\`" "$TMP/proj/AGENTS.md" && grep -q "Kept line." "$TMP/proj/AGENTS.md"'
+
 sync_test_done

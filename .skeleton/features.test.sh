@@ -988,8 +988,8 @@ PY
     INSTR=$ROOT/docs/instructions.md
     withheld_off codex
     python3 -I "$FEATURES" compose-doc --config "$TMP/off-codex.json" "$INSTR" > "$TMP/composed-codex.md" 2>"$TMP/err"; rc=$?
-    check "compose-doc on docs/instructions.md with codex off drops the docs/codex.md row and changes no other line" \
-        '[ "$rc" -eq 0 ] && ! grep -qF "| \`docs/codex.md\` |" "$TMP/composed-codex.md" && grep -qF "| \`docs/agents-eval.md\` |" "$TMP/composed-codex.md" && [ "$(diff <(sed -E "s/ <!-- module:[!a-z0-9+-]+ -->[[:space:]]*\$//" "$INSTR") "$TMP/composed-codex.md" | grep -c "^[<>]")" -eq 1 ]'
+    check "compose-doc on docs/instructions.md with codex off drops the docs/codex.md row and the codex floor line, and changes no other line" \
+        '[ "$rc" -eq 0 ] && ! grep -qF "| \`docs/codex.md\` |" "$TMP/composed-codex.md" && grep -qF "| \`docs/agents-eval.md\` |" "$TMP/composed-codex.md" && ! grep -qF "pinned by \`.claude/bin/codex-run\`" "$TMP/composed-codex.md" && [ "$(diff <(sed -E "s/ <!-- module:[!a-z0-9+-]+ -->[[:space:]]*\$//" "$INSTR") "$TMP/composed-codex.md" | grep -c "^[<>]")" -eq 2 ]'
     python3 -I "$FEATURES" compose-doc --config "$TMP/absent.json" "$INSTR" > "$TMP/composed-all.md" 2>"$TMP/err"; rc=$?
     check "compose-doc on docs/instructions.md with every module on keeps every row, the tags stripped and nothing else changed (must remain allowed)" \
         '[ "$rc" -eq 0 ] && ! grep -q " <!-- module:[!a-z0-9+-]* -->[[:space:]]*\$" "$TMP/composed-all.md" && cmp -s "$TMP/composed-all.md" <(sed -E "s/ <!-- module:[!a-z0-9+-]+ -->[[:space:]]*\$//" "$INSTR")'

@@ -310,4 +310,67 @@ check "recap off with the rule overridden is accepted" '[ $rc -eq 0 ]'
 check "...the lock records the overrides#skeleton entry for that id's set" 'lock_has_entry'
 check "...and the recap rule's extent is gone from the block" '! grep -q "Recap extent detail" "$TMP/proj/AGENTS.md" && grep -q "Kept line" "$TMP/proj/AGENTS.md"'
 
+# --- a field the skeleton fills for itself: its template text travels, never its value ---------
+SK_VALUE='the skeleton'"'"'s own gate claim'
+tpl_skeleton() {
+    make_ov_skeleton
+    cat > "$TMP/skel/AGENTS.md" <<EOF2
+# AGENTS.md
+
+## Project
+
+- **Stack**: \`<stack>\`
+- **What CI gates** (pipeline step 3): $SK_VALUE <!-- template: \`<which workflow, which trigger, what it skips>\` -->
+
+<!-- skeleton:begin -->
+## Rules
+
+Kept line v1.
+<!-- skeleton:end -->
+EOF2
+    commit_all "$TMP/skel"
+}
+tpl_skeleton; make_project
+SYNC "$TMP/proj"; rc=$?
+check "a first sync without modules gives a fresh project the field's template text, not the skeleton's value" \
+    '[ $rc -eq 0 ] && grep -qF -- "- **What CI gates** (pipeline step 3): \`<which workflow, which trigger, what it skips>\`" "$TMP/proj/AGENTS.md" && ! grep -qF "$SK_VALUE" "$TMP/proj/AGENTS.md" && ! grep -q "template:" "$TMP/proj/AGENTS.md"'
+check "…the other fields and the block come as the skeleton's (must remain allowed)" \
+    'grep -qF -- "- **Stack**: \`<stack>\`" "$TMP/proj/AGENTS.md" && grep -q "Kept line v1." "$TMP/proj/AGENTS.md"'
+commit_all "$TMP/proj"
+sed -i.bak 's/^- \*\*What CI gates\*\* (pipeline step 3):.*$/- **What CI gates** (pipeline step 3): the project'"'"'s own value/' "$TMP/proj/AGENTS.md" && rm -f "$TMP/proj/AGENTS.md.bak"
+commit_all "$TMP/proj"
+sed -i.bak 's/Kept line v1/Kept line v2/' "$TMP/skel/AGENTS.md" && rm -f "$TMP/skel/AGENTS.md.bak"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "a later sync updates the block and never rewrites the project's § Project value" \
+    '[ $rc -eq 0 ] && grep -q "Kept line v2" "$TMP/proj/AGENTS.md" && grep -qF "the project'"'"'s own value" "$TMP/proj/AGENTS.md" && ! grep -qF "$SK_VALUE" "$TMP/proj/AGENTS.md"'
+# A field the project lacks is listed with the template text too.
+tpl_skeleton; make_project
+printf '# AGENTS.md\n\n## Project\n\n- **Stack**: `mine`\n\n' > "$TMP/proj/AGENTS.md"; block_of "$TMP/skel/AGENTS.md" >> "$TMP/proj/AGENTS.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a field the project lacks is listed with its template text, never the skeleton's value" \
+    '[ $rc -eq 0 ] && grep -qF "      - **What CI gates** (pipeline step 3): \`<which workflow, which trigger, what it skips>\`" "$TMP/out" && ! grep -qF "$SK_VALUE" "$TMP/out"'
+check "…and the project's file is unchanged outside the block (must remain allowed)" \
+    '! grep -q "What CI gates" "$TMP/proj/AGENTS.md"'
+
+# A template copy's AGENTS.md is the skeleton's own: its templated field keeps the skeleton's value and the
+# marker. The sync never writes § Project, so it lists the marker; a project that already rewrote the field
+# (no marker, its own value) is not listed. A field still holding the skeleton's value word for word is noticed.
+tpl_skeleton; make_project
+cp "$TMP/skel/AGENTS.md" "$TMP/proj/AGENTS.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a template copy's templated field is listed, naming its line, with what to do" \
+    '[ $rc -eq 0 ] && grep -q "still carries the skeleton.s template marker" "$TMP/out" && grep -q "^      6: - \*\*What CI gates\*\* (pipeline step 3): the skeleton.s own gate claim <!-- template:" "$TMP/out"'
+check "…and § Project is left as it was" 'grep -qF "<!-- template:" "$TMP/proj/AGENTS.md" && grep -qF "$SK_VALUE" "$TMP/proj/AGENTS.md"'
+check "…and the verbatim-value notice stays quiet for it: the marker notice covers it" '! grep -q "still holds the skeleton.s own value" "$TMP/out"'
+tpl_skeleton; make_project
+printf '# AGENTS.md\n\n## Project\n\n- **Stack**: `mine`\n- **What CI gates** (pipeline step 3): our own workflow\n\n' > "$TMP/proj/AGENTS.md"; block_of "$TMP/skel/AGENTS.md" >> "$TMP/proj/AGENTS.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a project that rewrote the field, with no marker, is not listed nor noticed (must remain allowed)" \
+    '[ $rc -eq 0 ] && ! grep -q "template marker" "$TMP/out" && ! grep -q "skeleton.s own value" "$TMP/out"'
+tpl_skeleton; make_project
+printf '# AGENTS.md\n\n## Project\n\n- **Stack**: `mine`\n- **What CI gates** (pipeline step 3): %s\n\n' "$SK_VALUE" > "$TMP/proj/AGENTS.md"; block_of "$TMP/skel/AGENTS.md" >> "$TMP/proj/AGENTS.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a field still holding the skeleton's value word for word is noticed, never rewritten" \
+    '[ $rc -eq 0 ] && grep -q "\*\*What CI gates\*\* still holds the skeleton.s own value" "$TMP/out" && grep -qF "$SK_VALUE" "$TMP/proj/AGENTS.md"'
+
 sync_test_done
