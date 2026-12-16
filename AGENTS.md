@@ -278,7 +278,7 @@ RED, a failing test watched failing; GREEN, the smallest fix; REFACTOR. A behavi
 ## Conventions
 
 <!-- module:conventions -->
-- Immutability by default; files ≤ 800 lines by feature; functions ~50 lines, nesting ≤ 4; errors handled, never swallowed; input validated at system boundaries; named constants. A feature never reaches into another's internals; entry points hold no business logic.
+- Immutability by default; files ≤ 800 lines by feature (test suites and single-file scripts aside); functions ~50 lines, nesting ≤ 4; errors handled, never swallowed; input validated at system boundaries; named constants. A feature never reaches into another's internals; entry points hold no business logic.
 <!-- /module -->
 - No secrets in source. Config through one typed module, never scattered `process.env` / `os.environ` reads. <!-- rule:no-secrets-in-source -->
 <!-- module:conventions -->

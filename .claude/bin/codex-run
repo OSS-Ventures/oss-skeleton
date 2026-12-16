@@ -40,6 +40,7 @@ set -uo pipefail
 # The flags and event names above are a 0.146.0 contract. Refuse rather than
 # guess on an older CLI; a newer one is allowed through and may still surprise
 # you, which is the tradeoff a skeleton can live with.
+# Mirrored by CODEX_FLOOR in agents_eval/run.py; agents-eval.test.sh pins them equal.
 CODEX_MIN_VERSION="0.146.0"
 
 die() { printf 'codex-run: %s\n' "$1" >&2; exit 1; }

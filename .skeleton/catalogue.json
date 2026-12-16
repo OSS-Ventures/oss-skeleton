@@ -55,7 +55,7 @@
     },
     "conventions": {
       "rev": 1,
-      "meaning": "e231e5e285886a657de8b8261ae73aeb0608cfc5025b0b4825cb46e455693e90",
+      "meaning": "9b06f7e1bd4af99f141cc083ab55b9f78685b72b6a24ad4bf5a3d88b156853ef",
       "name_fr": "Conventions",
       "accroche": "les règles d'écriture du code",
       "c_est_quoi": "un ensemble de règles de qualité et de sécurité : fichiers courts, erreurs toujours gérées, aucun secret dans le code, requêtes à la base toujours paramétrées.",
