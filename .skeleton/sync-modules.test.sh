@@ -440,7 +440,7 @@ python3 -I -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c["modules"
 commit_all "$TMP/skel"
 "$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
 check "a needed_by file of an off owner ships while its reader is on, not counted as withheld" \
-    '[ $rc -eq 0 ] && [ -f "$TMP/proj/tools/codex/skill.md" ] && ! grep -q "would withhold\|withheld: tools/codex/skill.md" "$TMP/out"'
+    '[ $rc -eq 0 ] && [ -f "$TMP/proj/tools/codex/skill.md" ] && lock_has tools/codex/skill.md && grep -q "Module codex is off. 2 files" "$TMP/out"'
 commit_all "$TMP/proj"
 LOTS_OFF=$TMP/lots-off.json; answers "$LOTS_OFF" false true false
 "$TMP/skel/.skeleton/sync" --features-from "$LOTS_OFF" --retire module-codex "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
