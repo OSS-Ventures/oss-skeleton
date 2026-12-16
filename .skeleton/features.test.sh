@@ -654,19 +654,24 @@ say(sp["rev"] == 1 and sp["requires"] == [] and sp["default"] is True and sp["re
                           "weak": [{"kind": "path", "path": ".claude/skills/specify/", "signal_fr": ".claude/skills/specify/ présent"}]},
     "specify is rev 1, requires nothing, on and recommended, works without Maestro, and pre-fills from the skill's own directory only (no maestro-filled signal)")
 say(sp["active"] == [".claude/skills/specify/", ".agents/skills/specify/", ".claude/agents/oss-spec-planner.md",
-                     ".claude/agents/oss-spec-auditor.md", ".claude/agents/oss-spec-filed-auditor.md", ".claude/agents/oss-spec-extractor.md"]
+                     ".claude/agents/oss-spec-auditor.md", ".claude/agents/oss-spec-filed-auditor.md", ".claude/agents/oss-spec-extractor.md",
+                     ".github/agent-issue-brief", ".github/scripts/spec-audit", ".github/scripts/spec-check", ".github/scripts/issue-edit"]
+    and sp["needed_by"] == {".github/agent-issue-brief": ["pipeline", "maestro"], ".github/scripts/spec-audit": ["maestro"],
+                            ".github/scripts/spec-check": ["maestro"], ".github/scripts/issue-edit": ["maestro"]}
     and all(p in sp["files"] for p in (".github/agent-issue-brief*", ".github/scripts/issue-edit*", ".github/scripts/spec-audit*",
                                         ".github/scripts/spec-check*", ".skeleton/project-spec-check")),
-    "specify's active paths are the two skill directories and the four agents only: the scripts stay for Maestro's re-audit")
+    "specify's active paths are the two skill directories, the four agents and its four scripts, each script naming the modules that read it")
 say(ma["default"] is False and ma["recommande"] is False and ma["recommande_pourquoi"].strip()
-    and ma["active"] == [".github/agent-migration-renumber", ".github/scripts/maestro-config-check", ".skeleton/maestro/schema.json"]
+    and ma["active"] == [".github/agent-migration-renumber", ".github/scripts/maestro-config-check", ".skeleton/maestro/schema.json",
+                         ".github/agent-write-boundary", ".github/agent-migration-check"]
+    and ma["needed_by"] == {".github/agent-write-boundary": ["specify"], ".github/agent-migration-check": ["specify"]}
     and ma["name_fr"] == "Maestro" and "OSS" in ma["c_est_quoi"]
     and not any(k in ma[f] for f in ("c_est_quoi", "installe", "exemple", "quotidien") for k in ("/specify", "make spec-check"))
     and set(ma["files"]) == {".github/agent-write-boundary*", ".github/agent-migration-check*", ".github/agent-migration-renumber*",
                              ".github/scripts/maestro-config-check*", ".skeleton/maestro/", "docs/agent-loop.md",
                              ".github/agent-migrations"}
     and ma["prefill"] == {"strong": [], "weak": []},
-    "maestro is off by default, not recommended, active only what only Maestro runs (the renumberer, the config checker and its schema), names no /specify or make spec-check, and owns only what only Maestro needs")
+    "maestro is off by default, not recommended, active the renumberer, the config checker, its schema and the two checks specify reads, names no /specify or make spec-check, and owns only what only Maestro needs")
 say(not (set(sp["files"]) & set(ma["files"])), "specify and maestro claim no pattern in common")
 say(all(p in m["active"] for m in c.values() for p in m["files"] if p.startswith(".github/workflows/")),
     "every GitHub workflow a module owns is active: off, it is withheld like a skill")
@@ -698,16 +703,16 @@ PY
     check "describe post-deploy keeps its two regions, the Project field and the runbook rule, which the adjacent region does not absorb" \
         '[ "$rc" -eq 0 ] && python3 -I -c '"'"'import json,sys; a=json.load(open(sys.argv[1]))["projection"]["agents"]; sys.exit(not (len(a)==2 and all("Post-deploy runbook" in r["text"] for r in a) and not any("release tag" in r["text"] for r in a)))'"'"' "$TMP/out"'
     real describe specify
-    check "describe specify: the two skill directories and the four agents active, the spec-check gate and the doctor line in its make lines" \
+    check "describe specify: the two skill directories, the four agents and the four scripts active, the spec-check gate and the doctor line in its make lines" \
         '[ "$rc" -eq 0 ] && python3 -I -c '"'"'import json,sys; d=json.load(open(sys.argv[1]))["projection"]; a=d["active"]; m=d["make"]
 sys.exit(not (".claude/skills/specify/SKILL.md" in a and ".claude/agents/oss-spec-planner.md" in a and ".claude/agents/oss-spec-extractor.md" in a
-    and not any(p.startswith(".github/") or p.startswith(".skeleton/") for p in a)
+    and all(p in a for p in (".github/agent-issue-brief", ".github/scripts/spec-audit", ".github/scripts/spec-check", ".github/scripts/issue-edit"))
     and any("need_any_module,specify maestro" in l for l in m) and any("DOCTOR_SPEC_CHECK" in l for l in m)
     and not any("DOCTOR_MAESTRO_CONFIG" in l for l in m)))'"'"' "$TMP/out"'
     real describe maestro
-    check "describe maestro: the renumberer, the config checker and its schema active, the same gate and doctor lines plus the maestro-config-check doctor line" \
+    check "describe maestro: the renumberer, the config checker, its schema and the two checks active, the same gate and doctor lines plus the maestro-config-check doctor line" \
         '[ "$rc" -eq 0 ] && python3 -I -c '"'"'import json,sys; d=json.load(open(sys.argv[1]))["projection"]; m=d["make"]
-sys.exit(not (d["active"]==[".github/agent-migration-renumber", ".github/scripts/maestro-config-check", ".skeleton/maestro/schema.json"] and any("need_any_module,specify maestro" in l for l in m) and any("DOCTOR_SPEC_CHECK" in l for l in m)
+sys.exit(not (sorted(d["active"])==sorted([".github/agent-migration-renumber", ".github/scripts/maestro-config-check", ".skeleton/maestro/schema.json", ".github/agent-write-boundary", ".github/agent-migration-check"]) and any("need_any_module,specify maestro" in l for l in m) and any("DOCTOR_SPEC_CHECK" in l for l in m)
     and any("DOCTOR_MAESTRO_CONFIG" in l for l in m)))'"'"' "$TMP/out"'
     python3 -I - "$TMP" "$ROOT/.skeleton/catalogue.json" <<'PY'
 import json, sys
@@ -922,6 +927,34 @@ PY
     withheld_off maestro
     check "maestro off withholds the renumberer, the config checker and its schema, not agent-write-boundary (specify needs it) nor agent-migration-check" \
         'grep -qxF ".github/agent-migration-renumber" "$TMP/out" && grep -qxF ".github/scripts/maestro-config-check" "$TMP/out" && grep -qxF ".skeleton/maestro/schema.json" "$TMP/out" && ! grep -qxF ".github/agent-write-boundary" "$TMP/out" && ! grep -qxF ".github/agent-migration-check" "$TMP/out" && [ "$(wc -l < "$TMP/out")" -eq 3 ]'
+    withheld_offs() {  # <module>...: what `features withheld` prints for the tracked tree with every named module off
+        python3 -I - "$TMP/offs.json" "$ROOT/.skeleton/catalogue.json" "$@" <<'PY'
+import json, sys
+out, cat, *off = sys.argv[1:]
+mods = json.load(open(cat, encoding="utf-8"))["modules"]
+json.dump({"version": 3, "toolchain": {"profiles": {"base": []}},
+           "features": {s: {"on": s not in off, "rev": m["rev"]} for s, m in mods.items()}}, open(out, "w"))
+PY
+        real withheld --config "$TMP/offs.json" < "$TMP/tree.lst"
+    }
+    SHARED_SCRIPTS='.github/scripts/spec-audit .github/scripts/spec-check .github/scripts/issue-edit .github/agent-write-boundary .github/agent-migration-check'
+    all_in_out() { for f in "$@"; do grep -qxF "$f" "$TMP/out" || return 1; done; }
+    none_in_out() { for f in "$@"; do ! grep -qxF "$f" "$TMP/out" || return 1; done; }
+    withheld_offs specify maestro
+    check "specify and maestro off withhold the five specify/maestro scripts, and keep agent-issue-brief and recap.py for the pipeline" \
+        'all_in_out $SHARED_SCRIPTS && none_in_out .github/agent-issue-brief .github/scripts/recap.py'
+    withheld_offs specify
+    check "specify off alone withholds none of its scripts: Maestro still reads them (must remain allowed)" \
+        'none_in_out $SHARED_SCRIPTS .github/agent-issue-brief .github/scripts/recap.py'
+    withheld_offs maestro
+    check "maestro off alone keeps its two checks for specify (must remain allowed)" \
+        'none_in_out .github/agent-write-boundary .github/agent-migration-check'
+    withheld_offs pipeline specify maestro
+    check "pipeline, specify and maestro off withhold agent-issue-brief and recap.py with the rest" \
+        'all_in_out $SHARED_SCRIPTS .github/agent-issue-brief .github/scripts/recap.py'
+    withheld_offs pipeline specify
+    check "pipeline and specify off keep recap.py and agent-issue-brief for Maestro (must remain allowed)" \
+        'none_in_out .github/agent-issue-brief .github/scripts/recap.py'
     withheld_off release-tags
     check "release-tags off withholds docs/release-tags.md" 'grep -qxF "docs/release-tags.md" "$TMP/out"'
     withheld_off guards
