@@ -237,7 +237,7 @@
     },
     "lots": {
       "rev": 1,
-      "meaning": "4da08fefabc98f1b40af48d54a28de7b829708722e1248e3c3db4aae36de2330",
+      "meaning": "27a1a5af6148b767a3af033db0f81d7d4806ec8880e739e4d2424750938a72b7",
       "name_fr": "Lots",
       "accroche": "construire à plusieurs en parallèle",
       "c_est_quoi": "une grosse fonctionnalité est découpée en « lots », chacun confié à un agent qui travaille dans sa propre copie du dépôt (un « worktree »), avec ses ports et sa base de données. Un intégrateur assemble ensuite les lots.",
@@ -260,7 +260,8 @@
         "docs/lots.md"
       ],
       "active": [
-        ".claude/bin/lot"
+        ".claude/bin/lot",
+        "docs/lots.md"
       ],
       "prefill": {
         "strong": [
@@ -271,6 +272,12 @@
           }
         ],
         "weak": []
+      },
+      "needed_by": {
+        "docs/lots.md": [
+          "specify",
+          "maestro"
+        ]
       }
     },
     "specify": {
@@ -344,7 +351,7 @@
     },
     "maestro": {
       "rev": 2,
-      "meaning": "fbe0db2007e965a91c532a3002910fbd9b84dba847c1e4424f7aacc66a362da8",
+      "meaning": "1b232ed3c72436a13168e0f9d8e19cb0e31fa213fd6d811a02286dc29c6a46fa",
       "name_fr": "Maestro",
       "accroche": "des tickets que des agents construisent seuls",
       "c_est_quoi": "Maestro est le service de construction interne d'OSS Ventures, que le squelette atteint comme un service de construction externe compatible : il prend un ticket GitHub validé et le fait construire par des agents, jusqu'à une PR qu'un humain fusionne, ou que Maestro fusionne seul quand l'humain a aussi posé `maestro:merge`.",
@@ -374,7 +381,8 @@
         ".github/scripts/maestro-config-check",
         ".skeleton/maestro/schema.json",
         ".github/agent-write-boundary",
-        ".github/agent-migration-check"
+        ".github/agent-migration-check",
+        "docs/agent-loop.md"
       ],
       "prefill": {
         "strong": [],
@@ -386,6 +394,10 @@
         ],
         ".github/agent-migration-check": [
           "specify"
+        ],
+        "docs/agent-loop.md": [
+          "specify",
+          "lots"
         ]
       }
     },
