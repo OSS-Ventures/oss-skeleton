@@ -11,11 +11,47 @@ these cost to learn.
 | ----- | ----------- | ------ |
 | `.githooks/` | Git itself | Every client — Claude Code, Codex, a terminal, an IDE, an agent nobody planned for |
 | `.claude/hooks/` | Claude Code | Claude Code sessions only |
-| Permission rules | Claude Code | Which commands run without asking a human (`allow`), and which credential paths `Read` refuses (`deny`, `docs/secret-dump-guard.md`) |
+| Permission rules | Claude Code | Which commands run without asking a human (`allow`), and which credential paths `Read` refuses (`deny`, § The `Read` deny list) |
 
 The lower a guard sits, the more clients it covers. That is why the
 branch guard lives in Git and not in an agent hook. Outside all three, on the
 host, sits branch protection (§ Branch protection), which no client can skip.
+
+## The `Read` deny list
+
+The secret-dump hook (`docs/secret-dump-guard.md`) sees Bash only. An agent asked what a file contains reaches for `Read`
+long before `od`, so `Read` on the credential paths is closed by
+`permissions.deny`. The hook's PreToolUse `Bash` entry, run as `python3 -I`, and
+those deny rules both live in `.claude/settings.json`.
+
+**That file is the project's, and the sync merges into it** (`docs/sync.md`
+§ Who owns each file). `.skeleton/required-settings.json` lists
+this hook's registration, the two others and the `Read` deny rules, and a sync
+adds every one that is missing, never removing or reordering an entry of the
+project's, except an entry the required file names in `retired.allow`. A registration counts as present only under the same event and an
+equal matcher, with every key the required one defines equal and none of
+`async`, `if`, `args`, `shell`, `timeout` or `type` changed or added
+(`BEHAVIOUR_KEYS` in `.skeleton/settings-merge`), so a copy that runs
+differently is altered, not present, and the required one is added beside it.
+`make harness` runs `.skeleton/sync --check`, which fails while an entry is
+missing or altered, or while the file sets `disableAllHooks`. `make doctor`
+still greps for the hook's name, the quicker signal on a clone. Only this file
+is checked: `.claude/settings.local.json`, user and managed settings can still
+turn hooks off, outside any repository check.
+
+A project that knows one of those paths is safe lifts its deny entry through
+`.skeleton/settings-lift`: its own decision, printed on every sync and listed by
+`make doctor`; the sync then no longer adds the entry (`docs/sync.md` § Lifting a
+required deny). The hook is not affected.
+
+Deny patterns have no negation, and the list carries `.env.*`, so a committed
+template such as `.env.example` is refused to `Read` as well — an accepted cost.
+`cat .env.example` passes this guard (`TEMPLATES`) and is the route to take.
+
+The deny list and `SECRET` are close, not identical, and they differ in both
+directions: `.env-old` and `.env_old` are refused by this hook and are not
+Read-denied, and `*.tfstate.*` is Read-denied while `SECRET` does not match a
+name with an extension after `.tfstate`. Compare the two when either changes.
 
 ## Branch protection
 
@@ -568,8 +604,7 @@ is missing or altered, except a `Read` deny the project lifted in
 `.skeleton/settings-lift` — its own decision that the path is safe, printed on
 every sync (`docs/sync.md` § Lifting a required deny) — and `make harness`, through `.skeleton/sync --check`,
 fails while one is, or while `disableAllHooks` is set
-(`docs/secret-dump-guard.md` § `Read`, `Grep` and `Glob` are closed elsewhere
-says what counts as present). Settings outside the repository —
+(§ The `Read` deny list says what counts as present). Settings outside the repository —
 `.claude/settings.local.json`, user and managed settings — are beyond that
 check.
 

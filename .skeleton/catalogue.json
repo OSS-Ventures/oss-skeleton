@@ -355,7 +355,7 @@
     },
     "guards": {
       "rev": 1,
-      "meaning": "0486e61856c47f38357b628e0eca3bbc24f068f5dee0761690a89a31b4319b83",
+      "meaning": "f4f8ea085653fca06c7228056fa8444ffc37fbc481dcac541bcf51256ad2b6dd",
       "name_fr": "Garde-fous",
       "accroche": "l'agent ne détruit rien et ne lit aucun secret",
       "c_est_quoi": "deux contrôles qui s'exécutent avant chaque commande de l'agent dans Claude Code. L'un bloque les actions destructrices (suppression massive, contournement des validations) ; l'autre empêche d'afficher le contenu d'un fichier de secrets.",
@@ -376,7 +376,9 @@
         ".claude/hooks/block-secret-dump*",
         "docs/secret-dump-guard.md"
       ],
-      "active": [],
+      "active": [
+        "docs/secret-dump-guard.md"
+      ],
       "prefill": {
         "strong": [],
         "weak": [
@@ -393,7 +395,7 @@
     },
     "terraform": {
       "rev": 1,
-      "meaning": "0d2e695f0a34ad089edfc013c832b702cfef915be2fb0b17e6b6356afde2f633",
+      "meaning": "13c98a43d3b36d6e8eb11eebc82cd53f906c4e98e21cadfe0ab026a2e93a95ea",
       "name_fr": "Terraform",
       "accroche": "l'infrastructure décrite en code",
       "c_est_quoi": "Terraform décrit toute l'infrastructure cloud (serveurs, bases, droits) dans des fichiers, pour qu'elle soit relue et reproduite comme du code. Ici, tout changement passe par `tf-apply`, qui montre le plan exact et attend votre accord.",
@@ -418,7 +420,8 @@
       ],
       "active": [
         ".claude/rules/skeleton-terraform.md",
-        ".claude/bin/tf-apply"
+        ".claude/bin/tf-apply",
+        "docs/terraform.md"
       ],
       "prefill": {
         "strong": [

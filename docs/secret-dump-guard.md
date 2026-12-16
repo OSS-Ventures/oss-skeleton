@@ -232,42 +232,6 @@ separates them, and context does. That is why the exemption is a slot and not a
 pattern. The suite keeps every one of those cases red. Outside jq the workaround
 is bracket notation, `node -e 'cfg["key"]'`.
 
-## `Read`, `Grep` and `Glob` are closed elsewhere
-
-This hook sees Bash only. An agent asked what a file contains reaches for `Read`
-long before `od`, so `Read` on the credential paths is closed by
-`permissions.deny`. The hook's PreToolUse `Bash` entry, run as `python3 -I`, and
-those deny rules both live in `.claude/settings.json`.
-
-**That file is the project's, and the sync merges into it** (`docs/sync.md`
-§ Who owns each file). `.skeleton/required-settings.json` lists
-this hook's registration, the two others and the `Read` deny rules, and a sync
-adds every one that is missing, never removing or reordering an entry of the
-project's, except an entry the required file names in `retired.allow`. A registration counts as present only under the same event and an
-equal matcher, with every key the required one defines equal and none of
-`async`, `if`, `args`, `shell`, `timeout` or `type` changed or added
-(`BEHAVIOUR_KEYS` in `.skeleton/settings-merge`), so a copy that runs
-differently is altered, not present, and the required one is added beside it.
-`make harness` runs `.skeleton/sync --check`, which fails while an entry is
-missing or altered, or while the file sets `disableAllHooks`. `make doctor`
-still greps for the hook's name, the quicker signal on a clone. Only this file
-is checked: `.claude/settings.local.json`, user and managed settings can still
-turn hooks off, outside any repository check.
-
-A project that knows one of those paths is safe lifts its deny entry through
-`.skeleton/settings-lift`: its own decision, printed on every sync and listed by
-`make doctor`; the sync then no longer adds the entry (`docs/sync.md` § Lifting a
-required deny). This hook is not affected.
-
-Deny patterns have no negation, and the list carries `.env.*`, so a committed
-template such as `.env.example` is refused to `Read` as well — an accepted cost.
-`cat .env.example` passes this guard (`TEMPLATES`) and is the route to take.
-
-The deny list and `SECRET` are close, not identical, and they differ in both
-directions: `.env-old` and `.env_old` are refused by this hook and are not
-Read-denied, and `*.tfstate.*` is Read-denied while `SECRET` does not match a
-name with an extension after `.tfstate`. Compare the two when either changes.
-
 ## Fail behaviour
 
 **It fails open, visibly.** Any exception, including a malformed payload,
@@ -324,7 +288,7 @@ construction, and stating them is the alternative to over-trusting it:
   of substitutions, and a long command inside both size bounds can still run
   past the hook's timeout, which lets it through unchecked.
 - **`Read` on a name only `SECRET` covers**, such as `.env-old`
-  (§ `Read`, `Grep` and `Glob` are closed elsewhere).
+  (`docs/guards.md` § The `Read` deny list).
 
 And it refuses things that read nothing, because the same token appears in
 commands that do. Do not weaken the matcher to silence these:
