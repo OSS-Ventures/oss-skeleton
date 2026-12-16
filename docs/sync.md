@@ -578,8 +578,11 @@ project then setting `release_tags.skip_pull_requests` and rendering before its 
 The block is what every clone must ignore: `worktrees/`, where `make lot` copies
 the env files with their credentials; `.env` and `.env.*` but `.env.example`;
 Terraform state, variables and saved plans; the per-clone
-`.claude/settings.local.json`, `.codegraph/` and `.codex-runs/`; bytecode and
-`.DS_Store`.
+`.claude/settings.local.json`, `.codegraph/` and `.codex-runs/`; `.debates/`, where
+the debate skill keeps its runs; bytecode and `.DS_Store`. **`.debates/` applies to every
+project, the `debate` module on or off**: no module tag composes the block, so a project
+that turned the module off still ignores the folder, and `--check` holds the block and the
+skeleton's own `.gitignore` equal.
 
 Git reads a `.gitignore` top to bottom and the last matching line wins, so the
 block, appended after a project's own lines, wins over every one of them. The

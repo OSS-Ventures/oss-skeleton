@@ -604,7 +604,7 @@ c = json.load(open(sys.argv[1], encoding="utf-8"))["modules"]
 def say(ok, what):
     print(("ok   " if ok else "FAIL ") + what)
 say(list(c) == ["pipeline", "conventions", "tdd", "review", "model-routing", "codex", "lots", "specify", "maestro", "guards", "terraform",
-                "post-deploy", "release-tags", "agents-eval", "artifact-port", "oss-audit", "codegraph", "ecc"],
+                "post-deploy", "release-tags", "agents-eval", "artifact-port", "oss-audit", "debate", "codegraph", "ecc"],
     "the real catalogue holds today's modules in today's order, model-routing right after review, specify right before maestro")
 m = c["model-routing"]
 say(m["rev"] == 1 and m["requires"] == [] and m["default"] is True and m["recommande"] is True and m["maestro"] == "part"
@@ -641,8 +641,8 @@ say(ma["default"] is False and ma["recommande"] is False and ma["recommande_pour
 say(not (set(sp["files"]) & set(ma["files"])), "specify and maestro claim no pattern in common")
 say(all(p in m["active"] for m in c.values() for p in m["files"] if p.startswith(".github/workflows/")),
     "every GitHub workflow a module owns is active: off, it is withheld like a skill")
-say([s for s, m in c.items() if not m["recommande"]] == ["maestro", "release-tags", "agents-eval"],
-    "maestro, release-tags and agents-eval are the modules not recommended: artifact-port and oss-audit are on by default")
+say([s for s, m in c.items() if not m["recommande"]] == ["maestro", "release-tags", "agents-eval", "debate"],
+    "maestro, release-tags, agents-eval and debate are the modules not recommended: artifact-port and oss-audit are on by default")
 say(all(c[s]["default"] is True and c[s]["recommande"] is True and c[s]["recommande_pourquoi"].strip() for s in ("oss-audit", "artifact-port")),
     "oss-audit and artifact-port are recommended and on by default, each with its reason")
 say(all(isinstance(m.get("exemple"), str) and m["exemple"].strip() for m in c.values()),
@@ -736,7 +736,7 @@ PY
     check "sizes refuses an unknown slug like describe does" \
         '[ "$rc" -eq 1 ] && grep -qF "is not a module of the catalogue" "$TMP/err"'
     # --- each module stands alone ------------------------------------------------------------------
-    ALONE="review model-routing codex lots specify maestro artifact-port post-deploy oss-audit"
+    ALONE="review model-routing codex lots specify maestro artifact-port post-deploy oss-audit debate"
     for m in $ALONE; do
         python3 -I - "$TMP/only-$m.json" "$m" "$ROOT/.skeleton/catalogue.json" <<'PY'
 import json, sys
@@ -761,6 +761,7 @@ NEEDLES = {
     "maestro": [r"maestro:", r"\.maestro\.yml"],
     "artifact-port": [r"artifact-port"],
     "oss-audit": [r"oss-audit"],
+    "debate": [r"/debate", r"skills/debate"],
     "post-deploy": [r"Post-deploy runbook"],
     "terraform": [r"§ Infrastructure", r"tf-apply"],
 }

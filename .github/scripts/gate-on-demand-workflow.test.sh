@@ -72,6 +72,8 @@ PINNED_CHECKOUT = re.search(r"actions/checkout@[0-9a-f]{40}", (ROOT / ".skeleton
 
 GATE_TEXT = (ROOT / ".skeleton/templates/.github/workflows/gate.yml").read_text()
 RUFF_PIN = re.compile(r"ruff==[0-9][0-9.]*")
+COVERAGE_PIN = re.compile(r"coverage==[0-9][0-9.]*")
+DOCKERFILE_TEXT = (ROOT / ".github/scripts/harness-linux.Dockerfile").read_text()
 
 
 def render_with(config_path, text=TEMPLATE_TEXT):
@@ -786,6 +788,13 @@ check(guarded is not None and "ruff==" in guarded.group(1) and "HARNESS_RUFF=" i
       "the ruff install and the HARNESS_RUFF export sit under gate.yml's harness-suites.mk guard (a project installs no ruff)")
 check(TEMPLATE_TEXT.count("HARNESS_RUFF=") == 1 and TEMPLATE_TEXT.count("ruff==") == 1,
       "the ruff install and export appear once each, with no unguarded copy")
+gate_cov, demand_cov = COVERAGE_PIN.findall(GATE_TEXT), COVERAGE_PIN.findall(TEMPLATE_TEXT)
+check(len(gate_cov) == 1 and demand_cov == gate_cov, "the coverage pin of the harness job equals gate.yml's template's (%s, %s)" % (demand_cov, gate_cov))
+check(COVERAGE_PIN.findall(DOCKERFILE_TEXT) == gate_cov, "the harness-linux image pins the same coverage as gate.yml's template")
+check(guarded is not None and "coverage==" in guarded.group(1) and "HARNESS_COVERAGE_DIR=" in guarded.group(1),
+      "the coverage install and the HARNESS_COVERAGE_DIR export sit under the harness-suites.mk guard (a project installs no coverage)")
+check(TEMPLATE_TEXT.count("HARNESS_COVERAGE_DIR=") == 1 and TEMPLATE_TEXT.count("coverage==") == 1,
+      "the coverage install and export appear once each, with no unguarded copy")
 check(guarded is not None and "pip install --quiet --disable-pip-version-check pyyaml" in TEMPLATE_TEXT[:TEMPLATE_TEXT.index(GUARD)],
       "pyyaml still installs unconditionally, before the guard (must remain allowed)")
 

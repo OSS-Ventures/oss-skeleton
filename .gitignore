@@ -42,6 +42,10 @@ override.tf.json
 
 # Python bytecode the harness suites leave beside the hooks and scripts they run.
 __pycache__/
+
+# Runs of the debate skill (.claude/skills/debate): per-clone, never committed. Listed for every
+# project, the skill taken or not, so no clone ever stages one.
+.debates/
 # oss-skeleton:gitignore:end
 
 # This project's own lines go below; one that must win over a line of the block

@@ -78,11 +78,14 @@ jobs:
       # From runner.temp, never the checkout, as gate.yml's harness job does.
       - run: |
           python3 -m pip install --quiet --disable-pip-version-check pyyaml
-          # ruff only where the skeleton's own suites run, as gate.yml's harness job: a project
+          # ruff and coverage only where the skeleton's own suites run, as gate.yml's harness job: a project
           # holds no .skeleton/harness-suites.mk and installs none.
           if [ -f "$GITHUB_WORKSPACE/.skeleton/harness-suites.mk" ]; then
             python3 -m pip install --quiet --disable-pip-version-check --target "$RUNNER_TEMP/harness-ruff" ruff==0.17.0
             echo "HARNESS_RUFF=$RUNNER_TEMP/harness-ruff/bin/ruff" >> "$GITHUB_ENV"
+            # coverage, the same way: the debate skill's suite runs its unit tests under it and fails without it.
+            python3 -m pip install --quiet --disable-pip-version-check --target "$RUNNER_TEMP/harness-coverage" coverage==7.10.7
+            echo "HARNESS_COVERAGE_DIR=$RUNNER_TEMP/harness-coverage" >> "$GITHUB_ENV"
           fi
         working-directory: ${{ runner.temp }}
       - run: make harness

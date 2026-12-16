@@ -29,6 +29,8 @@
 
 owned .skeleton/
 owned skeleton.mk
+owned .claude/agents/debate-explorer.md
+owned .claude/agents/debate-reasoner.md
 owned .claude/agents/oss-audit.md
 owned .claude/agents/oss-reviewer.md
 owned .claude/agents/oss-spec-auditor.md
@@ -47,6 +49,7 @@ owned .agents/skills/full-review/
 owned .claude/skills/specify/
 owned .agents/skills/specify/
 owned .claude/skills/artifact-port/
+owned .claude/skills/debate/
 owned .claude/skills/oss-audit/
 owned .claude/skills/skeleton-sync/
 owned .githooks/
@@ -107,6 +110,10 @@ skeleton-only .skeleton/maestro/fixtures/
 skeleton-only .skeleton/maestro/codes.json
 skeleton-only .skeleton/maestro/SOURCE
 skeleton-only .claude/skills/artifact-port/extract/fixtures/
+# The debate skill ships its runtime (SKILL.md, references, bin/) and none of its tests or the coverage floor
+# checker only they use (debate.test.sh is already skeleton-only through *.test.sh).
+skeleton-only .claude/skills/debate/tests/
+skeleton-only .claude/skills/debate/coverage_floor.py
 skeleton-only .skeleton/sync.test.lib.sh
 skeleton-only .github/scripts/catalogue-profiles
 skeleton-only .skeleton/harness-suites.mk
