@@ -28,7 +28,7 @@ from .report import cell, render, write_results  # noqa: F401
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 EVAL_DIR = os.path.join(ROOT, ".skeleton", "eval")
 CLIENTS = ("claude", "codex")
-CODEX_FLOOR = (0, 146, 0)  # the floor .claude/bin/codex-run enforces
+CODEX_FLOOR = (0, 146, 0)  # mirrors CODEX_MIN_VERSION in .claude/bin/codex-run; agents-eval.test.sh pins them equal
 KILL_GRACE = 5  # seconds between SIGTERM and SIGKILL of a timed-out run
 REAP_TIMEOUT = 10  # seconds the pipes of a SIGKILLed run get to drain
 
