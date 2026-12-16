@@ -29,7 +29,8 @@ modules are asked. Each module holds MODULE_KEYS and nothing else:
 - `requires` (slugs), `maestro` (MAESTRO_VALUES), `rules` (ledger ids of
   .skeleton/rules.tsv), `files` and `active` (patterns: a trailing `/` is a
   prefix, anything else an fnmatch over the whole path; `active` is the subset
-  withheld when the module is off), `prefill` (`strong` and `weak` signal lists,
+  withheld when the module is off; the optional `needed_by` maps one of those paths to the
+  modules whose being on keeps it shipped), `prefill` (`strong` and `weak` signal lists,
   PREFILL_KINDS).
 """
 import collections
@@ -46,6 +47,7 @@ CARD_KEYS = ("name_fr", "accroche", "c_est_quoi", "installe", "exemple", "quotid
 MODULE_KEYS = ("rev", "meaning") + CARD_KEYS + ("recommande", "recommande_pourquoi", "default", "requires",
                                                 "maestro", "rules", "files", "active", "prefill")
 MAESTRO_VALUES = ("yes", "part", "no")
+OPTIONAL_MODULE_KEYS = ("needed_by",)
 ENTRY_KEYS = ("on", "rev")
 # Modules the catalogue once held, refused by name with the hand edit: (English, French).
 RETIRED_MODULES = {
@@ -121,12 +123,29 @@ def _signal_problems(slug, strength, signal):
     return problems
 
 
+def _needed_by_problems(slug, module, slugs):
+    """`needed_by` maps a path of the module's own `active` list to the other modules that read it."""
+    needed = module.get("needed_by", {})
+    if not isinstance(needed, dict):
+        return ["%s.needed_by: must be an object of reader lists" % slug]
+    problems = []
+    for path, readers in needed.items():
+        if not isinstance(module["active"], list) or path not in module["active"]:
+            problems.append("%s.needed_by: `%s` is not in the module's own active list" % (slug, path))
+        if not _string_list(readers) or not readers:
+            problems.append("%s.needed_by.%s: must be a non-empty list of module slugs" % (slug, path))
+            continue
+        problems += ["%s.needed_by.%s: `%s` is not another module" % (slug, path, reader)
+                     for reader in readers if reader not in slugs or reader == slug]
+    return problems
+
+
 def _module_problems(slug, module, slugs):
     if not SLUG_RE.fullmatch(slug) or slug == CORE:
         return ["%r is not a module slug: [a-z][a-z0-9-]{0,29}, never `core`" % slug]
     if not isinstance(module, dict):
         return ["%s: must be an object" % slug]
-    problems = ["%s: unknown key `%s`" % (slug, key) for key in module if key not in MODULE_KEYS]
+    problems = ["%s: unknown key `%s`" % (slug, key) for key in module if key not in MODULE_KEYS + OPTIONAL_MODULE_KEYS]
     problems += ["%s: `%s` is required" % (slug, key) for key in MODULE_KEYS if key not in module]
     if problems:
         return problems
@@ -149,6 +168,7 @@ def _module_problems(slug, module, slugs):
     if not problems:
         problems += ["%s.requires: `%s` is not a module" % (slug, dep) for dep in module["requires"]
                      if dep not in slugs or dep == slug]
+    problems += _needed_by_problems(slug, module, slugs)
     prefill = module["prefill"]
     if not isinstance(prefill, dict) or set(prefill) - set(PREFILL_STRENGTHS):
         problems.append("%s.prefill: must be an object of %s signal lists" % (slug, " and ".join(PREFILL_STRENGTHS)))
@@ -380,7 +400,16 @@ def matches(pattern, path):
 
 
 def active_off_patterns(on, catalogue):
-    return [pattern for slug, module in catalogue["modules"].items() if not on[slug] for pattern in module["active"]]
+    """The one selection of what an off module withholds: its `active` patterns, minus a `needed_by`
+    path while one of its readers is on."""
+    patterns = []
+    for slug, module in catalogue["modules"].items():
+        if on[slug]:
+            continue
+        needed = module.get("needed_by", {})
+        patterns += [pattern for pattern in module["active"]
+                     if not any(on[reader] for reader in needed.get(pattern, ()))]
+    return patterns
 
 
 def withheld(paths, on, catalogue):
