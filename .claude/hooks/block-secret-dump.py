@@ -762,9 +762,9 @@ def refused_verb(segment, verb, i, tainted=frozenset(), environ=frozenset()):
 
 
 def git_value_names_secret(segment, i, verb, tainted, environ):
-    """True when a git file option's value names a credential. The cluster cap in
-    names_secret guards a word like `-pprocess.env.X` for other commands; git's
-    file options are known, so a long cluster (`-abcdeFid_rsa`) is read here."""
+    """True when a git file option's value names a credential. names_secret reads
+    one attached letter for other commands; git's file options are known, so a
+    long cluster (`-abcdeFid_rsa`) is read here."""
     if verb != "git" or git_subcommand_at(segment, i) >= len(segment):
         return False
     sub_i = git_subcommand_at(segment, i)
