@@ -239,12 +239,6 @@ HUP, so reaching either takes SIGKILL, an OOM kill or power loss — and the
 default location under `$TMPDIR` is cleared by the system where a
 `TF_APPLY_DIR` pointing somewhere persistent is not.
 
-## Deploy concurrency
-
-`.claude/rules/skeleton-github.md` has a deploy workflow queue, never cancel. With
-`cancel-in-progress: true`, a project merging faster than a deploy takes
-cancels every deploy before it finishes, and nothing reaches the environment.
-
 ## Imperative changes
 
 This is the failure worth naming: it **works the first time**, which is exactly

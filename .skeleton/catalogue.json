@@ -3,7 +3,7 @@
   "modules": {
     "pipeline": {
       "rev": 2,
-      "meaning": "3a956dc694d71f0cc4b282bf59f0a84115dbbf59b7fd7f328a23168608fdb835",
+      "meaning": "f9ce46c7a04458a8f3b64d260bc16dd4cb7adc3cc4cd45fad200c4cfa29ab15c",
       "name_fr": "Pipeline",
       "accroche": "le chemin de chaque changement",
       "c_est_quoi": "une marche à suivre fixe pour tout changement : chercher ce qui existe, planifier, construire, faire relire, valider, ouvrir une demande de fusion (PR), livrer. Chaque PR et chaque ticket commence par un court récap en français simple.",
@@ -33,7 +33,8 @@
         ".github/workflows/close-done-issues.yml",
         ".github/agent-close-done-issues*",
         ".claude/skills/land/",
-        ".agents/skills/land/"
+        ".agents/skills/land/",
+        ".github/scripts/recap.py"
       ],
       "prefill": {
         "strong": [],
@@ -43,6 +44,12 @@
             "heading": "## Pipeline",
             "signal_fr": "AGENTS.md a une section « ## Pipeline »"
           }
+        ]
+      },
+      "needed_by": {
+        ".github/scripts/recap.py": [
+          "specify",
+          "maestro"
         ]
       }
     },
@@ -230,7 +237,7 @@
     },
     "lots": {
       "rev": 1,
-      "meaning": "4da08fefabc98f1b40af48d54a28de7b829708722e1248e3c3db4aae36de2330",
+      "meaning": "27a1a5af6148b767a3af033db0f81d7d4806ec8880e739e4d2424750938a72b7",
       "name_fr": "Lots",
       "accroche": "construire à plusieurs en parallèle",
       "c_est_quoi": "une grosse fonctionnalité est découpée en « lots », chacun confié à un agent qui travaille dans sa propre copie du dépôt (un « worktree »), avec ses ports et sa base de données. Un intégrateur assemble ensuite les lots.",
@@ -253,7 +260,8 @@
         "docs/lots.md"
       ],
       "active": [
-        ".claude/bin/lot"
+        ".claude/bin/lot",
+        "docs/lots.md"
       ],
       "prefill": {
         "strong": [
@@ -264,18 +272,24 @@
           }
         ],
         "weak": []
+      },
+      "needed_by": {
+        "docs/lots.md": [
+          "specify",
+          "maestro"
+        ]
       }
     },
     "specify": {
       "rev": 1,
-      "meaning": "0645346be0037f4a0a07689bd4ca5a6cdb48b116724faee066f65e482735a84f",
+      "meaning": "d4dc50837ad88f600fca8b676592968dc22f240954809630a76b66927ae0c03b",
       "name_fr": "Specify",
       "accroche": "de l'idée aux tickets, avec ou sans Maestro",
       "c_est_quoi": "la commande `/specify` transforme une idée en plan discuté avec vous, challengé et audité, puis en tickets GitHub au format que Maestro accepte. Elle marche sans Maestro ; quand le module Maestro est actif, elle propose en plus l'étiquette `maestro:go` sur les tickets déposés.",
       "installe": "la compétence `/specify` et ses quatre agents, les contrôles des tickets (`make spec-check`), l'outil qui modifie un ticket déposé et le lecteur du format des tickets.",
       "exemple": "`/specify` transforme une idée en tickets au bon format ; `make spec-check` refuse un ticket mal formé ; avec Maestro actif, elle demande aussi si vous posez `maestro:go`.",
       "quotidien": "un plan validé devient des tickets bien formés, sans ressaisie. Exemple : vous décrivez une fonctionnalité, et des tickets prêts à construire arrivent sur GitHub.",
-      "si_non": "les tickets s'écrivent à la main ; les contrôles de tickets restent livrés, inutilisés.",
+      "si_non": "les tickets s'écrivent à la main ; les contrôles de tickets ne sont livrés que si Maestro est actif.",
       "cout": "quelques agents de plus à charger, des tickets au format attendu",
       "benefice": "des tickets complets et vérifiés avant que quelqu'un ne construise dessus.",
       "recommande": true,
@@ -303,7 +317,11 @@
         ".claude/agents/oss-spec-planner.md",
         ".claude/agents/oss-spec-auditor.md",
         ".claude/agents/oss-spec-filed-auditor.md",
-        ".claude/agents/oss-spec-extractor.md"
+        ".claude/agents/oss-spec-extractor.md",
+        ".github/agent-issue-brief",
+        ".github/scripts/spec-audit",
+        ".github/scripts/spec-check",
+        ".github/scripts/issue-edit"
       ],
       "prefill": {
         "strong": [],
@@ -314,11 +332,26 @@
             "signal_fr": ".claude/skills/specify/ présent"
           }
         ]
+      },
+      "needed_by": {
+        ".github/agent-issue-brief": [
+          "pipeline",
+          "maestro"
+        ],
+        ".github/scripts/spec-audit": [
+          "maestro"
+        ],
+        ".github/scripts/spec-check": [
+          "maestro"
+        ],
+        ".github/scripts/issue-edit": [
+          "maestro"
+        ]
       }
     },
     "maestro": {
       "rev": 2,
-      "meaning": "73dfb934f05e78efe4c60dd9d3fa2d70802c9dfbb8c4bf02bde893b66bc6d13d",
+      "meaning": "1b232ed3c72436a13168e0f9d8e19cb0e31fa213fd6d811a02286dc29c6a46fa",
       "name_fr": "Maestro",
       "accroche": "des tickets que des agents construisent seuls",
       "c_est_quoi": "Maestro est le service de construction interne d'OSS Ventures, que le squelette atteint comme un service de construction externe compatible : il prend un ticket GitHub validé et le fait construire par des agents, jusqu'à une PR qu'un humain fusionne, ou que Maestro fusionne seul quand l'humain a aussi posé `maestro:merge`.",
@@ -346,16 +379,31 @@
       "active": [
         ".github/agent-migration-renumber",
         ".github/scripts/maestro-config-check",
-        ".skeleton/maestro/schema.json"
+        ".skeleton/maestro/schema.json",
+        ".github/agent-write-boundary",
+        ".github/agent-migration-check",
+        "docs/agent-loop.md"
       ],
       "prefill": {
         "strong": [],
         "weak": []
+      },
+      "needed_by": {
+        ".github/agent-write-boundary": [
+          "specify"
+        ],
+        ".github/agent-migration-check": [
+          "specify"
+        ],
+        "docs/agent-loop.md": [
+          "specify",
+          "lots"
+        ]
       }
     },
     "guards": {
       "rev": 1,
-      "meaning": "0486e61856c47f38357b628e0eca3bbc24f068f5dee0761690a89a31b4319b83",
+      "meaning": "f4f8ea085653fca06c7228056fa8444ffc37fbc481dcac541bcf51256ad2b6dd",
       "name_fr": "Garde-fous",
       "accroche": "l'agent ne détruit rien et ne lit aucun secret",
       "c_est_quoi": "deux contrôles qui s'exécutent avant chaque commande de l'agent dans Claude Code. L'un bloque les actions destructrices (suppression massive, contournement des validations) ; l'autre empêche d'afficher le contenu d'un fichier de secrets.",
@@ -376,7 +424,9 @@
         ".claude/hooks/block-secret-dump*",
         "docs/secret-dump-guard.md"
       ],
-      "active": [],
+      "active": [
+        "docs/secret-dump-guard.md"
+      ],
       "prefill": {
         "strong": [],
         "weak": [
@@ -393,7 +443,7 @@
     },
     "terraform": {
       "rev": 1,
-      "meaning": "0d2e695f0a34ad089edfc013c832b702cfef915be2fb0b17e6b6356afde2f633",
+      "meaning": "13c98a43d3b36d6e8eb11eebc82cd53f906c4e98e21cadfe0ab026a2e93a95ea",
       "name_fr": "Terraform",
       "accroche": "l'infrastructure décrite en code",
       "c_est_quoi": "Terraform décrit toute l'infrastructure cloud (serveurs, bases, droits) dans des fichiers, pour qu'elle soit relue et reproduite comme du code. Ici, tout changement passe par `tf-apply`, qui montre le plan exact et attend votre accord.",
@@ -418,7 +468,8 @@
       ],
       "active": [
         ".claude/rules/skeleton-terraform.md",
-        ".claude/bin/tf-apply"
+        ".claude/bin/tf-apply",
+        "docs/terraform.md"
       ],
       "prefill": {
         "strong": [

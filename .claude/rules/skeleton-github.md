@@ -30,7 +30,7 @@ refuses the runner is strict too, unless `.skeleton/project.json` lists it under
 **A deploy workflow queues; it never cancels a deploy in flight.** Give it <!-- rule:deploy-queues -->
 `concurrency: { group: deploy-<env>, cancel-in-progress: false }`: one deploy
 runs, the newest waits, and GitHub drops the pending runs in between
-(`docs/terraform.md` § Deploy concurrency).
+(`docs/pipeline.md` § Deploy concurrency).
 This skeleton ships no deploy workflow, so the rule is the project's to apply.
 
 CI owns the artifact only — build the image, push it, point the existing

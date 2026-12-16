@@ -439,9 +439,12 @@ mods = json.load(open(sys.argv[1], encoding="utf-8"))["modules"]
 paths = sorted({p for p in sys.stdin.read().splitlines() if p})
 def hit(p, pats):
     return any(p.startswith(a) if a.endswith("/") else fnmatch.fnmatchcase(p, a) for a in pats)
+off = set(sys.argv[2:])
 for slug in sys.argv[2:]:
     m = mods.get(slug, {})
-    n = sum(1 for p in paths if hit(p, m.get("files", [])) and not hit(p, m.get("active", [])))
+    needed = m.get("needed_by", {})
+    held = [a for a in m.get("active", []) if all(r in off for r in needed.get(a, []))]
+    n = sum(1 for p in paths if hit(p, m.get("files", [])) and not hit(p, held))
     if n:
         print(slug + "\t" + str(n))
 ' "$@"
