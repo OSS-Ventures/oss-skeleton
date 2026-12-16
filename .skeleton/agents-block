@@ -113,7 +113,6 @@ OVERRIDE_ENTRY = re.compile(r"^\s*-\s+`([^`\s]+)`:\s*(.*)$")
 # An entry written on the head line itself, after the field name, with or without a marker.
 # The first backtick of the head line, if it opens an id followed by a colon.
 INLINE_ENTRY = re.compile(r"\*\*[^`]*?(?:(?:[-*+]|\d+[.)])\s+)?`[^`\s]+`:(?:\s|$)")
-# Any list marker, a backticked id, a colon: an entry's shape, whatever its marker or indent.
 FIELD_HEAD = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\*\*.+?\*\*")  # a peer field's head ends a scan
 ATX_HEADING = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")  # a heading at any indent a list item allows
 MISSHAPEN_HEAD = re.compile(r"^\s*(?:[+]|\d+[.)])\s+\*\*Rule overrides\*\*")  # a head project-fields' BULLET does not read
@@ -133,6 +132,7 @@ HTML_BLOCKS = (
     (re.compile(rf"</?(?:{HTML_TYPE_6.replace(' ', '|')})(?:\s|/?>|$)", re.I), None),
 )
 HTML_OPENER_SLACK = 3  # an HTML block opens up to this many columns past its container's content column; more is indented code
+# Any list marker, a backticked id, a colon: an entry's shape, whatever its marker or indent.
 ENTRY_SHAPE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+`[^`\s]+`:")
 FENCE_SLACK = 3  # a fence sits up to this many columns past its container's content column
 ITEM_CONTENT_MAX = 4  # more spaces than this after a list marker and the content starts one column past it
@@ -227,12 +227,6 @@ def region_marker(text, number, inside, region, error):
     else:
         return (number, parse_expr(open_match.group(1)))
     return region
-
-
-def item_content_column(text, indent):
-    """The content column of the list item `text` opens, or None when it opens none."""
-    opened = item_opening(text, indent)
-    return opened[0] if opened else None
 
 
 def item_opening(text, indent):

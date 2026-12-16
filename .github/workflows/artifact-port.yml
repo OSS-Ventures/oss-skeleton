@@ -9,7 +9,7 @@
 # full suite each time: a pull request and a push of main run nothing (tags-only
 # mode, docs/release-tags.md § Tags only).
 #
-# ADVISORY: it is not in gate.yml's REQUIRED_JOBS and no ruleset requires it. A
+# ADVISORY: it is not in the required jobs of gate.yml (REQUIRED_JOBS in .github/scripts/workflows.test.sh) and no ruleset requires it. A
 # red run says the collector broke; it does not block a merge.
 name: artifact-port
 

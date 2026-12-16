@@ -83,9 +83,9 @@ allowed_plain "a list whose full resource leaks: the wrapper pins a projection" 
 allowed "a describe with a resource id" sql instances describe main-db --project=my-proj
 allowed "a list with a positional path" artifacts docker images list europe-west1-docker.pkg.dev/my-proj/repo --limit=5
 allowed "a list with a filter and a format" compute firewall-rules list '--filter=network:default' '--format=table(name, sourceRanges.list())'
-allowed "a describe with --zone" compute disks list --zone=europe-west1-b
+allowed "a list with --zone" compute disks list --zone=europe-west1-b
 allowed "a projects describe" projects describe my-proj
-allowed "a describe with --location" pubsub subscriptions describe sub-1 --project=my-proj
+allowed "a describe with a resource id and --project" pubsub subscriptions describe sub-1 --project=my-proj
 allowed "storage objects list with a gs:// path" storage objects list gs://bucket/prefix/
 allowed_plain "run revisions list under its pinned projection (must remain allowed)" run revisions list --region=europe-west1
 

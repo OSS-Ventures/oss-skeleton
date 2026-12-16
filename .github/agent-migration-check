@@ -231,9 +231,19 @@ def changes(base):
     return list(zip(fields[0::2], fields[1::2]))
 
 
+def numbered_name(spec):
+    """Matches a file name that starts with a migration number (the number is group 1)."""
+    return re.compile(r"^(\d{%d})_" % spec["width"])
+
+
+def migration_name(spec):
+    """Matches a whole migration file name: number, slug, suffix (the number is group 1)."""
+    return re.compile(r"^(\d{%d})_%s%s$" % (spec["width"], SLUG, re.escape(spec["suffix"])))
+
+
 def highest(ref, spec):
     """The highest number any file directly in the directory carries on ref."""
-    numbered = re.compile(r"^(\d{%d})_" % spec["width"])
+    numbered = numbered_name(spec)
     names = git("ls-tree", "-z", "--name-only", ref, "--", spec["dir"]).split(b"\0")
     numbers = [int(m.group(1)) for n in names if n
                for m in [numbered.match(n.decode("utf-8", "surrogateescape")[len(spec["dir"]):])] if m]
@@ -275,7 +285,7 @@ def sort_touched(base, touched, spec):
     a file with a problem is left out of the names, one problem per file."""
     root = spec["dir"]
     appendable = {root + spec[k] for k in ("checksums", "append") if k in spec}
-    migration = re.compile(r"^(\d{%d})_%s%s$" % (spec["width"], SLUG, re.escape(spec["suffix"])))
+    migration = migration_name(spec)
     added, appended_to, problems = [], set(), []
     for status, path in touched:
         if path in appendable and status == "M":

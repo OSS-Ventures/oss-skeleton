@@ -349,12 +349,7 @@ check "its block no longer claims to append a generated mirror" '! grep -q "comm
 # Below the end marker the file is the project's: only in the skeleton itself
 # is that tail the skeleton's placeholder, so only there is it asserted. Which
 # repository is the skeleton is read off its remote, as sync.test.lib.sh does.
-is_skeleton() {
-    case "$(git -C "$1" remote get-url origin 2>/dev/null)" in
-        *[/:]OSS-Ventures/oss-skeleton|*[/:]OSS-Ventures/oss-skeleton.git) return 0 ;;
-    esac
-    return 1
-}
+is_skeleton() { bash "$ROOT/.github/scripts/is-skeleton" "$1"; }
 if is_skeleton "$ROOT"; then
     sed -n '/^# skeleton:end$/,$p' "$OWN" >"$TMP/own-tail"
     check "its project placeholder sits below the end marker and points at settings.json's permissions.allow" \
@@ -511,7 +506,8 @@ if [ -z "${CODEX_BLOCK_NESTED:-}" ]; then
         local d=$1
         mkdir -p "$d/.skeleton" "$d/.codex/rules"
         cp "$HELPER" "$ROOT/.skeleton/codex-block.test.sh" "$d/.skeleton/"
-        mkdir -p "$d/.claude/bin"; cp "$ROOT/.claude/bin/allowlist-reach" "$d/.claude/bin/"
+        mkdir -p "$d/.claude/bin" "$d/.github/scripts"; cp "$ROOT/.claude/bin/allowlist-reach" "$d/.claude/bin/"
+        cp "$ROOT/.github/scripts/is-skeleton" "$d/.github/scripts/"
         awk '/^# skeleton:end$/ { print; exit } { print }' "$OWN" > "$d/.codex/rules/default.rules"
         printf '# this project'"'"'s own rules\nprefix_rule(pattern = ["make", "test"], decision = "allow")\n' >> "$d/.codex/rules/default.rules"
         git init -q "$d" && git -C "$d" remote add origin "$2"

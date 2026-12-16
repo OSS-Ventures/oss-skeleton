@@ -194,7 +194,7 @@ workflow renders, as the push trigger, the tag verdict job and the cache's branc
 Its table of kinds, its rules and its reader (`render_tags.py --declaration`, `--kind`, `--select`) live in
 render_tags.py, loaded the same way.
 
-ROLES names the roles a template can place, ROLE_PROFILES the profiles each
+ROLE_PROFILES names the roles a template can place and the profiles each
 renders, in order: the one role, `gate`, renders `base` followed by `gate` —
 exactly what gate.yml's gate job runs. `gate` adds to `base` and replaces
 nothing, and an absent one means `base` alone. The profiles of the retired
@@ -204,8 +204,7 @@ agent lane (`implementer`, `opencode`, `referee`) and of its final gate
 in the make all job, `skip_paths` extends it with SKIP_CONDITION (gate_step_if),
 and a shard's profile with the legs that install it (shard_condition).
 
-The profiles the gate job renders (NO_CACHE_PROFILES, `base` and `gate`, and
-every shard's profile) turn on no cache — no `uses` of `actions/cache` or a
+Every profile (`base`, `gate` and every shard's) turns on no cache — no `uses` of `actions/cache` or a
 sub-action of it, in any letter case, and no `with` key in CACHE_WITH_KEYS
 (`cache`, `cache-dependency-path`, matched case-insensitively) — since a cache saved after the candidate's code
 ran would be restored by later runs. `cache: "false"`, which turns a default
@@ -430,7 +429,6 @@ import unicodedata
 
 SCHEMA_VERSION = 3
 BASE_PROFILE = "base"
-ROLES = ("gate",)
 # The profiles each role renders, in order.
 ROLE_PROFILES = types.MappingProxyType({"gate": (BASE_PROFILE, "gate")})
 PROFILES = (BASE_PROFILE, "gate")
@@ -441,11 +439,6 @@ RETIRED_PROFILES = types.MappingProxyType(dict.fromkeys(LANE_PROFILES, LANE_PROF
     "fallback": "a fallback gate runs on fresh runners, each set up by `base` then `gate`, so there is "
                 "nothing for one to reinstall; delete it, and move a step it still needs into `gate`",
 })
-# The roles rendered into gate.yml's gate job, and so the profiles that may
-# hold no cache: a cache saved after the candidate's code ran would be
-# restored by later runs, on trees nobody reviewed.
-GATE_JOB_ROLES = ("gate",)
-NO_CACHE_PROFILES = tuple(p for p in PROFILES if any(p in ROLE_PROFILES[r] for r in GATE_JOB_ROLES))
 ROLE_IF = types.MappingProxyType({
     "gate": "steps.targets.outputs.filled == 'true'",
 })
@@ -660,18 +653,13 @@ def validate_step(step, path, where):
     return types.MappingProxyType(result)
 
 
-def _holds_no_cache(name):
-    """NO_CACHE_PROFILES, and every shard's profile: each renders in the gate job (each gate-shard leg)."""
-    return name in NO_CACHE_PROFILES or name not in PROFILES
-
-
-def _check_profile_rules(name, step, path, where):
-    problem = CACHE.cache_problem(step) if _holds_no_cache(name) else None
+def _check_profile_rules(step, path, where):
+    problem = CACHE.cache_problem(step)
     if problem:
         _fail(path, "%s.%s" % (where, problem[0]),
               "`%s` turns on a cache, refused in a profile the gate job runs: a cache saved after the "
               "candidate's code ran would be restored by later runs (only `cache: \"false\"` passes)" % problem[1])
-    default = CACHE.default_cache_problem(step) if _holds_no_cache(name) else None
+    default = CACHE.default_cache_problem(step)
     if default:
         _fail(path, "%s.%s" % (where, default[0]),
               "`%s` turns on a cache by default, refused in a profile the gate job runs unless the step sets "
@@ -703,7 +691,7 @@ def _validate_profiles(toolchain, path):
         for i, raw in enumerate(steps):
             step_where = "%s[%d]" % (where, i)
             step = validate_step(raw, path, step_where)
-            _check_profile_rules(name, step, path, step_where)
+            _check_profile_rules(step, path, step_where)
             checked.append(step)
         result[name] = tuple(checked)
     _check_one_packages_token(result, path)
@@ -950,7 +938,7 @@ def flake_check_job_lines(config):
 
 
 def _build_slots():
-    slots = {"toolchain-" + role: (lambda r: lambda c: toolchain_lines(c, r))(role) for role in ROLES}
+    slots = {}
     # The flake check job sets up the gate's own toolchain, under the same readiness condition, but never
     # receives the packages token: it is no verdict job, and only the verdict job may read packages.
     slots["toolchain-flake"] = lambda c: toolchain_lines(c, "gate", token=False)

@@ -348,7 +348,7 @@ mutant "with every manifest rebuilt at 100644, an executable checksum file fails
     '"%s,%s,%s" % (mode_on(main, path), sha, path)' '"100644,%s,%s" % (sha, path)' m_vexec "$VONLY" 1 \
     'view 000003_mine.sql'
 mutant "with the default branch's number read off the gated commit, nothing is renumbered — the first case catches it" \
-    'top = highest(main, spec)' 'top = highest(gated, spec)' m_top "$MAIN" 3 'migration 000003_mine.up.sql'
+    'top = highest(main, spec, mc)' 'top = highest(gated, spec, mc)' m_top "$MAIN" 3 'migration 000003_mine.up.sql'
 mutant "with one width for every directory, the seed lands at six digits — the seed case catches it" \
     'number = "%0*d" % (width, top + 1 + i)' 'number = "%06d" % (top + 1 + i)' m_width "$MAIN" 1 \
     'add "$S/0002_mine.sql" "INSERT 3;"'

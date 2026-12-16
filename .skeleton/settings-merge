@@ -523,7 +523,7 @@ def _merge_permissions(required, merged, lifted):
         permissions.setdefault(kind, []).append(entry)
 
 
-def _drop_retired(required, merged, lifted=()):
+def _drop_retired(required, merged):
     for entry in retired_permissions(required, merged):
         merged["permissions"]["allow"] = [e for e in merged["permissions"]["allow"] if e != entry]
         print(f"settings-merge: removed retired permissions.allow entry {entry}", file=sys.stderr)
