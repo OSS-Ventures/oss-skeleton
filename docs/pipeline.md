@@ -204,6 +204,12 @@ missing field or a placeholder means nothing runs, and a Terraform-managed
 resource is never a step. The cleanup above does not wait for a deploy
 (`.claude/skills/land/SKILL.md` § After a deploy).
 
+### Deploy concurrency
+
+`.claude/rules/skeleton-github.md` has a deploy workflow queue, never cancel. With
+`cancel-in-progress: true`, a project merging faster than a deploy takes
+cancels every deploy before it finishes, and nothing reaches the environment.
+
 ## Gate
 
 Every gate target, in full:

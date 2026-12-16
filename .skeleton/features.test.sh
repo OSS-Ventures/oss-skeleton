@@ -931,8 +931,8 @@ PY
     check "specify on alone ships both docs/lots.md and docs/agent-loop.md (must remain allowed)" \
         '! grep -qxF "docs/lots.md" "$TMP/out" && ! grep -qxF "docs/agent-loop.md" "$TMP/out"'
     withheld_off terraform
-    check "terraform off withholds .claude/bin/tf-apply, not docs/terraform.md" \
-        'grep -qxF ".claude/bin/tf-apply" "$TMP/out" && ! grep -qxF "docs/terraform.md" "$TMP/out"'
+    check "terraform off withholds .claude/bin/tf-apply and docs/terraform.md" \
+        'grep -qxF ".claude/bin/tf-apply" "$TMP/out" && grep -qxF "docs/terraform.md" "$TMP/out"'
     withheld_off codex
     check "codex off withholds docs/codex.md, and still ships codex-run and the plan hook (a modified registration would dangle)" \
         'grep -qxF "docs/codex.md" "$TMP/out" && ! grep -qxF ".claude/bin/codex-run" "$TMP/out" && ! grep -qxF ".claude/hooks/plan-challenge-gate.sh" "$TMP/out"'
@@ -971,7 +971,7 @@ PY
     check "release-tags off withholds docs/release-tags.md" 'grep -qxF "docs/release-tags.md" "$TMP/out"'
     withheld_off guards
     check "guards off still ships both hooks" '! grep -q "^.claude/hooks/" "$TMP/out"'
-    check "guards off keeps docs/secret-dump-guard.md (must remain allowed)" '! grep -qxF "docs/secret-dump-guard.md" "$TMP/out"'
+    check "guards off withholds docs/secret-dump-guard.md" 'grep -qxF "docs/secret-dump-guard.md" "$TMP/out"'
     real withheld --config "$TMP/absent.json" < "$TMP/tree.lst"
     check "every module on: no script is withheld, the renumberer included (must remain allowed)" '[ ! -s "$TMP/out" ]'
     check "the plan-challenge scenario names a script every project ships" \
@@ -1040,8 +1040,8 @@ for l in lines[start:end]:
     if m:
         t = re.search(r" <!-- module:([!a-z0-9+-]+) -->\s*$", l)
         rows[m.group(1)] = t.group(1) if t else None
-say(sorted(doc_module) == ["docs/agent-loop.md", "docs/agents-eval.md", "docs/codex.md", "docs/lots.md", "docs/release-tags.md"],
-    "the docs in any module's active list are agent-loop, agents-eval, codex, lots and release-tags: docs/terraform.md and secret-dump-guard.md stay shipped")
+say(sorted(doc_module) == ["docs/agent-loop.md", "docs/agents-eval.md", "docs/codex.md", "docs/lots.md", "docs/release-tags.md", "docs/secret-dump-guard.md", "docs/terraform.md"],
+    "the docs in any module's active list are agent-loop, agents-eval, codex, lots, release-tags, secret-dump-guard and terraform")
 say(shared == {"docs/lots.md", "docs/agent-loop.md"}, "docs/lots.md and docs/agent-loop.md are the docs with readers, and their rows stay untagged")
 say(all(p in rows for p in doc_module), "every doc in a module's active list has a row in docs/instructions.md § The docs, one line each")
 say(all(rows[p] == (None if p in shared else doc_module.get(p)) for p in rows),
