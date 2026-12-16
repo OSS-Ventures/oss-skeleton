@@ -202,8 +202,8 @@ contract sync that brings that in replaces this line.
 The terse rules are in `AGENTS.md` § Conventions; this holds their full
 wording and the detail of those that have more than their line.
 
-- **Files and functions.** Files stay focused (~400 lines, 800 hard max);
-  organize by feature, not by type. Roughly 50 lines is the signal to split a
+- **Files and functions.** Files stay focused (~400 lines, 800 hard max;
+  test suites and single-file scripts are exempt); organize by feature, not by type. Roughly 50 lines is the signal to split a
   function, not a hard cap the way file size is. Nesting past four levels is
   restructured with early returns or a guard clause rather than another `if`.
   **A feature never reaches into another's internals**: it uses what that feature
