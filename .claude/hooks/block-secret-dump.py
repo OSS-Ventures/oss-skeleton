@@ -79,9 +79,12 @@ ALLOWED = {
 GIT_OK = {"add", "rm", "mv", "check-ignore", "status", "ls-files",
           "update-index", "commit", "stash", "restore", "clean", "checkout"}
 
-# git's global options that take the next token as their value.
+# git's global options that take the next token as their value. Mirrors the
+# blocker's probed table (GIT_OPTS_WITH_VALUE in dangerous-actions-blocker.sh);
+# block-secret-dump.test.sh pins this set to be a superset of it.
 GIT_GLOBAL_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace",
-                     "--config-env", "--super-prefix"}
+                     "--config-env", "--super-prefix", "--attr-source",
+                     "--shallow-file"}
 
 # Subcommand options whose value is the next token, so `-m -v` is a message.
 GIT_SUB_VALUES = {"-m", "-F", "-C", "-c", "-t", "--message", "--file", "--author",
@@ -261,6 +264,56 @@ def is_print_flag(tok):
         if letter in "pv":
             return True
     return False
+
+
+def abbreviates(name, full, floor):
+    """True when `name` is `full` or an abbreviation of it git accepts (`floor` chars)."""
+    return len(name) >= floor and full.startswith(name)
+
+
+def file_option_values(args, sub):
+    """The value of each option of an allowlisted git subcommand that names a file
+    git reads and then quotes in its output: commit's `-F`/`--file` (the message,
+    printed as the subject), `-t`/`--template`, and `--pathspec-from-file` (every
+    line shows in an error). `F` and `t` count inside a cluster (`-aF x`, `-aFx`)."""
+    n = 0
+    while n < len(args):
+        tok = args[n]
+        n += 1
+        if tok == "--":
+            return
+        if tok.startswith("--"):
+            name, eq, val = tok[2:].partition("=")
+            takes = (abbreviates(name, "pathspec-from-file", 11)
+                     or (sub == "commit" and (abbreviates(name, "file", 3)
+                                              or abbreviates(name, "template", 2))))
+            if takes and (eq or n < len(args)):
+                yield val if eq else args[n]
+            if takes and not eq:
+                n += 1
+            elif not eq and tok in GIT_SUB_VALUES:
+                n += 1
+        elif tok.startswith("-") and len(tok) > 1:
+            letters = tok[1:]
+            for k, ch in enumerate(letters):
+                if ch not in GIT_CLUSTER_VALUE_LETTERS:
+                    continue
+                rest = letters[k + 1:]
+                if ch in "cC" and rest:
+                    continue    # a commit name, never a file: read on for `F` or `t`
+                val = rest or (args[n] if n < len(args) else None)
+                n += 0 if rest else 1
+                if ch in "Ft" and sub == "commit" and val is not None:
+                    yield val
+                break
+
+
+def reads_secret_file(segment, start, is_secret):
+    """True when an allowlisted git subcommand is handed a credential file through
+    an option that makes git print part of it (`git commit -F <file>`)."""
+    sub_i = git_subcommand_at(segment, start)
+    return any(is_secret(v) for v in
+               file_option_values(segment[sub_i + 1:], segment[sub_i].lower()))
 
 
 def git_prints(segment, start):
@@ -596,6 +649,11 @@ def names_secret(exposed, tainted, environ=frozenset()):
     interpreter reads it from its environment by bare name."""
     if any(SECRET.search(tok) for tok in exposed):
         return True
+    # An attached short-option value (`-Fid_rsa`, `-Tcredentials.json`) has a letter, not
+    # a boundary, before the name, so the left boundary misses it. A git cluster
+    # (`-aF.env.local`) is read by git_value_names_secret, which knows git's file options.
+    if any(re.match(r"-[A-Za-z]", tok) and SECRET.search(tok[2:]) for tok in exposed):
+        return True
     if tainted and any(referenced(tok) & tainted for tok in exposed):
         return True
     return any(mentions(name, tok) for name in environ for tok in exposed)
@@ -679,8 +737,9 @@ def exec_commands(segment):
     return found
 
 
-def refused_verb(segment, verb, i):
-    """The verb label to report when an allowlisted segment still prints, or None."""
+def refused_verb(segment, verb, i, tainted=frozenset(), environ=frozenset()):
+    """The verb label to report when an allowlisted segment still prints, or None.
+    `tainted` and `environ` are the variables holding a credential path."""
     if verb not in ALLOWED:
         return verb or "?"
     if verb == "git":
@@ -689,15 +748,28 @@ def refused_verb(segment, verb, i):
             return f"git {sub}".strip()
         if git_prints(segment, i):
             return f"git {sub} with an output mode"
+        if reads_secret_file(segment, i, lambda v: names_secret([v], tainted, environ)):
+            return f"git {sub} reading a credential file"
     if verb in COPIERS and writes_to_device(segment, i):
         return f"{verb} to a device"
     if verb == "find":
         for command in exec_commands(segment):
             j = verb_index(command)
-            label = refused_verb(command, verb_at(command, j), j)
+            label = refused_verb(command, verb_at(command, j), j, tainted, environ)
             if label:
                 return f"find -exec {label}"
     return None
+
+
+def git_value_names_secret(segment, i, verb, tainted, environ):
+    """True when a git file option's value names a credential. names_secret reads
+    one attached letter for other commands; git's file options are known, so a
+    long cluster (`-abcdeFid_rsa`) is read here."""
+    if verb != "git" or git_subcommand_at(segment, i) >= len(segment):
+        return False
+    sub_i = git_subcommand_at(segment, i)
+    values = file_option_values(segment[sub_i + 1:], segment[sub_i].lower())
+    return names_secret(list(values), tainted, environ)
 
 
 def check_segments(command, state):
@@ -711,11 +783,13 @@ def check_segments(command, state):
         prefixed = tainting(segment[:i], state.tainted)
         state = step(state, segment, i)
         environ = prefixed | state.exported
-        if i >= len(segment) or not names_secret(exposed, state.tainted | environ, environ):
+        if i >= len(segment) or not (
+                names_secret(exposed, state.tainted | environ, environ)
+                or git_value_names_secret(segment, i, verb, state.tainted | environ, environ)):
             continue
         if state.xtrace and verb in (".", "source"):
             return "set -x then source", " ".join(segment)[:SNIPPET]
-        label = refused_verb(segment, verb, i)
+        label = refused_verb(segment, verb, i, state.tainted | environ, environ)
         if label:
             return label, " ".join(segment)[:SNIPPET]
     return None

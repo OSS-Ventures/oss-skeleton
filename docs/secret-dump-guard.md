@@ -43,9 +43,17 @@ get a second look, because each can still print contents:
   mode: `-p`/`--patch`, `-v`/`--verbose`, an abbreviation of either, or a short
   cluster carrying `p` or `v` (`git add -p .env`, `git status -v .env`,
   `git commit --dry-run -v .env`). `git stash show` and `git stash list` are
-  refused outright. Global options and their values (`-C`, `-c`, `--git-dir`,
-  `--work-tree`, `--namespace`) are skipped before the subcommand is read, so
-  `git -C /abs/wt check-ignore -q .env` passes.
+  refused outright. An option whose value is a file git reads and quotes is refused
+  when that value names a credential file, or a variable holding one: `git commit`
+  `-F`/`--file` (also `-F<file>`, `F` inside a cluster as in `-aF`, and the
+  abbreviations `--fil`, `--fil=`, `--te`), whose first paragraph, joined into one line,
+  git prints as the subject; `-t`/`--template`; and `--pathspec-from-file`, whose
+  lines an error prints (abbreviated down to `--pathspec-fr`; `--pathspec-file-nul`
+  is another option). Global
+  options and their values (`-C`, `-c`, `--git-dir`, `--work-tree`, `--namespace`,
+  `--attr-source`, `--shallow-file`) are skipped before the subcommand is read, so
+  `git -C /abs/wt check-ignore -q .env` passes. That set mirrors the blocker's
+  probed table, and the suite pins it as a superset of it.
 - **`cp` and `mv`** are refused when a destination is under `/dev/` other than
   `/dev/null`: `cp .env /dev/stdout` is a dump. A redirection's operand
   (`2>/dev/null`) is not a destination.

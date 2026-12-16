@@ -840,10 +840,40 @@ message that spells `--upload-pack=...` is refused like the SQL patterns are, an
   the suite pins a prose mention of it, the way it pins one for the SQL
   patterns. An invocation would block under a prefix match as well and pin
   nothing.
-- **`eval`** is not inspected. `sh -c` and `env -S` are, by name, so a shell this
-  repo has not listed carries a command string past the checks. The suite pins
+- **`eval`** is not inspected. A command string is re-lexed and checked in its own
+  right for exactly these shapes: a listed shell (`sh`, `bash`, `zsh`, `dash`,
+  `ksh`) with `c` anywhere in a short-option cluster (`-c`, `-lc`, `-euo pipefail -c`,
+  `+x -c`, `-c -x`), the string being the first word that is not an option, with
+  the values of `-o` and `-O` skipped; and `env` with `-S` alone or inside a
+  cluster (`-iS`), `-S<cmd>`, or `--split-string`, with or without `=`. A shell this repo has not listed, `eval`, and a
+  string built by the shell carry a command past the checks. The suite pins
   `eval npm publish` as allowed, beside the same payload under `sh -c` and
-  `timeout`, which the guard does resolve.
+  `timeout`, which the guard does resolve. A wrapper option that takes a value is
+  skipped whether it stands alone or ends a cluster (`env -iu FOO rm -rf /`,
+  `sudo -Hu root rm -rf /x`), for the single-letter options each wrapper's table lists.
+- **Publishing** (`npm`, `pnpm`, `yarn`, `cargo` `publish`, `twine upload`,
+  `gem push`) is refused when the verb is the package manager's subcommand: its first
+  non-option word, past the value of the options known to take one (`-w` and
+  `--workspace` for npm, `--workspace`, `--filter` and `-F` for the others), so
+  `npm -w pkg publish` and `pnpm --filter pkg publish` are refused and
+  `cargo test publish`, `npm view publish versions` and `gem install push` are not: a
+  later word is an argument. An option this list does not know, before the subcommand
+  (`npm --registry <url> publish`), hides the verb, and is a named gap.
+  What `npm exec`/`x`, `pnpm exec`/`dlx` and `npx` run is read too: a
+  publisher word followed anywhere by its verb is refused (`npm exec -- npm publish`,
+  `npx npm publish`, `npx npm@10 publish`, `bunx npm publish`, `npx -c "npm publish"`,
+  `npx sh -c "npm publish"`): the program word (found by the start rule below, or the one after a `--`) is checked as a command of its own, with an `@version`
+  suffix removed (`@scope/npm@1` is `@scope/npm`), and its later words are arguments, so
+  `npx tsx s.ts pkill node` passes. Option values count as words, and a launcher runs the
+  next word, so the start rule is: every non-option word that follows an option without `=` (it
+  may be that option's value) and the first two that do not, a flag npx takes no value for
+  (`-y`, `--yes`, `--no`, `-q`, `--quiet`, `--no-install`, `--ignore-existing`,
+  `--prefer-offline`, `--bun`) counting as no option (`npx --registry r --cache c rm -rf /`,
+  `npx -p a -p b npm publish`, `npx shx rm -rf /` and `npx cross-env A=1 npm publish` are
+  refused). The residual: the second word is read too, and after any other boolean flag the
+  scan keeps reading, so an argument that is itself a dangerous command name is checked
+  (`npx tsx rm -rf /` is refused; `npx tsx s.ts rm -rf /` is not). A `-c` or
+  `--call` command line is read too; `npm exec -- eslint .` passes.
 - **Branch names are not parsed here.** Shell syntax makes that incomplete by
   construction, which is why that guard lives in Git: `.githooks/protected-branches`
   reads the resolved remote ref off `pre-push`'s stdin, where the remote name and

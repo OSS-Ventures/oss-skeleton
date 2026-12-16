@@ -339,6 +339,88 @@ bash_case block 'echo x > /dev/sda'
 bash_case block 'echo x >/dev/nvme0n1'
 bash_case block 'npm publish'
 bash_case block 'cargo publish --dry-run'
+bash_case block 'pnpm --filter pkg publish'
+bash_case block 'npm --workspace pkg publish'
+bash_case block 'npm -w pkg publish'
+bash_case block 'pnpm -F pkg publish'
+bash_case allow 'npm --workspace pkg run build'
+bash_case allow 'cargo +nightly build'
+bash_case allow 'pnpm --filter pkg run publish-docs'
+bash_case block 'pnpm -w publish'
+bash_case allow 'npm publish-notes --help'
+bash_case allow 'npm run build -- publish'
+# What exec, dlx and npx run is a command in its own right.
+bash_case block 'npm exec -- npm publish'
+bash_case block 'npx npm publish'
+bash_case block 'npx -y npm publish'
+bash_case block 'pnpm exec npm publish'
+bash_case block 'pnpm dlx pnpm publish'
+bash_case block 'npx npm@latest publish'
+bash_case block 'npm exec -- npm@10 publish'
+bash_case block 'npx -p npm@10 -- npm@10 publish'
+bash_case block 'npx --yes yarn@1 publish'
+bash_case block 'npm exec --package=npm -c "npm publish"'
+bash_case block 'npm exec --call="npm publish"'
+bash_case block "npx -c 'npm publish'"
+bash_case block "npx sh -c 'npm publish'"
+bash_case block 'bunx npm publish'
+bash_case block 'bun x npm publish'
+bash_case block 'bunx cargo publish'
+bash_case block 'npx @scope/npm@1 publish'
+bash_case block 'npx @scope/npm publish'
+bash_case block 'npx -p foo sh -c "npm publish"'
+# A runner reads two non-option words and option values count as words: the tail is
+# scanned for a publish form, and only for that.
+bash_case block 'npx -p foo npm publish'
+bash_case block 'npx -p a -p b -- npm publish'
+bash_case block 'npx --registry r --cache c npm publish'
+bash_case block 'npx -p a -p b npm publish'
+bash_case block 'npx -y --registry https://r --loglevel silent npm publish'
+bash_case block 'npx -p foo rm -rf /'
+bash_case block 'npx -p a -p b -- rm -rf /'
+bash_case block 'npx --registry r --cache c sudo rm -rf /'
+bash_case block 'npx --registry r --cache c rm -rf /'
+bash_case block 'npx --registry r --cache c bash -lc "npm publish"'
+bash_case block 'npx --registry r --cache c bash -lc "rm -rf /"'
+bash_case block 'npx --registry r --cache c npm@10 publish'
+bash_case block 'npx --registry r --cache c @scope/npm publish'
+bash_case allow 'npx npm test -- publish'
+bash_case allow 'npx npm run lint -- publish'
+bash_case allow 'npx pnpm test -- publish'
+bash_case allow 'npx vitest run src/npm publish'
+bash_case allow 'npx tsx scripts/release.ts --dry-run npm publish'
+bash_case block 'npx shx rm -rf /'
+bash_case block 'npx shx rm -rf ~'
+bash_case block 'npx --registry=r shx rm -rf /'
+bash_case block 'npx cross-env A=1 rm -rf /'
+bash_case block 'npx cross-env A=1 npm publish'
+bash_case block 'npx env-cmd rm -rf /'
+bash_case block 'npx dotenv rm -rf /'
+bash_case allow 'npx -y tsx s.ts pkill node'
+bash_case allow 'npx --registry=r tsx s.ts rm -rf /'
+bash_case allow 'npx -p a -p b eslint .'
+bash_case allow 'npx -p typescript -p ts-node ts-node s.ts'
+bash_case allow 'npx tsx s.ts pkill node'
+bash_case allow 'npx tsx a.ts rm -rf /'
+bash_case allow "npx prettier --write $(printf 'f%s.ts ' $(seq 1 250))"
+bash_case allow 'bunx vitest'
+bash_case allow 'bun x vitest run'
+bash_case allow "npx -c 'eslint .'"
+bash_case allow 'npx @scope/pkg@1 --flag'
+bash_case block 'pnpm -r publish'
+bash_case allow 'npm exec -- eslint .'
+bash_case allow 'npx eslint .'
+bash_case allow 'pnpm exec eslint publish-docs'
+bash_case allow 'twine check dist/*'
+# publish counts only as the manager's own subcommand, never as a later argument.
+bash_case allow 'cargo test publish'
+bash_case allow 'cargo build -p publish'
+bash_case allow 'cargo run -p publish'
+bash_case allow 'npm view publish versions'
+bash_case allow 'npm install publish'
+bash_case allow 'npm pkg get publish'
+bash_case allow 'gem install push'
+bash_case allow 'npm -w pkg run publish-docs'
 # A kill by name or at every process reaches other sessions' runs: the two
 # commands that killed this repo's profile runs, then the forms around them.
 bash_case block 'pkill -f "run.test"'
@@ -412,6 +494,27 @@ bash_case block 'echo trashed &>> /dev/sda'
 bash_case block "sh -c 'rm -rf /'"
 bash_case block "bash -c 'sudo mkfs.ext4 /dev/sda1'"
 bash_case block "env -S 'cd /tmp && rm -rf /'"
+bash_case block "bash -lc 'rm -rf /'"
+bash_case block "sh -ec 'rm -rf /'"
+bash_case block "bash -xc 'rm -rf /'"
+bash_case block "env --split-string='rm -rf /'"
+bash_case block "env -S'rm -rf /'"
+bash_case allow "bash -lc 'ls'"
+bash_case allow "env --split-string='ls -la'"
+bash_case block "bash -euo pipefail -c 'rm -rf /'"
+bash_case block "bash -o pipefail -c 'rm -rf /'"
+bash_case block "bash -O extglob -c 'rm -rf /'"
+bash_case block "bash +x -c 'rm -rf /'"
+bash_case block "bash -c -x 'rm -rf /'"
+bash_case block "bash -c -- 'rm -rf /'"
+bash_case block "env -iS 'rm -rf /'"
+bash_case block "env -iS'rm -rf /'"
+bash_case block "env -iu FOO rm -rf /"
+bash_case block "sudo -Hu root rm -rf /x"
+bash_case allow "bash -euo pipefail -c 'ls'"
+bash_case allow "bash -o pipefail scripts/build.sh"
+bash_case allow "env -iu FOO ls"
+bash_case allow "sudo -Hu root ls /x"
 # Third cycle, Codex: a home prefix returned early instead of normalising, so
 # `..` escaped it; `<>` opens read-write; `time -o` takes a value; and a
 # dispatcher runs the applet named after it.

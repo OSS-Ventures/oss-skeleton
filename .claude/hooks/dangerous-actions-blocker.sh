@@ -330,6 +330,7 @@ CMD_STRING_OPTS = {
     "env": {"-S", "--split-string"},
     "sh": {"-c"}, "bash": {"-c"}, "zsh": {"-c"}, "dash": {"-c"}, "ksh": {"-c"},
 }
+SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
 WRAPPERS = {
     "env": {"-u", "--unset", "-C", "--chdir"},
     "command": set(), "exec": {"-a"}, "nohup": set(),
@@ -348,6 +349,53 @@ WRAPPERS = {
               "--max-procs", "-d", "--delimiter", "-s", "--max-chars", "-a",
               "--arg-file", "-E", "--eof"},
 }
+
+def scan_options(name, seg, i, nested):
+    """Walk the options after wrapper `name` (at seg[i-1]), re-lexing each command
+    string into `nested` and skipping each value, whatever the cluster: a shell
+    takes `c` anywhere in a cluster (`-lc`, `-euo pipefail -c`, `+x -c`) and then
+    the first word that is not an option; `env` takes `S` in a cluster or
+    `--split-string`; a wrapper value letter takes the rest of its cluster or
+    the next word (`env -iu FOO`, `sudo -Hu root`). Returns the next index."""
+    shell = name in SHELLS
+    starts = ("-", "+") if shell else ("-",)
+    value_letters = {o[1] for o in WRAPPERS.get(name, set()) if len(o) == 2}
+    c_seen = False
+    while i < len(seg) and seg[i][:1] in starts:
+        opt = seg[i]
+        i += 1
+        if opt == "--":
+            break
+        if opt.startswith("--"):
+            head, eq, val = opt.partition("=")
+            if name == "env" and head == "--split-string":
+                text = val if eq else (seg[i] if i < len(seg) else "")
+                i += 0 if eq else 1
+                nested.extend(relex(text))
+            elif not eq and (head in WRAPPERS.get(name, set())
+                             or (shell and head in ("--rcfile", "--init-file"))):
+                i += 1
+            continue
+        letters = opt[1:]
+        for k, ch in enumerate(letters):
+            rest = letters[k + 1:]
+            if name == "env" and ch == "S":
+                text = rest if rest else (seg[i] if i < len(seg) else "")
+                i += 0 if rest else 1
+                nested.extend(relex(text))
+                break
+            if shell and ch in "oO":
+                i += 1                   # the option name is the next word
+            elif shell and ch == "c":
+                c_seen = True
+            elif not shell and ch in value_letters:
+                i += 0 if rest else 1
+                break
+    i = min(i, len(seg))
+    if c_seen and i < len(seg):
+        nested.extend(relex(seg[i]))
+        i += 1
+    return i
 
 def command_at(seg, nested):
     """Index of the real command word, past keywords, assignments, and wrappers
@@ -373,18 +421,87 @@ def command_at(seg, nested):
             break
         privileged = privileged or name in ("sudo", "doas")
         i += 1
-        while i < len(seg) and seg[i].startswith("-"):
-            if seg[i] in strings and i + 1 < len(seg):
-                nested.extend(relex(seg[i + 1])); i += 2
-            elif seg[i] in WRAPPERS.get(name, set()):
-                i += 2
-            else:
-                i += 1
+        i = scan_options(name, seg, i, nested)
         if name == "timeout":
             i += 1                   # the duration
         if name in strings or (strings and name not in WRAPPERS):
             break                    # a bare `sh script.sh` is not ours to read
     return i, privileged
+
+# Subcommands that run another program: what they run is a command in its own right.
+RUNNERS = {"exec", "x", "dlx"}
+# Flags npx takes no value for: the word after one is not its value.
+NPX_NO_VALUE_FLAGS = {"-y", "--yes", "--no", "-q", "--quiet", "--no-install",
+                      "--ignore-existing", "--prefer-offline", "--bun"}
+RUNNER_WORDS = {"npx", "bunx"}
+RUNNER_HOSTS = {"npm", "pnpm", "yarn", "bun"}
+CALL_OPTIONS = {"-c", "--call"}
+# Options that take the next word as their value, so a workspace name is not read as
+# the subcommand (`npm -w pkg publish`, `pnpm --filter pkg publish`). `-w` is a
+# workspace for npm only: for pnpm it takes no value.
+PUBLISH_VALUE_OPTS = {"--workspace", "--filter", "-F"}
+NPM_VALUE_OPTS = PUBLISH_VALUE_OPTS | {"-w"}
+
+SCOPED_VERSION = re.compile(r"^(@[^/@]+/[^/@]+)@.*$")
+
+def unversioned(word):
+    """`npm@10` is npm and `@scope/npm@1` is `@scope/npm`: the program a runner fetches
+    may carry a version suffix."""
+    scoped = SCOPED_VERSION.match(word)
+    if scoped:
+        return scoped.group(1)
+    return word.split("@", 1)[0] if "@" in word[1:] and not word.startswith("@") else word
+
+def runner_commands(word, rest):
+    """The commands `npx`, `bunx`, `npm exec`, `pnpm exec|dlx` and `bun x` run, as
+    segments to check in their own right: the one starting at the program word, which
+    is every non-option word that follows an option without `=` (it may be that option
+    value, so the program can be later) and the first two that do not (a launcher such as
+    `shx` or `cross-env A=1` runs the next word), a no-value npx flag counting as no
+    option, the one after a `--`, and every `-c` or `--call` command line. Later words
+    are arguments of that program."""
+    if word in RUNNER_WORDS:
+        tail = rest
+    elif word in RUNNER_HOSTS:
+        at = next((k for k, t in enumerate(rest) if t in RUNNERS), None)
+        if at is None:
+            return []
+        tail = rest[at + 1:]
+    else:
+        return []
+    found, starts, done, free = [], [], False, 0
+    for k, t in enumerate(tail):
+        if t in CALL_OPTIONS and k + 1 < len(tail):
+            found.extend(relex(tail[k + 1], strict=False))
+        elif t.startswith("--call="):
+            found.extend(relex(t[len("--call="):], strict=False))
+        if t == "--" and k + 1 < len(tail):
+            starts.append(k + 1)
+        elif t and not t.startswith("-") and not done:
+            starts.append(k)
+            prev = tail[k - 1] if k else ""
+            free += not (prev.startswith("-") and "=" not in prev
+                         and prev not in NPX_NO_VALUE_FLAGS)
+            done = free >= 2
+    for k in sorted(set(starts)):
+        found.append([unversioned(tail[k])] + tail[k + 1:])
+    return found
+
+def publishes(word, rest):
+    """True when the package manager subcommand, its first non-option word (past the
+    value of a workspace or filter option), is the verb PUBLISH pairs with `word`. Any
+    later word is an argument: `cargo test publish` and `npm view publish` are not it."""
+    verbs = {v for w, v in PUBLISH if w == word}
+    valued = NPM_VALUE_OPTS if word == "npm" else PUBLISH_VALUE_OPTS
+    skip = False
+    for t in rest:
+        if skip:
+            skip = False
+        elif t in valued:
+            skip = True
+        elif not t.startswith("-"):
+            return t in verbs
+    return False
 
 def bundles_n(sub, t):
     for c in t[1:]:
@@ -471,9 +588,9 @@ while queue:
               "those of other sessions included: kill an explicit PID or process group")
 
     # Publishing is outward-facing and hard to reverse — human-only.
-    sub = next((t for t in rest if not t.startswith("-")), None)
-    if (word, sub) in PUBLISH:
-        block("%s %s publishes a package. Ask the human; do not run it." % (word, sub))
+    if publishes(word, rest):
+        block("%s publishes a package. Ask the human; do not run it." % word)
+    queue.extend(runner_commands(word, rest))
 
     # ripgrep runs a program too, and `Bash(rg:*)` (since removed from the
     # Claude allowlist, kept here as defence in depth) auto-approved every form of
