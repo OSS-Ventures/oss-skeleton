@@ -457,64 +457,91 @@ WRAPPERS='^(timeout|time|nice|nohup|stdbuf|command|builtin|xargs) '
 # which is the instrument overstating the guard's mandatory surface — the one
 # direction a measurement like this must never fail in.
 #
-# Emitted as `kind<TAB>pattern`. No mapfile: macOS ships Bash 3.2, where it does
-# not exist — the same trap as `shopt -s globstar`, which this repo's hooks
-# already document.
+# The rules are read by PY_CLAUDE_RULE, the one definition --check reads too: a
+# trailing `:*` is the command alone or followed by a space and anything, every
+# other `*` is any text. Both .claude/settings.json and .claude/settings.local.json
+# are read, as --check does. Reads <form> lines on stdin, wrapper-stripped; prints
+# `F<TAB>form<TAB>hit` per form, `R<TAB>rule` per rule, `P<TAB>rule` per rule a form
+# starts with (hit or miss: an exact rule it starts with and does not equal is a
+# measured miss, a rule no form starts with is untested rather than clean).
+PY_REACH="$PY_CLAUDE_RULE"'
+import json, os, re, sys
+def shown(rule):
+    """The rule as the table names it, and the text a form must start with to test it."""
+    for tail in (":*", " *"):
+        if rule.endswith(tail):
+            return rule[:-len(tail)], rule[:-len(tail)] + " "
+    if rule.endswith("*"):
+        return rule[:-1], rule[:-1]
+    return rule, rule
+rules = []
+for path in sys.argv[1:]:
+    if not os.path.exists(path):
+        continue
+    allow = json.load(open(path, encoding="utf-8")).get("permissions", {}).get("allow", [])
+    for e in allow:
+        if isinstance(e, str) and e.startswith("Bash(") and e.endswith(")"):
+            rule = e[5:-1]
+            name, start = shown(rule)
+            rules.append((name, compiled(rule), re.compile(glob(start))))
+probed = set()
+for line in sys.stdin:
+    form = line.rstrip("\n")
+    hit = "no"
+    for name, matcher, _ in rules:
+        if matcher.match(form):
+            hit = "YES via " + name
+            break
+    for name, _, starts in rules:
+        if starts.match(form + " "):
+            probed.add(name)
+    print("F\t%s\t%s" % (form, hit))
+for name in sorted(probed):
+    print("P\t" + name)
+for name, _, _ in rules:
+    print("R\t" + name)
+'
+settings_files=(.claude/settings.json)
+[ ! -e .claude/settings.local.json ] || settings_files+=(.claude/settings.local.json)
+
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "allowlist-reach: needs python3"
+    exit 0
+fi
+probes=()
+for f in "${FORMS[@]}"; do probes+=("$(printf '%s' "$f" | sed -E "s/$WRAPPERS//")"); done
+if ! out=$(printf '%s\n' "${probes[@]}" | python3 -I -c "$PY_REACH" "${settings_files[@]}" 2>&1); then
+    echo "allowlist-reach: cannot read the allowlist: ${out##*$'\n'}"
+    exit 1
+fi
 TAB=$'\t'
-RULES=()
-while IFS= read -r line; do
-    [ -n "$line" ] && RULES+=("$line")
-done < <(jq -r '.permissions.allow[]
-    | select(startswith("Bash("))
-    | ltrimstr("Bash(") | rtrimstr(")")
-    | if test(":\\*$") then "prefix\t" + (sub(":\\*$"; " "))
-      elif test(" \\*$") then "prefix\t" + (sub(" \\*$"; " "))
-      elif test("\\*$") then "prefix\t" + (sub("\\*$"; ""))
-      else "exact\t" + . end' .claude/settings.json)
-
-# rule_reaches <kind<TAB>pattern> <probe>: does this rule auto-approve <probe>?
-rule_reaches() {
-    local kind=${1%%"$TAB"*} p=${1#*"$TAB"}
-    if [ "$kind" = exact ]; then
-        [ "$2" = "$p" ]
-    else
-        case "$2 " in "$p"*) return 0 ;; *) return 1 ;; esac
-    fi
-}
-
 reach=0
+n=0
 probed=()
+RULES=()
 printf '%-52s %s\n' "form" "auto-approved"
-for f in "${FORMS[@]}"; do
-    probe=$(printf '%s' "$f" | sed -E "s/$WRAPPERS//")
-    hit="no"
-    for r in "${RULES[@]}"; do
-        rule_reaches "$r" "$probe" || continue
-        p=${r#*"$TAB"}; hit="YES via ${p% }"; reach=$((reach + 1)); break
-    done
-    # Which rules this table says ANYTHING about, hit or miss — a form that
-    # starts with a rule's text has tested it (an exact rule it starts with and
-    # does not equal is a measured miss), a rule no form starts with is
-    # untested rather than clean.
-    for r in "${RULES[@]}"; do
-        p=${r#*"$TAB"}
-        case "$probe " in "$p"*) probed+=("${p% }") ;; esac
-    done
-    printf '%-52s %s\n' "$f" "$hit"
-done
-covered=$(printf '%s\n' ${probed[@]+"${probed[@]}"} | sort -u | grep -c . || true)
+while IFS="$TAB" read -r kind a b; do
+    case "$kind" in
+        F)
+            hit=$b
+            [ "$hit" = no ] || reach=$((reach + 1))
+            printf '%-52s %s\n' "${FORMS[$n]}" "$hit"
+            n=$((n + 1)) ;;
+        P) probed+=("$a") ;;
+        R) RULES+=("$a") ;;
+    esac
+done <<< "$out"
+covered=${#probed[@]}
 echo
 echo "$reach of ${#FORMS[@]} forms reach the allowlist; the rest prompt a human."
 echo "Every one of those $reach must be covered by .claude/hooks/dangerous-actions-blocker.sh."
 echo
 echo "COVERAGE: these forms probe $covered of ${#RULES[@]} allowlisted rules."
-printf '%s\n' ${probed[@]+"${probed[@]}"} | sort -u | sed 's/^/  probed:   /'
-for r in "${RULES[@]}"; do
-    p=${r#*"$TAB"}
-    case " $(printf '%s ' ${probed[@]+"${probed[@]}"})" in
-        *" ${p% } "*) ;;
-        *) echo "  UNTESTED: ${p% }" ;;
-    esac
+[ "$covered" -eq 0 ] || printf '%s\n' "${probed[@]}" | sed 's/^/  probed:   /'
+for p in ${RULES[@]+"${RULES[@]}"}; do
+    in_probed=0
+    for q in ${probed[@]+"${probed[@]}"}; do [ "$q" != "$p" ] || in_probed=1; done
+    [ "$in_probed" -eq 1 ] || echo "  UNTESTED: $p"
 done
 echo
 echo "An UNTESTED rule is unmeasured, not clean. The completeness claim in"

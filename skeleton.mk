@@ -479,7 +479,7 @@ agents-eval:
 artifact-port-browser:
 	$(need_features)
 	@if [ ! -f .claude/skills/artifact-port/extract/collect.test.sh ]; then $(if $(SKELETON_SELF),printf '%s\n' 'make $@: the extractor suite .claude/skills/artifact-port/extract/collect.test.sh is missing from oss-skeleton itself' >&2; exit 1,printf '%s\n' 'make $@: skeleton only: the extractor suites run in oss-skeleton and are not shipped to projects (docs/sync.md § A harness suite reads no file the project owns)'; exit 0); fi; \
-	$(if $(call module_on,artifact-port),rc=0; bash .claude/skills/artifact-port/extract/collect.test.sh || rc=$$?; bash .claude/skills/artifact-port/extract/bundle.test.sh || rc=$$?; exit $$rc,printf '%s\n' 'make $@: nothing to run: module `artifact-port` is deselected in .skeleton/project.json (docs/sync.md § Modules)')
+	$(if $(call module_on,artifact-port),rc=0; bash .claude/skills/artifact-port/extract/collect.test.sh || rc=$$?; bash .claude/skills/artifact-port/extract/bundle.test.sh || rc=$$?; bash .claude/skills/artifact-port/extract/session.test.sh || rc=$$?; exit $$rc,printf '%s\n' 'make $@: nothing to run: module `artifact-port` is deselected in .skeleton/project.json (docs/sync.md § Modules)')
 
 ## spec-check: the filing audit on an issue already filed — issue=<n> [ref=<commit>];
 ## read-only, audits HEAD of this checkout, or the commit ref names (.github/scripts/spec-check)

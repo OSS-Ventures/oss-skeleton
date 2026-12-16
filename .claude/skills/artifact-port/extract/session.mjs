@@ -224,7 +224,7 @@ export function createSession({ browser, opts, snapshot }) {
   // Attempts the page made through fetch, XHR or a beacon. The origin's own answers
   // (served or 404) are in rec.served and rec.unserved, never in blocked.
   const harvest = async (page) => {
-    const attempts = await evaluate(page, { op: "attempts" }).catch(() => []);
+    const attempts = await evaluate(page, { op: "attempts" }).catch(() => { rec.readiness.unchecked = true; return []; });
     for (const url of attempts) if (url !== docUrl && ownPath(url) === null && !isBrowserLocal(url)) rec.blocked.add(url);
   };
 
@@ -259,7 +259,7 @@ export function createSession({ browser, opts, snapshot }) {
   // Dialogs, downloads, popups and clipboard writes seen so far: a click that moves
   // this count did something even though the DOM did not change.
   const visibleEffects = async (page) => {
-    const copies = await evaluate(page, { op: "effects" }).catch(() => 0);
+    const copies = await evaluate(page, { op: "effects" }).catch(() => { rec.readiness.unchecked = true; return 0; });
     return rec.dialogs.length + rec.downloads.length + rec.popups.length + copies;
   };
 
@@ -330,5 +330,6 @@ export function createSession({ browser, opts, snapshot }) {
     return { nodes, domUnchanged: before === after, docClick };
   };
 
-  return { docUrl, rec, openPage, firstRender, clickFrom, readScripts, settleCostMs, checkReadiness };
+  // harvest and visibleEffects are here for session.test.sh, which drives them with a fake page.
+  return { docUrl, rec, openPage, firstRender, clickFrom, readScripts, settleCostMs, checkReadiness, harvest, visibleEffects };
 }

@@ -49,7 +49,46 @@ def limits_line():
 
 
 class CodexCapError(Exception):
-    """A config.toml whose project_doc_max_bytes cannot be read as a decimal integer."""
+    """A config.toml that cannot be read, or whose project_doc_max_bytes is not a decimal integer."""
+
+
+def _statement_lines(lines):
+    """(number, line) of each line that begins a TOML statement: not a continuation of a multi-line
+    array, inline table or string, so a `[1],` row of an earlier value is never taken for a table header."""
+    depth, multiline = 0, None
+    for number, line in enumerate(lines, 1):
+        if depth == 0 and multiline is None:
+            yield number, line
+        index = 0
+        while index < len(line):
+            if multiline:
+                # Only a basic (""") string has escapes: \" and \\ never close it.
+                if multiline == '"""' and line[index] == "\\":
+                    index += 2
+                elif line.startswith(multiline, index):
+                    index, multiline = index + 3, None
+                else:
+                    index += 1
+                continue
+            char = line[index]
+            if char == "#":
+                break
+            if line.startswith(('"""', "'''"), index):
+                multiline = line[index:index + 3]
+                index += 3
+                continue
+            if char == '"':
+                index += 1
+                while index < len(line) and line[index] != '"':
+                    index += 2 if line[index] == "\\" else 1
+            elif char == "'":
+                end = line.find("'", index + 1)
+                index = end if end >= 0 else len(line)
+            elif char in "[{":
+                depth += 1
+            elif char in "]}":
+                depth = max(0, depth - 1)
+            index += 1
 
 
 def codex_cap(path):
@@ -61,7 +100,7 @@ def codex_cap(path):
             lines = handle.read().split("\n")
     except (OSError, UnicodeDecodeError) as err:
         raise CodexCapError("%s: cannot read: %s" % (path, err))
-    for number, line in enumerate(lines, 1):
+    for number, line in _statement_lines(lines):
         if TABLE_RE.match(line):
             break
         key = CODEX_KEY_RE.match(line)
@@ -120,16 +159,18 @@ def codex_fallbacks(path):
     try:
         with open(path, encoding="utf-8") as handle:
             text = handle.read()
-    except (OSError, UnicodeDecodeError):
-        return []
-    offset = 0
-    for line in text.split("\n"):
+    except (OSError, UnicodeDecodeError) as err:
+        raise CodexCapError("%s: cannot read: %s" % (path, err))
+    lines = text.split("\n")
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line) + 1)
+    for number, line in _statement_lines(lines):
         if TABLE_RE.match(line):
             return []
         key = FALLBACK_KEY_RE.match(line)
         if key:
-            return _array_strings(text[offset + key.end():])
-        offset += len(line) + 1
+            return _array_strings(text[starts[number - 1] + key.end():])
     return []
 
 
@@ -150,7 +191,12 @@ def main(argv):
             print("render_docs: %s" % err, file=sys.stderr)
             return EXIT_ERROR
         return EXIT_OK
-    for name in codex_fallbacks(args.codex_fallbacks):
+    try:
+        names = codex_fallbacks(args.codex_fallbacks)
+    except CodexCapError as err:
+        print("render_docs: %s" % err, file=sys.stderr)
+        return EXIT_ERROR
+    for name in names:
         print(name)
     return EXIT_OK
 

@@ -75,6 +75,15 @@ run_case 'a ``` inside a ```` fence passes'    0 '````
 run_case 'an info string does not close a fence' 0 '```
 ```python
 [gone](../nope.md)'
+# CommonMark: a backtick fence's info string holds no backtick, so this opens nothing.
+run_case 'a line of inline code opens no fence, so a dead link after it fails' 1 '```foo``` is inline
+[gone](../nope.md)' '' '1 dead relative link'
+run_case 'a ```bash fence still hides the links inside it'   0 '```bash
+[gone](../nope.md)
+```'
+run_case 'a ~~~ fence whose info string holds a backtick still opens' 0 '~~~ a`b
+[gone](../nope.md)
+~~~'
 
 # Reference-style links carry no `](`, so the definition is what gets checked.
 # Prose about markdown is not markdown. AGENTS.md quotes this exact sequence.
