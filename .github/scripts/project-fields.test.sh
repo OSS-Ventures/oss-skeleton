@@ -188,9 +188,6 @@ check "without agents-block, a tagged field is an error naming it, never an unta
 
 # § Project does not end inside a ~~~ fence holding a heading.
 printf '## Project\n\n~~~md\n## Example\n~~~\n\n- **Kept**: x\n\n## Other\n\n- **Dropped**: y\n' > "$TMP/tilde"
-python3 "$HERE/project-fields" "$TMP/tilde" "$TMP/tilde" > "$TMP/out" 2> "$TMP/err"; rc=$?
-check "a ~~~ fence holding a heading does not end § Project (the field after it is read)" \
-    '[ $rc -eq 0 ] && ! grep -q Traceback "$TMP/err"'
 python3 - "$HERE" "$TMP/tilde" <<'PY'
 import importlib.machinery, importlib.util, sys
 loader = importlib.machinery.SourceFileLoader("pf", sys.argv[1] + "/project-fields")

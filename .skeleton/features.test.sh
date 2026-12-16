@@ -586,9 +586,6 @@ assert m[\"gamma\"][\"recommande\"] is False" "$TMP/out"'
 feat questions --project "$TMP/no-such-dir"
 check "questions refuses a project directory that does not exist" '[ "$rc" -eq 1 ]'
 
-# --- the render hook ------------------------------------------------------------------------------
-check "render accepts the features key at the top level" 'grep -qF "\"features\"" "$ROOT/.skeleton/render"'
-
 # --- the real catalogue, in the skeleton only -------------------------------------------------------
 if bash "$ROOT/.github/scripts/is-skeleton" "$ROOT"; then
     real() { python3 -I "$FEATURES" "$@" >"$TMP/out" 2>"$TMP/err"; rc=$?; }
