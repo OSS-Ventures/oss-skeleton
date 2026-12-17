@@ -24,4 +24,4 @@ review-agent	AGENTS.md	Review cycle	core	reviewing a diff	docs/standards.md § T
 project-instructions-location	AGENTS.md	About this file	core	writing a project instruction	docs/instructions.md § Where project instructions go	-	overridable
 agent-push	AGENTS.md	8. Push	core	pushing a branch	.claude/skills/land/SKILL.md § 8. Push	-	overridable
 coverage-floor	AGENTS.md	TDD	core	measuring coverage	docs/standards.md § TDD	-	overridable
-build-delegated	AGENTS.md	Model routing `[Claude Code]`	core	starting a build	docs/pipeline.md § The pick per task	-	overridable
+build-delegated	AGENTS.md	Sub-agents `[Claude Code]`	core	starting a build	docs/pipeline.md § The pick per task	-	overridable

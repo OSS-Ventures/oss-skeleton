@@ -268,8 +268,9 @@ The `land` skill says how. <!-- module:pipeline -->
 
 RED, a failing test watched failing; GREEN, the smallest fix; REFACTOR. A behavioral change ships with that test; untested code first gets a characterization test.
 
-- Coverage floor 80% (lines and branches), set in the runner (§ Project); never weaken a test, delete an assertion or soften a guard to pass the gate. <!-- rule:coverage-floor -->
+- Coverage floor 80% (lines and branches), set in the runner (§ Project). <!-- rule:coverage-floor -->
 <!-- /rule -->
+- Never weaken a test, delete an assertion or soften a guard to pass the gate.
 - Hermetic tests: no real network or model call, no shared state. A skipped integration suite never reads as green; integration tests seed their own rows.
 - Any E2E suite runs outside `make all`, seeds its own data, is green on the default branch (§ Project).
 - Code and tests behave identically on arm64 and amd64.
@@ -319,6 +320,8 @@ Found one? Stop, fix it, rotate any exposed secret, check adjacent code (`docs/s
 
 ## Sub-agents `[Claude Code]`
 
+Build is delegated to a sub-agent, except a one-line or mechanical edit. <!-- rule:build-delegated -->
+<!-- /rule -->
 <!-- /module -->
 <!-- module:review -->
 
@@ -341,8 +344,7 @@ A lot commit is outside this (step 2). <!-- module:lots -->
 
 Tiers: fan-out and build to the cheapest model that works, plan and judgement to the most capable (`docs/pipeline.md` § The pick per task).
 
-Build runs on a Sonnet sub-agent, except a one-line or mechanical edit. <!-- rule:build-delegated -->
-<!-- /rule -->
+A build sub-agent runs on Sonnet.
 <!-- /module -->
 <!-- module:review -->
 
