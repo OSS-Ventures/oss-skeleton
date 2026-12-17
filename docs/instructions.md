@@ -189,7 +189,7 @@ indent, whatever its marker, that is not `` - `<id>`: ``). Rows of the project's
 What is overridable is the ledger's `override` column, which this page does not
 list: the column is the one place a rule's status is decided. A rule a script or
 hook enforces stays `locked`, since the script refuses the action whatever the
-replacement text says. The exception is a rule whose guard is a human prompt (`tf-apply-only`: `permissions.ask` in `.claude/settings.json` and Codex `prompt`): the prompt stays whatever the replacement says, so the human still confirms every apply.
+replacement text says. The exception is a rule whose guard is a human prompt (`tf-apply-only`: `permissions.ask` in `.claude/settings.json` and Codex `prompt`): the prompt stays whatever the replacement says, so it keeps guarding the apply (`docs/guards.md` § Infrastructure writes prompt).
 
 The `Full-review doors` field only narrows the skeleton's doors; an override
 replaces the rule. A rule § Project overrides by id replaces the skeleton's rule
