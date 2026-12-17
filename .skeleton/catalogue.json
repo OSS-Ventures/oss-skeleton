@@ -3,7 +3,7 @@
   "modules": {
     "pipeline": {
       "rev": 2,
-      "meaning": "f9ce46c7a04458a8f3b64d260bc16dd4cb7adc3cc4cd45fad200c4cfa29ab15c",
+      "meaning": "7628f20e6b8a92e0793cb4052e3b1801525ef80f2feefd183fac2639585a0110",
       "name_fr": "Pipeline",
       "accroche": "le chemin de chaque changement",
       "c_est_quoi": "une marche à suivre fixe pour tout changement : chercher ce qui existe, planifier, construire, faire relire, valider, ouvrir une demande de fusion (PR), livrer. Chaque PR et chaque ticket commence par un court récap en français simple.",
@@ -20,7 +20,8 @@
       "maestro": "yes",
       "rules": [
         "pr-body-recap-three-sections",
-        "plans-not-committed"
+        "plans-not-committed",
+        "agent-push"
       ],
       "files": [
         ".github/scripts/recap*",
@@ -86,7 +87,7 @@
     },
     "tdd": {
       "rev": 2,
-      "meaning": "e7f075f8e5e0458f74950ab719d689a08c4b5c8cbfa5448af7a1b777ea52011e",
+      "meaning": "6aa6520f5b7059cee5644778c0c787193bba93b9c065cbcb8164518c44f09729",
       "name_fr": "TDD et couverture 80 %",
       "accroche": "le test d'abord",
       "c_est_quoi": "le « développement piloté par les tests » (TDD) : on écrit d'abord un test qui échoue, puis le code qui le fait passer. La « couverture » est la part du code exercée par les tests ; ici, au moins 80 %.",
@@ -102,7 +103,8 @@
       "requires": [],
       "maestro": "yes",
       "rules": [
-        "no-flaky-tests"
+        "no-flaky-tests",
+        "coverage-floor"
       ],
       "files": [],
       "active": [],
@@ -159,7 +161,7 @@
     },
     "model-routing": {
       "rev": 1,
-      "meaning": "1c7b2763d1eb42c924fd1be6d10d5a497a4f75436d66d97881a45c989e862e5a",
+      "meaning": "b4e5109e407846e2af2330bda27f7d966b8bc3063751a2023b31d6455f3f4ecb",
       "name_fr": "Routage des modèles",
       "accroche": "quel modèle fait quel travail",
       "c_est_quoi": "le choix du modèle d'IA de chaque agent : les paliers de capacité (le moins cher qui suffit pour chercher et construire, le plus capable pour planifier et juger), la construction sur Sonnet, le modèle choisi tâche par tâche et la baisse de niveau du relecteur. Fonctionne sans le reste du pipeline.",
@@ -174,7 +176,9 @@
       "default": true,
       "requires": [],
       "maestro": "part",
-      "rules": [],
+      "rules": [
+        "build-delegated"
+      ],
       "files": [],
       "active": [],
       "prefill": {
@@ -443,7 +447,7 @@
     },
     "terraform": {
       "rev": 1,
-      "meaning": "13c98a43d3b36d6e8eb11eebc82cd53f906c4e98e21cadfe0ab026a2e93a95ea",
+      "meaning": "86e704e0401c335b0e728e4c776895e9f60176fb3a7bb95151dce6d8d650b85f",
       "name_fr": "Terraform",
       "accroche": "l'infrastructure décrite en code",
       "c_est_quoi": "Terraform décrit toute l'infrastructure cloud (serveurs, bases, droits) dans des fichiers, pour qu'elle soit relue et reproduite comme du code. Ici, tout changement passe par `tf-apply`, qui montre le plan exact et attend votre accord.",

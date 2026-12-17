@@ -189,7 +189,7 @@ indent, whatever its marker, that is not `` - `<id>`: ``). Rows of the project's
 What is overridable is the ledger's `override` column, which this page does not
 list: the column is the one place a rule's status is decided. A rule a script or
 hook enforces stays `locked`, since the script refuses the action whatever the
-replacement text says.
+replacement text says. The exception is a rule whose hook only refuses, such as `tf-apply-only`: it may be overridden, since the hook keeps refusing whatever the replacement says, so an override can only narrow it.
 
 The `Full-review doors` field only narrows the skeleton's doors; an override
 replaces the rule. A rule § Project overrides by id replaces the skeleton's rule

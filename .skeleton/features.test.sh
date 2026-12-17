@@ -634,9 +634,9 @@ say(list(c) == ["pipeline", "conventions", "tdd", "review", "model-routing", "co
     "the real catalogue holds today's modules in today's order, model-routing right after review, specify right before maestro")
 m = c["model-routing"]
 say(m["rev"] == 1 and m["requires"] == [] and m["default"] is True and m["recommande"] is True and m["maestro"] == "part"
-    and m["rules"] == [] and m["files"] == [] and m["active"] == []
+    and m["rules"] == ["build-delegated"] and m["files"] == [] and m["active"] == []
     and m["prefill"] == {"strong": [], "weak": []},
-    "model-routing is rev 1, requires nothing, on and recommended, owns no file, rule or prefill signal")
+    "model-routing is rev 1, requires nothing, on and recommended, owns build-delegated and no file or prefill signal")
 say({s: m["requires"] for s, m in c.items() if m["requires"]} == {},
     "the real catalogue declares no dependency: every module stands alone")
 say(all("Nécessite" not in m["recommande_pourquoi"] for m in c.values()),
@@ -833,8 +833,8 @@ say(rc == 0 and len(sub) == 2 and STUB % "pipeline" in sub[1] and any("Sonnet" i
     "rendered, routing alone: Sub-agents is its heading and the pipeline stub, Model routing is live and names Sonnet for the build")
 rc, text = compose("pipeline")
 sub, routing = section(text, "## Sub-agents `[Claude Code]`"), section(text, "## Model routing `[Claude Code]`")
-say(rc == 0 and len(routing) == 2 and STUB % "model-routing" in routing[1] and any("Build is delegated" in l for l in sub) and not any("Sonnet" in l for l in sub),
-    "rendered, pipeline alone: Model routing is the model-routing stub, Sub-agents keeps Build is delegated with no Sonnet")
+say(rc == 0 and len(routing) == 2 and STUB % "model-routing" in routing[1] and "### What is not worth delegating" in text and not any("Sonnet" in l for l in sub),
+    "rendered, pipeline alone: Model routing is the model-routing stub, Sub-agents keeps its delegation section with no Sonnet")
 rc, text = compose(" ".join(s for s in slugs if s != "model-routing"))
 tiers = section(text, "### Reviewer tiers")
 say(rc == 0 and len(tiers) == 2 and STUB % "model-routing" in tiers[1] and "which tier" not in text and "at its tier" not in text,
