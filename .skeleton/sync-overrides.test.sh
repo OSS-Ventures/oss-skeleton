@@ -202,7 +202,7 @@ check "reading the overrides writes no __pycache__ beside project-fields or agen
     '[ $rc -eq 0 ] && [ ! -e "$BC/.github/scripts/__pycache__" ] && [ ! -e "$BC/.skeleton/__pycache__" ]'
 check "and the field is still read: an empty set exits 0 (must remain allowed)" '[ $rc -eq 0 ]'
 
-# --- the ten prose rules of the real ledger are overridable; the rest stay locked
+# --- the prose rules of the real ledger are overridable; the rest stay locked
 ALL=$(python3 -I -c 'import json,sys; m = json.load(open(sys.argv[1]))["modules"]; print(" ".join(["core"] + [k for k in m if k != "core"]))' "$ROOT/.skeleton/catalogue.json")
 BLOCK_ALL=$TMP/block-all.md
 python3 -I "$ROOT/.skeleton/agents-block" compose --features "$ALL" "$ROOT/AGENTS.md" > "$BLOCK_ALL"
@@ -210,7 +210,7 @@ python3 -I "$ROOT/.skeleton/agents-block" compose --features "$ALL" "$ROOT/AGENT
 ov_fixture() {
     awk -v id="$1" -v txt="$2" '/^- \*\*Rule overrides\*\*:/ { print "- **Rule overrides**:"; print "  - `" id "`: " txt; next } { print }' "$ROOT/AGENTS.md" > "$TMP/ov-$1.md"
 }
-PROSE_ROWS=("review-agent|oss-reviewer" "explicit-staging|git add -A" "gate-before-ready|A commit runs no" "review-cap|Three cycles maximum" "fix-lands-two-inputs|two inputs" "docs-after-freeze|Docs are not in that loop" "full-review-doors|Three doors" "post-deploy-runbook|Post-deploy runbook runs" "plans-not-committed|never committed" "project-instructions-location|Never write project instructions")
+PROSE_ROWS=("review-agent|oss-reviewer" "explicit-staging|git add -A" "gate-before-ready|A commit runs no" "review-cap|Three cycles maximum" "fix-lands-two-inputs|two inputs" "docs-after-freeze|Docs are not in that loop" "full-review-doors|Three doors" "post-deploy-runbook|Post-deploy runbook runs" "plans-not-committed|never committed" "project-instructions-location|Never write project instructions" "agent-push|pre-push hook blocks" "coverage-floor|Coverage floor 80%" "build-delegated|Build is delegated" "tf-apply-only|Apply through")
 for row in "${PROSE_ROWS[@]}"; do
     id=${row%%|*}; lit=${row#*|}
     ov_fixture "$id" "the project's rule"
@@ -224,17 +224,24 @@ for row in "${PROSE_ROWS[@]}"; do
     kept=$(printf '%s' "$dropped" | grep -o '<!-- rule:[a-z0-9_-]* -->' | sort -u)
     check "dropping $id keeps every other rule marker (must remain allowed)" '[ "$others" = "$kept" ]'
 done
-for id in no-no-verify tf-apply-only; do
+FOUR=$(python3 -I "$ROOT/.skeleton/agents-block" compose --features "$ALL" --drop-rules agent-push,tf-apply-only,coverage-floor,build-delegated "$ROOT/AGENTS.md" 2>&1); rc=$?
+check "dropping agent-push, tf-apply-only, coverage-floor and build-delegated together removes the four lines" \
+    '[ $rc -eq 0 ] && ! printf "%s" "$FOUR" | grep -qE "pre-push hook blocks|Coverage floor 80%|Build is delegated|Apply through"'
+check "and with no override the block keeps all four (must remain allowed)" 'grep -qF "pre-push hook blocks" "$BLOCK_ALL" && grep -qF "Coverage floor 80%" "$BLOCK_ALL" && grep -qF "Build is delegated" "$BLOCK_ALL" && grep -qF "Apply through" "$BLOCK_ALL"'
+CF=$(python3 -I "$ROOT/.skeleton/agents-block" compose --features "$ALL" --drop-rules coverage-floor "$ROOT/AGENTS.md" 2>&1); rc=$?
+check "overriding coverage-floor drops the floor but keeps the never-weaken sentence" \
+    '[ $rc -eq 0 ] && ! printf "%s" "$CF" | grep -qF "Coverage floor 80%" && printf "%s" "$CF" | grep -qF "Never weaken a test, delete an assertion or soften a guard to pass the gate."'
+for id in no-no-verify; do
     ov_fixture "$id" mine
     out=$(python3 -I "$ROOT/.skeleton/agents-block" overrides --ledger "$ROOT/.skeleton/rules.tsv" "$TMP/ov-$id.md" 2>&1); rc=$?
     check "an override of $id is refused as locked (must remain refused)" '[ $rc -eq 2 ] && printf "%s" "$out" | grep -q locked'
 done
 BOUND=$(python3 -I "$ROOT/.skeleton/render_overrides.py" --keys | awk -F'\t' '$4 != "-" {print $4}')
 BAD=$(awk -F'\t' 'NR > 1 && $8 == "overridable" && $7 == "-" {print $1}' "$ROOT/.skeleton/rules.tsv" | wc -l | tr -d ' ')
-check "the ledger has exactly twelve overridable rows: the ten prose rules, unenforced, and two bound rules, worktrees-under-worktrees and pr-body-recap-three-sections" \
-    '[ "$(awk -F"\t" "NR > 1 && \$8 == \"overridable\"" "$ROOT/.skeleton/rules.tsv" | wc -l | tr -d " ")" = 12 ] && [ "$BAD" = 10 ] && printf "%s\n" "$BOUND" | grep -qxF worktrees-under-worktrees && printf "%s\n" "$BOUND" | grep -qxF pr-body-recap-three-sections'
-check "every overridable row is unenforced or named by a bound key" \
-    '! awk -F"\t" "NR > 1 && \$8 == \"overridable\" && \$7 != \"-\" {print \$1}" "$ROOT/.skeleton/rules.tsv" | grep -vxF "$BOUND" | grep -q .'
+check "the ledger has exactly sixteen overridable rows: thirteen prose rules, unenforced, tf-apply-only (a human prompt guards it), and two bound rules, worktrees-under-worktrees and pr-body-recap-three-sections" \
+    '[ "$(awk -F"\t" "NR > 1 && \$8 == \"overridable\"" "$ROOT/.skeleton/rules.tsv" | wc -l | tr -d " ")" = 16 ] && [ "$BAD" = 13 ] && printf "%s\n" "$BOUND" | grep -qxF worktrees-under-worktrees && printf "%s\n" "$BOUND" | grep -qxF pr-body-recap-three-sections'
+check "every overridable row is unenforced, named by a bound key, or tf-apply-only (a human prompt guards it)" \
+    '! awk -F"\t" "NR > 1 && \$8 == \"overridable\" && \$7 != \"-\" {print \$1}" "$ROOT/.skeleton/rules.tsv" | grep -vxF "$BOUND" | grep -vxF tf-apply-only | grep -q .'
 (cd "$ROOT" && out=$(python3 -I .skeleton/features meaning 2>&1); rc=$?; [ $rc -eq 0 ] && [ -z "$out" ]); rc=$?
 check "the catalogue's meaning is current" '[ $rc -eq 0 ]'
 
