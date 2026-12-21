@@ -19,7 +19,7 @@ the rendered workflow fails `make harness` (`docs/project-json.md` § What `make
 
 ## Action pins
 
-**Every action is pinned to a commit SHA with a `# <tag>` comment**, never to a
+**Every action is pinned to a commit SHA with a `# <exact tag>` comment** (`# v4.2.2`, never a major alone: it moves), never to a
 tag or a branch alone. `make check-actions` checks it, and resolves the tag when
 `gh` is logged in; `--fix` pins a plain tag ref in place. An org whose IP allow list
 refuses the runner is strict too, unless `.skeleton/project.json` lists it under
