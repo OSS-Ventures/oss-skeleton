@@ -115,7 +115,7 @@ described in its own rows below the profiles.
 | a run step: `packages_token` | `true` | no | the step's `env: GITHUB_PACKAGES_TOKEN`, and `packages: read` on the gate job | the one step that may read GitHub Packages; one step at most, run steps only: § Private packages for the gate |
 | a uses step: `uses` | `owner/repo[/path]` | yes | `uses: <uses>@<sha> # <tag>` | a repository action; never `./` or `docker://` |
 | a uses step: `sha` | 40 lowercase hex | yes | the pin after `@` | the commit the action is pinned to (`SHA_RE`); how to get one is below |
-| a uses step: `tag` | string | yes | the `# <tag>` comment | the tag that `sha` is, for `make check-actions` to resolve (`TAG_RE`) |
+| a uses step: `tag` | string | yes | the `# <tag>` comment | the tag that `sha` is, for `make check-actions` to resolve (`TAG_RE`); write the exact release (`v4.2.2`), not a bare major (`v4`) once an exact release exists: the check refuses it |
 | a uses step: `with` | object of strings | no | `with:`, keys sorted | the action's inputs; keys match `WITH_KEY_RE`, no two differing only by letter case |
 | a step: `name` | non-empty string | no | `name:` | either kind of step |
 | `action_pins` | object | no | nothing: read by `verify-action-pins.sh` | `accepted_unverifiable`, a list (empty allowed) of `{org, accepted_by, accepted_on, reason}`: `org` a GitHub owner name, unique ignoring case; `accepted_by` and `reason` non-blank; `accepted_on` a real `YYYY-MM-DD`; any other key refused. `.skeleton/render_pins.py` is the one validator and reader; § Getting a `uses` SHA says what an entry accepts |
@@ -1182,6 +1182,13 @@ an annotated tag it prints two: the tag object, then a `^{}` line, and the
 run against a lightweight tag (`actions/checkout`'s `v4`) and an annotated one
 (`git/git`'s `v2.45.0`), and each answered as described.
 
+Write the exact release tag (`# v4.2.2`), never a major alone (`# v4`): a major
+tag moves at each release, and the check refuses one whenever the repository also
+has a more exact release (a tag starting `v4.`), found with one
+`git/matching-refs/tags/v4.` call. An action that only ever tags majors (`v23`)
+has none, so its major passes. With no resolver nothing is compared, and shape
+alone refuses nothing.
+
 Once rendered, `make check-actions` (`.github/scripts/verify-action-pins.sh`)
 checks the pin against its `# <tag>` comment: the `uses` must end in a full
 SHA, and the tag is looked up as a tag, peeled to its commit, and compared with
@@ -1209,7 +1216,7 @@ too, locally as in CI.
 
 `bash .github/scripts/verify-action-pins.sh --fix` pins a mutable tag ref in
 place: a plain `uses: owner/repo@<tag>` line becomes `…@<sha> # <tag>`. Tags
-only — a branch is refused — and a flow-style or quoted line, or one whose
+only — a branch, or a major tag that has a more exact release (`@v4`), is refused — and a flow-style or quoted line, or one whose
 comment mentions `uses`, is left for you to pin by hand. It exits non-zero while
 anything stays unpinned or unchecked.
 

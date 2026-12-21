@@ -7,7 +7,7 @@
 # can re-point `@v3` at another commit and every run here picks it up with no diff
 # in this repo, holding whatever token that job holds.
 #
-# The trailing `# v3` is checked, not trusted: without that check the comment is
+# The trailing `# v3.0.0` is checked, not trusted: without that check the comment is
 # decoration, and a PR pinning an attacker SHA beside a reassuring tag name reads
 # as compliant. It is looked up as a *tag* and nothing else — see resolve_tag — so
 # a comment holding the SHA itself, an abbreviation of it, or a branch named like a
@@ -15,7 +15,10 @@
 # that could not be performed is reported as itself, never as "that version does
 # not exist".
 #
-# Every lookup ends in one of four verdicts (resolve_tag):
+# Every lookup ends in one of four verdicts (resolve_tag, and tag_set_lookup — the
+# list of a repo's `<major>.` tags that decides whether a bare-major comment moves —
+# through the same failure_kind; there "compared" reads "no exact release, or one
+# found and refused", and the accepted-org exception never applies):
 #
 #   - compared: the tag resolved, and the pin must equal it;
 #   - answered: the API said the ref is missing (404) or invalid (400, 422, an
@@ -65,9 +68,11 @@
 #   The test script points it at its fixtures.
 #
 #   PIN_RESOLVER overrides how the GitHub API is asked: a command taking one API
-#   path (`repos/<owner/repo>/git/ref/tags/<tag>`, `repos/<owner/repo>/git/tags/<sha>`)
-#   and printing that answer's `<object.type> <object.sha>`, non-zero with the
-#   error on stdout when the lookup fails. The test script uses it; nothing else
+#   path and printing the answer, non-zero with the error on stdout when the lookup
+#   fails. Two paths print that answer's `<object.type> <object.sha>`:
+#   `repos/<owner/repo>/git/ref/tags/<tag>` and `repos/<owner/repo>/git/tags/<sha>`.
+#   The third, `repos/<owner/repo>/git/matching-refs/tags/<major>.`, prints one
+#   `refs/tags/<name>` per line for each tag starting with `<major>.`, or nothing. The test script uses it; nothing else
 #   should need it.
 #
 # The `uses` key is looked for anywhere a YAML separator can put it, not only at
@@ -111,6 +116,11 @@ USES_KEY='(^|[[:space:],{[])["'"'"']?uses["'"'"']?[[:space:]]*:'
 # What a tag name may contain. Narrower than git allows, and deliberately: the name
 # is spliced into an API path, and `../heads/v6` would otherwise walk out of tags/.
 TAG_NAME_RE='^[A-Za-z0-9][A-Za-z0-9._+/-]*$'
+# A bare major (`v3`, `3`) is a tag its owner moves at each release: the comment then
+# stops matching the pinned SHA with no change in this repo. It is refused only where
+# the repo has an exact release too (tag_set_lookup, judge_moving): an action that tags nothing
+# but majors has no better tag to write.
+MOVING_TAG_RE='^v?[0-9]+$'
 
 require_resolution=0
 fix=0
@@ -322,6 +332,82 @@ cached_resolve() {
   cache_size=$((cache_size + 1))
 }
 
+# tag_set_lookup <owner/repo> <major> — sets set_kind and set_out (never lookup_*, which the caller still reads) for "does the
+# repo have a tag starting `<major>.`", so a more exact release exists and the bare
+# major moves: `yes`, `no` (an empty answer is evidence of none), or the failure's
+# own verdict (failure_kind). Cached, one call per repo@major.
+moving_keys=()
+moving_kind=()
+moving_out=()
+moving_size=0
+tag_set_lookup() {
+  local key="$1@$2" i out
+  for ((i = 0; i < moving_size; i++)); do
+    if [ "${moving_keys[i]}" = "$key" ]; then
+      set_kind=${moving_kind[i]}
+      set_out=${moving_out[i]}
+      return
+    fi
+  done
+  if [ -n "${PIN_RESOLVER:-}" ]; then
+    # shellcheck disable=SC2086 # deliberately word-split: the hook is a command line.
+    out=$($PIN_RESOLVER "repos/$1/git/matching-refs/tags/$2." 2>&1)
+  else
+    out=$(gh api "repos/$1/git/matching-refs/tags/$2." --jq '.[].ref' 2>&1)
+  fi
+  # shellcheck disable=SC2181 # the status of the substitution above, read after it.
+  if [ $? -ne 0 ]; then
+    set_kind=$(failure_kind "$out")
+    set_out=$(failure_reason "$out")
+  elif grep -q '^refs/tags/' <<<"$out"; then
+    set_kind=yes
+    set_out=""
+  else
+    set_kind=no
+    set_out=""
+  fi
+  moving_keys[moving_size]=$key
+  moving_kind[moving_size]=$set_kind
+  moving_out[moving_size]=$set_out
+  moving_size=$((moving_size + 1))
+}
+
+# moving_tag_message <owner/repo> <tag> — why a bare major is refused.
+moving_tag_message() {
+  printf '%s' "is a moving major tag: it stops matching this SHA at the next release; write the exact tag (list them: git ls-remote --tags https://github.com/$1); if this line is rendered, set the exact tag in .skeleton/project.json"
+}
+
+# judge_moving <where> <owner/repo> <tag> — a bare major is refused when the repo has
+# a more exact release. The tag-set lookup ends in the same verdicts as the others: a
+# rate limit always fails; a refusal fails under --require-resolution and --fix and
+# warns once on a local run. The accepted-org exception does not apply: the tag
+# itself was compared already. Returns non-zero when it failed the pin.
+judge_moving() {
+  local where=$1 apirepo=$2 tag=$3
+  tag_set_lookup "$apirepo" "$tag"
+  case "$set_kind" in
+    no) return 0 ;;
+    yes)
+      if [ "$fix" -eq 1 ]; then
+        fail "$where: $apirepo@$tag $(moving_tag_message "$apirepo") — --fix would write a moving \`# $tag\` comment; pin it by hand to an exact tag"
+      else
+        fail "$where: \`# $tag\` $(moving_tag_message "$apirepo")"
+      fi ;;
+    limited)
+      fail "$where: the tags of $apirepo could not be listed: rate limited — $set_out; rerun once the limit resets" ;;
+    unaskable | forbidden)
+      if [ "$fix" -eq 1 ] || [ "$require_resolution" -eq 1 ]; then
+        fail "$where: the tags of $apirepo could not be listed, so \`$tag\` could not be checked as a moving major — $set_out"
+      else
+        warn_once "$apirepo@$tag" "$where: the tags of $apirepo could not be listed, so \`$tag\` could not be checked as a moving major — $set_out; the pin's shape and comment are still enforced"
+        return 0
+      fi ;;
+    *)
+      fail "$where: could not list the tags of $apirepo — $set_out" ;;
+  esac
+  return 1
+}
+
 # Refs the API refused, one per repo@tag: an unreachable org repeats across every
 # file that uses it, and a warning that repeats is a warning people skim past.
 warned_keys=()
@@ -398,18 +484,19 @@ check_comment() {
     fail "$where: \`# $comment\` is not a tag name"
     return
   fi
-  [ "$resolver_available" -eq 1 ] || return
-
   # The API is asked about the repository, not the action inside it:
   # `owner/repo/subpath@sha` is a correct pin, and asking about the subpath 404s —
   # which would have read as "that version does not exist".
   apirepo=$(printf '%s' "$repo" | cut -d/ -f1,2)
+  [ "$resolver_available" -eq 1 ] || return
   cached_resolve "$apirepo" "$comment"
   case "$lookup_kind" in
     ok)
       compared=$((compared + 1))
       if [ "$lookup_out" != "$ref" ]; then
         fail "$where: $repo is pinned to $ref but \`# $comment\` resolves to $lookup_out"
+      elif grep -Eq "$MOVING_TAG_RE" <<<"$comment"; then
+        judge_moving "$where" "$apirepo" "$comment" || true
       fi
       ;;
     missing)
@@ -478,7 +565,11 @@ queue_fix() {
   apirepo=$(printf '%s' "$repo" | cut -d/ -f1,2)
   cached_resolve "$apirepo" "$ref"
   case "$lookup_kind" in
-    ok) ;;
+    ok)
+      if grep -Eq "$MOVING_TAG_RE" <<<"$ref"; then
+        judge_moving "$where" "$apirepo" "$ref" || return
+      fi
+      ;;
     missing)
       fail "$where: $apirepo has no tag \`$ref\` — --fix pins tags only (a branch is not a version); pin it by hand"
       return ;;
